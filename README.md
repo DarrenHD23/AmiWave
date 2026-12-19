@@ -58,6 +58,9 @@ or select MP3 icons and double-click AmiWave.
 
 ## Building
 
+**Download:** the newest build is always at
+[Releases → latest-build](https://github.com/DarrenHD23/AmiWave/releases/tag/latest-build).
+
 GitHub Actions builds every push with the
 [`amigadev/crosstools:m68k-amigaos`](https://hub.docker.com/r/amigadev/crosstools)
 image; download `AmiWave.lha` from the run's artifacts, or from Releases for
