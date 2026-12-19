@@ -4,7 +4,7 @@ A streaming radio and MP3 player for **AmigaOS 3.2** (works on 3.0/3.1 too),
 with a big LED-wall spectrum analyser in the style of the Battery Buddy music
 widget.
 
-![look](docs/preview.png)
+![AmiWave main window (mock-up)](docs/preview.png)
 
 ## Features
 

@@ -91,7 +91,8 @@ void *aw_mad_malloc(size_t n)
 
 void *aw_mad_calloc(size_t n, size_t s)
 {
-    return AllocVec(n * s ? n * s : 1, MEMF_ANY | MEMF_CLEAR);
+    size_t total = n * s;
+    return AllocVec(total ? total : 1, MEMF_ANY | MEMF_CLEAR);
 }
 
 void aw_mad_free(void *p)
@@ -279,6 +280,8 @@ static int handle_cmd_playing(struct Player *pl, int c)
     if (c != PC_PAUSE) return c;
 
     /* paused: let AHI finish what it has, then sleep */
+    ahi_wait(pl, 0);
+    ahi_wait(pl, 1);
     set_state(pl, PS_PAUSED, NULL);
     for (;;) {
         Wait(CMD_SIGS);

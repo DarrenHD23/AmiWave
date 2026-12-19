@@ -265,8 +265,8 @@ static void do_layout(void)
     lay.btn[B_NEXT].cx = w * 71 / 100;       lay.btn[B_NEXT].cy = s * 63 / 100;   lay.btn[B_NEXT].r = s * 19 / 100;
     for (i = B_STAR; i <= B_LIST; i++) {
         lay.btn[i].cx = w - s * 12 / 100;
-        lay.btn[i].cy = s * (27 + (i - B_STAR) * 16) / 100;
-        lay.btn[i].r = s * 7 / 100;
+        lay.btn[i].cy = s * (29 + (i - B_STAR) * 16) / 100;
+        lay.btn[i].r = s * 6 / 100;
     }
     lay.size_x = w - s * 12 / 100;
     lay.size_y = h - s * 12 / 100;
@@ -568,7 +568,7 @@ static void draw_side(void)
     /* bars: visualiser mode */
     b = &lay.btn[B_MODE];
     {
-        WORD bw = b->r / 4 + 1, gap = b->r / 3 + 1, hgt = b->r * 9 / 10;
+        WORD bw = b->r / 5 + 1, gap = b->r * 4 / 10 + 1, hgt = b->r;
         static const UBYTE hp[3] = {55, 100, 70};
         for (i = 0; i < 3; i++) {
             WORD x = b->cx + (i - 1) * gap;
@@ -594,7 +594,7 @@ static void draw_side(void)
     /* note: playlist */
     b = &lay.btn[B_LIST];
     {
-        WORD u = b->r / 5 + 1;
+        WORD u = b->r / 6 + 1;
         WORD hx = b->cx - u, hy = b->cy + u * 2;
         disc(pen_white, hx, hy, u + u / 2);
         box(pen_white, hx + u, b->cy - u * 3, hx + u + (u / 2 > 0 ? u / 2 : 1), hy);
@@ -1008,7 +1008,16 @@ static int add_args(int argc, char **argv)
     int added = 0, i;
     if (argc > 1) {
         for (i = 1; i < argc; i++) {
-            if (pl_add(&app.pl, argv[i], NULL)) added++;
+            /* the player process has its own current directory, so make
+               relative names absolute */
+            char path[512];
+            BPTR lock = Lock((STRPTR)argv[i], ACCESS_READ);
+            if (lock) {
+                if (!NameFromLock(lock, (STRPTR)path, sizeof(path))) aw_strlcpy(path, argv[i], sizeof(path));
+                UnLock(lock);
+            } else
+                aw_strlcpy(path, argv[i], sizeof(path));
+            if (pl_add(&app.pl, path, NULL)) added++;
         }
     } else if (argc == 0 && argv) {
         struct WBStartup *wbs = (struct WBStartup *)argv;

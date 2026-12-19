@@ -588,7 +588,7 @@ static int net_open(struct Source *s, const char *location, ULONG sigmask)
 
     for (hops = 0; hops < 6; hops++) {
         struct Url url;
-        char req[600], value[256];
+        char req[1024], value[256];
         LONG sock, got = 0, hdrlen = 0, status;
         char *hend = NULL;
         int want_list;
@@ -600,7 +600,7 @@ static int net_open(struct Source *s, const char *location, ULONG sigmask)
         strcpy(req, "GET ");
         strncat(req, url.path, 400);
         strcat(req, " HTTP/1.0\r\nHost: ");
-        strncat(req, url.host, 120);
+        strncat(req, url.host, sizeof(url.host) - 1);
         strcat(req, "\r\nUser-Agent: AmiWave/" AW_VERSION " (AmigaOS)\r\n"
                     "Accept: */*\r\nIcy-MetaData: 1\r\nConnection: close\r\n\r\n");
         if ((result = send_all(sock, req, strlen(req), sigmask)) != 1) {
@@ -653,7 +653,7 @@ static int net_open(struct Source *s, const char *location, ULONG sigmask)
             if (value[0] == '/') {          /* relative redirect */
                 char tmp[AW_URL];
                 strcpy(tmp, "http://");
-                strncat(tmp, url.host, 120);
+                strncat(tmp, url.host, sizeof(url.host) - 1);
                 if (url.port != 80) {
                     char pb[8];
                     int pv = url.port, k = 6;
@@ -709,7 +709,8 @@ static int net_open(struct Source *s, const char *location, ULONG sigmask)
             stristr_aw(value, "flac")) {
             CloseSocket(sock);
             aw_strlcpy(s->error, "Stream is not MP3 (", sizeof(s->error));
-            strncat(s->error, value, 60);
+            value[60] = 0;
+            strcat(s->error, value);
             strcat(s->error, ")");
             break;
         }
