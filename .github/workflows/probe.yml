@@ -1,0 +1,20 @@
+name: Probe WarpOS SDK
+on:
+  push:
+    branches: [probe]
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sudo apt-get install -y -qq lhasa >/dev/null
+      - run: |
+          mkdir w && cd w
+          for u in http://aminet.net/biz/haage/WarpUP_V31.lha http://aminet.net/biz/haage/warpup_v40.lha http://aminet.net/biz/haage/WarpUp_V40.lha; do
+            curl -sfL -o a.lha "$u" && echo "GOT $u" && break
+          done
+          ls -la; lha xq a.lha || lhasa xq a.lha || true
+          find . -iname '*.h' | head -50
+          find . -iname 'powerpc.h' -exec cat {} \;
+          echo ====DOCS
+          find . -iname '*.doc' | head -20
+          for f in $(find . -iname '*.doc' -o -iname '*.guide' | head -20); do echo "### $f"; grep -n -i -B2 -A12 'cache\|coheren\|AllocVec32\|RunPPC\|stack' "$f" | head -400; done
