@@ -1,0 +1,46 @@
+name: Build AmiWave
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: amigadev/crosstools:m68k-amigaos
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          m68k-amigaos-gcc --version | head -1
+          which lha zip || (apt-get update -qq && apt-get install -y -qq zip >/dev/null) || true
+
+      - name: Build
+        run: make -j2 all
+
+      - name: Package
+        run: |
+          make dist
+          ls -la AmiWave AmiWave.lha AmiWave.zip || true
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: AmiWave
+          path: |
+            AmiWave.lha
+            AmiWave.zip
+            AmiWave
+
+      - name: Release (on tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            AmiWave.lha
+            AmiWave.zip

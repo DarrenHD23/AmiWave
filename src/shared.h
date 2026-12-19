@@ -1,0 +1,76 @@
+/*
+ * AmiWave - state shared between the GUI task and the player process
+ */
+#ifndef AW_SHARED_H
+#define AW_SHARED_H
+
+#include <exec/types.h>
+#include <exec/semaphores.h>
+#include <exec/tasks.h>
+#include "vis.h"
+
+#define AW_VERSION   "1.0"
+#define AW_STR       128
+#define AW_URL       512
+#define VIS_BUF      4096     /* = AUDIO_FRAMES in player.c */
+
+/* player state */
+enum {
+    PS_STOPPED = 0,
+    PS_CONNECTING,
+    PS_BUFFERING,
+    PS_PLAYING,
+    PS_PAUSED,
+    PS_ERROR
+};
+
+/* commands from the GUI */
+enum {
+    PC_NONE = 0,
+    PC_PLAY,
+    PC_STOP,
+    PC_PAUSE,
+    PC_RESUME,
+    PC_QUIT
+};
+
+struct PlayerShared {
+    struct SignalSemaphore lock;
+
+    struct Task *gui_task;
+    ULONG gui_sigmask;          /* signalled on every status change      */
+    struct Task *player_task;   /* valid while the player is running      */
+
+    /* GUI -> player (under lock) */
+    int  cmd;
+    char cmd_url[AW_URL];
+    volatile int volume;        /* 0..64, read by the player directly     */
+
+    /* player -> GUI (under lock) */
+    int   state;
+    int   finished;             /* set when a track ran to its end        */
+    int   is_stream;
+    char  title[AW_STR];
+    char  artist[AW_STR];
+    char  message[AW_STR];
+    ULONG samplerate;
+    ULONG bitrate;              /* kbit/s                                 */
+    ULONG elapsed;              /* seconds played                         */
+
+    /* visualisation: mono copy of the buffer that is audible right now.
+       Two halves; vis_idx is the one the GUI may read. */
+    WORD  vis[2][VIS_BUF];
+    volatile ULONG vis_frames[2];
+    volatile int   vis_idx;
+    volatile ULONG vis_seq;
+};
+
+/* player.c */
+BOOL player_start(struct PlayerShared *ps);
+void player_command(struct PlayerShared *ps, int cmd, const char *url);
+void player_quit(struct PlayerShared *ps);
+
+/* small string helper used everywhere */
+void aw_strlcpy(char *dst, const char *src, LONG size);
+
+#endif

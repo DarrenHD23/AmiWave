@@ -1,0 +1,541 @@
+/*
+ * AmiWave - the player process
+ *
+ * Runs as its own AmigaOS process so decoding never stalls the GUI.
+ * Decodes MP3 with libmad (fixed point, no FPU needed) and plays it
+ * through ahi.device with two double-buffered CMD_WRITE requests.
+ */
+#include <exec/types.h>
+#include <exec/memory.h>
+#include <exec/io.h>
+#include <exec/ports.h>
+#include <dos/dos.h>
+#include <dos/dostags.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+
+#include <string.h>
+
+#include "shared.h"
+#include "source.h"
+#include "mad.h"
+
+/* ---- minimal ahi.device definitions (from AHI's devices/ahi.h) ---- */
+#define AHI_DEVNAME      "ahi.device"
+#define AHI_DEFAULT_UNIT 0
+#define AHIST_S16S       3UL
+
+struct AWAHIRequest {
+    struct IOStdReq      ahir_Std;
+    UWORD                ahir_Version;
+    UWORD                ahir_Pad1;
+    ULONG                ahir_Private[2];
+    ULONG                ahir_Type;
+    ULONG                ahir_Frequency;
+    LONG                 ahir_Volume;
+    LONG                 ahir_Position;
+    struct AWAHIRequest *ahir_Link;
+};
+
+/* ---- sizes ---- */
+#define AUDIO_FRAMES  4096                    /* stereo frames per buffer */
+#define AUDIO_BYTES   (AUDIO_FRAMES * 4)
+#define INBUF_SIZE    16384
+#define PREBUFFER     (40 * 1024)             /* ~2.5 s at 128 kbit/s     */
+
+#define CMD_SIGS      (SIGBREAKF_CTRL_C | SIGBREAKF_CTRL_E)
+
+struct Decoder {
+    struct mad_stream stream;
+    struct mad_frame  frame;
+    struct mad_synth  synth;
+    UBYTE inbuf[INBUF_SIZE + MAD_BUFFER_GUARD];
+};
+
+struct Player {
+    struct PlayerShared *ps;
+    struct MsgPort      *port;
+    struct AWAHIRequest *req[2];
+    int                  pending[2];
+    ULONG                frames_in[2];
+    WORD                *buf[2];
+    int                  cur;
+    ULONG                fill;
+    ULONG                rate;
+    ULONG                played;     /* frames played in this track */
+    ULONG                played_rate;
+    BOOL                 ahi_open;
+    struct Decoder      *dec;
+    struct Source        src;
+    char                 url[AW_URL];
+    int                  next_cmd;
+};
+
+static struct PlayerShared *g_ps;
+
+/* ------------------------------------------------------------------ */
+
+void aw_strlcpy(char *dst, const char *src, LONG size)
+{
+    LONG i;
+    if (size <= 0) return;
+    for (i = 0; i < size - 1 && src[i]; i++) dst[i] = src[i];
+    dst[i] = 0;
+}
+
+/* libmad's allocations (see libmad/config.h) */
+void *aw_mad_malloc(size_t n)
+{
+    return AllocVec(n ? n : 1, MEMF_ANY);
+}
+
+void *aw_mad_calloc(size_t n, size_t s)
+{
+    return AllocVec(n * s ? n * s : 1, MEMF_ANY | MEMF_CLEAR);
+}
+
+void aw_mad_free(void *p)
+{
+    if (p) FreeVec(p);
+}
+
+static void notify(struct Player *pl)
+{
+    Signal(pl->ps->gui_task, pl->ps->gui_sigmask);
+}
+
+static void set_state(struct Player *pl, int state, const char *msg)
+{
+    struct PlayerShared *ps = pl->ps;
+    ObtainSemaphore(&ps->lock);
+    ps->state = state;
+    if (msg) aw_strlcpy(ps->message, msg, AW_STR);
+    else ps->message[0] = 0;
+    ReleaseSemaphore(&ps->lock);
+    notify(pl);
+}
+
+/* Take a pending command, if any. Returns PC_NONE when there is none. */
+static int take_cmd(struct Player *pl)
+{
+    struct PlayerShared *ps = pl->ps;
+    int c;
+    SetSignal(0, SIGBREAKF_CTRL_E);
+    ObtainSemaphore(&ps->lock);
+    c = ps->cmd;
+    if (c == PC_PLAY) aw_strlcpy(pl->url, ps->cmd_url, AW_URL);
+    ps->cmd = PC_NONE;
+    ReleaseSemaphore(&ps->lock);
+    if (SetSignal(0, 0) & SIGBREAKF_CTRL_C) {
+        SetSignal(0, SIGBREAKF_CTRL_C);
+        c = PC_QUIT;
+    }
+    return c;
+}
+
+/* ---- AHI ----------------------------------------------------------- */
+
+static BOOL ahi_open(struct Player *pl)
+{
+    pl->port = CreateMsgPort();
+    if (!pl->port) return FALSE;
+    pl->req[0] = (struct AWAHIRequest *)CreateIORequest(pl->port, sizeof(struct AWAHIRequest));
+    if (!pl->req[0]) return FALSE;
+    pl->req[0]->ahir_Version = 4;
+    if (OpenDevice((STRPTR)AHI_DEVNAME, AHI_DEFAULT_UNIT, (struct IORequest *)pl->req[0], 0) != 0) {
+        DeleteIORequest((struct IORequest *)pl->req[0]);
+        pl->req[0] = NULL;
+        return FALSE;
+    }
+    pl->req[1] = AllocVec(sizeof(struct AWAHIRequest), MEMF_PUBLIC);
+    if (!pl->req[1]) return FALSE;
+    CopyMem(pl->req[0], pl->req[1], sizeof(struct AWAHIRequest));
+    pl->buf[0] = AllocVec(AUDIO_BYTES, MEMF_PUBLIC);
+    pl->buf[1] = AllocVec(AUDIO_BYTES, MEMF_PUBLIC);
+    if (!pl->buf[0] || !pl->buf[1]) return FALSE;
+    pl->ahi_open = TRUE;
+    return TRUE;
+}
+
+static void ahi_close(struct Player *pl)
+{
+    if (pl->ahi_open) CloseDevice((struct IORequest *)pl->req[0]);
+    if (pl->req[1]) FreeVec(pl->req[1]);
+    if (pl->req[0]) DeleteIORequest((struct IORequest *)pl->req[0]);
+    if (pl->buf[0]) FreeVec(pl->buf[0]);
+    if (pl->buf[1]) FreeVec(pl->buf[1]);
+    if (pl->port) DeleteMsgPort(pl->port);
+}
+
+/* publish the buffer that is now audible for the visualiser */
+static void publish_vis(struct Player *pl, int idx)
+{
+    struct PlayerShared *ps = pl->ps;
+    ULONG frames = pl->frames_in[idx], i;
+    WORD *b = pl->buf[idx];
+    int w = ps->vis_idx ^ 1;
+    WORD *o = ps->vis[w];
+    if (frames > VIS_BUF) frames = VIS_BUF;
+    for (i = 0; i < frames; i++)
+        o[i] = (WORD)(((LONG)b[i * 2] + (LONG)b[i * 2 + 1]) >> 1);
+    ps->vis_frames[w] = frames;
+    ps->vis_idx = w;
+    ps->vis_seq++;
+}
+
+static void ahi_wait(struct Player *pl, int idx)
+{
+    if (pl->pending[idx]) {
+        WaitIO((struct IORequest *)pl->req[idx]);
+        pl->pending[idx] = 0;
+        pl->played += pl->frames_in[idx];
+        if (pl->played_rate) {
+            ULONG secs = pl->played / pl->played_rate;
+            if (secs != pl->ps->elapsed) {
+                pl->ps->elapsed = secs;
+                notify(pl);
+            }
+        }
+    }
+}
+
+static void ahi_send(struct Player *pl)
+{
+    int c = pl->cur, o = c ^ 1;
+    struct AWAHIRequest *r = pl->req[c];
+    if (pl->fill == 0) return;
+
+    r->ahir_Std.io_Message.mn_Node.ln_Pri = 0;
+    r->ahir_Std.io_Command = CMD_WRITE;
+    r->ahir_Std.io_Data = pl->buf[c];
+    r->ahir_Std.io_Length = pl->fill * 4;
+    r->ahir_Std.io_Offset = 0;
+    r->ahir_Frequency = pl->rate;
+    r->ahir_Type = AHIST_S16S;
+    r->ahir_Volume = (LONG)pl->ps->volume << 10;     /* 64 -> 0x10000 */
+    r->ahir_Position = 0x8000;
+    r->ahir_Link = pl->pending[o] ? pl->req[o] : NULL;
+    SendIO((struct IORequest *)r);
+    pl->pending[c] = 1;
+    pl->frames_in[c] = pl->fill;
+    pl->played_rate = pl->rate;
+
+    pl->cur = o;
+    pl->fill = 0;
+    /* wait for the older buffer: when it is done, ours is playing */
+    ahi_wait(pl, o);
+    publish_vis(pl, c);
+}
+
+static void ahi_stop(struct Player *pl)
+{
+    int i;
+    for (i = 0; i < 2; i++) {
+        if (pl->pending[i]) {
+            AbortIO((struct IORequest *)pl->req[i]);
+            WaitIO((struct IORequest *)pl->req[i]);
+            pl->pending[i] = 0;
+        }
+    }
+    pl->fill = 0;
+    pl->cur = 0;
+}
+
+static void ahi_drain(struct Player *pl)
+{
+    ahi_send(pl);
+    ahi_wait(pl, 0);
+    ahi_wait(pl, 1);
+}
+
+/* ---- decoding ------------------------------------------------------- */
+
+static inline WORD scale(mad_fixed_t s)
+{
+    s += (1L << (MAD_F_FRACBITS - 16));
+    if (s >= MAD_F_ONE) s = MAD_F_ONE - 1;
+    else if (s < -MAD_F_ONE) s = -MAD_F_ONE;
+    return (WORD)(s >> (MAD_F_FRACBITS + 1 - 16));
+}
+
+static void update_info(struct Player *pl)
+{
+    struct PlayerShared *ps = pl->ps;
+    if (!pl->src.info_changed) return;
+    pl->src.info_changed = 0;
+    ObtainSemaphore(&ps->lock);
+    if (pl->src.title[0]) aw_strlcpy(ps->title, pl->src.title, AW_STR);
+    aw_strlcpy(ps->artist, pl->src.artist, AW_STR);
+    if (pl->src.bitrate) ps->bitrate = pl->src.bitrate;
+    ReleaseSemaphore(&ps->lock);
+    notify(pl);
+}
+
+/* Handles a command that arrived while playing. Returns 0 to go on
+   playing, or a command for the main loop (PC_STOP ends the track). */
+static int handle_cmd_playing(struct Player *pl, int c)
+{
+    if (c == PC_NONE || c == PC_RESUME) return 0;
+    if (c != PC_PAUSE) return c;
+
+    /* paused: let AHI finish what it has, then sleep */
+    set_state(pl, PS_PAUSED, NULL);
+    for (;;) {
+        Wait(CMD_SIGS);
+        c = take_cmd(pl);
+        if (c == PC_RESUME) {
+            set_state(pl, PS_PLAYING, NULL);
+            return 0;
+        }
+        if (c != PC_NONE && c != PC_PAUSE) return c;
+    }
+}
+
+/* Plays pl->url. Returns the next command (PC_NONE when the track ended
+   or failed, PC_PLAY / PC_QUIT if one arrived). */
+static int play(struct Player *pl)
+{
+    struct PlayerShared *ps = pl->ps;
+    struct Decoder *d = pl->dec;
+    int r, result = PC_NONE, eof = 0, started = 0, finished = 0;
+
+    ObtainSemaphore(&ps->lock);
+    ps->samplerate = 0;
+    ps->bitrate = 0;
+    ps->elapsed = 0;
+    ps->finished = 0;
+    ps->is_stream = (strncmp(pl->url, "http", 4) == 0);
+    ReleaseSemaphore(&ps->lock);
+
+    if (!pl->ahi_open) {
+        set_state(pl, PS_ERROR, "ahi.device not found - please install AHI");
+        return PC_NONE;
+    }
+
+    set_state(pl, PS_CONNECTING, ps->is_stream ? "Connecting..." : NULL);
+    r = src_open(&pl->src, pl->url, CMD_SIGS);
+    if (r == SRC_INTR) {
+        src_close(&pl->src);
+        return take_cmd(pl);
+    }
+    if (r != 0) {
+        set_state(pl, PS_ERROR, pl->src.error);
+        src_close(&pl->src);
+        return PC_NONE;
+    }
+    update_info(pl);
+
+    /* streams: fill the buffer before starting */
+    if (pl->src.is_net) {
+        set_state(pl, PS_BUFFERING, "Buffering...");
+        for (;;) {
+            LONG b = src_prefill(&pl->src, CMD_SIGS);
+            int c;
+            update_info(pl);
+            if (b == SRC_INTR || (SetSignal(0, 0) & CMD_SIGS)) {
+                c = take_cmd(pl);
+                if (c == PC_PLAY || c == PC_QUIT || c == PC_STOP) {
+                    src_close(&pl->src);
+                    return c == PC_STOP ? PC_NONE : c;
+                }
+            }
+            if (b == SRC_ERR) {
+                set_state(pl, PS_ERROR, pl->src.error);
+                src_close(&pl->src);
+                return PC_NONE;
+            }
+            if (pl->src.eof || b >= PREBUFFER) break;
+            {
+                char msg[32] = "Buffering ";
+                LONG pct = b * 100 / PREBUFFER;
+                int k = strlen(msg);
+                if (pct >= 10) msg[k++] = '0' + pct / 10;
+                msg[k++] = '0' + pct % 10;
+                msg[k++] = '%';
+                msg[k] = 0;
+                set_state(pl, PS_BUFFERING, msg);
+            }
+        }
+    }
+
+    mad_stream_init(&d->stream);
+    mad_frame_init(&d->frame);
+    mad_synth_init(&d->synth);
+    pl->cur = 0;
+    pl->fill = 0;
+    pl->played = 0;
+    pl->played_rate = 0;
+    pl->rate = 0;
+
+    for (;;) {
+        int c;
+
+        if (SetSignal(0, 0) & CMD_SIGS) {
+            c = take_cmd(pl);
+            if (c == PC_PAUSE && pl->src.is_net) c = PC_STOP;  /* live: no pause */
+            c = handle_cmd_playing(pl, c);
+            if (c) { result = (c == PC_STOP) ? PC_NONE : c; break; }
+        }
+
+        /* refill input */
+        if (d->stream.buffer == NULL || d->stream.error == MAD_ERROR_BUFLEN) {
+            LONG remain = 0, n;
+            if (eof) { finished = 1; break; }
+            if (d->stream.next_frame) {
+                remain = d->stream.bufend - d->stream.next_frame;
+                memmove(d->inbuf, d->stream.next_frame, remain);
+            }
+            n = src_read(&pl->src, d->inbuf + remain, INBUF_SIZE - remain, CMD_SIGS);
+            update_info(pl);
+            if (n == SRC_INTR) continue;            /* command check above */
+            if (n == SRC_ERR) {
+                ahi_drain(pl);
+                set_state(pl, PS_ERROR, pl->src.error);
+                result = PC_NONE;
+                goto done_err;
+            }
+            if (n == 0) {
+                memset(d->inbuf + remain, 0, MAD_BUFFER_GUARD);
+                n = MAD_BUFFER_GUARD;
+                eof = 1;
+            }
+            mad_stream_buffer(&d->stream, d->inbuf, remain + n);
+            d->stream.error = MAD_ERROR_NONE;
+        }
+
+        if (mad_frame_decode(&d->frame, &d->stream)) {
+            if (d->stream.error == MAD_ERROR_BUFLEN) continue;
+            if (MAD_RECOVERABLE(d->stream.error)) continue;
+            set_state(pl, PS_ERROR, "MP3 decoding error");
+            ahi_stop(pl);
+            goto done_err;
+        }
+
+        if (!started || d->frame.header.samplerate != pl->rate) {
+            if (pl->fill) ahi_send(pl);
+            pl->rate = d->frame.header.samplerate;
+            ObtainSemaphore(&ps->lock);
+            ps->samplerate = pl->rate;
+            if (!pl->src.bitrate) ps->bitrate = d->frame.header.bitrate / 1000;
+            ReleaseSemaphore(&ps->lock);
+            if (!started) set_state(pl, PS_PLAYING, NULL);
+            started = 1;
+        }
+
+        mad_synth_frame(&d->synth, &d->frame);
+        {
+            struct mad_pcm *pcm = &d->synth.pcm;
+            const mad_fixed_t *left = pcm->samples[0];
+            const mad_fixed_t *right = pcm->channels == 2 ? pcm->samples[1] : pcm->samples[0];
+            unsigned int i;
+            for (i = 0; i < pcm->length; i++) {
+                WORD *o = pl->buf[pl->cur] + pl->fill * 2;
+                o[0] = scale(left[i]);
+                o[1] = scale(right[i]);
+                if (++pl->fill == AUDIO_FRAMES) ahi_send(pl);
+            }
+        }
+    }
+
+    if (finished) ahi_drain(pl);
+    else ahi_stop(pl);
+
+    ObtainSemaphore(&ps->lock);
+    ps->state = PS_STOPPED;
+    ps->message[0] = 0;
+    ps->finished = finished;
+    ReleaseSemaphore(&ps->lock);
+    notify(pl);
+
+done_err:
+    mad_synth_finish(&d->synth);
+    mad_frame_finish(&d->frame);
+    mad_stream_finish(&d->stream);
+    src_close(&pl->src);
+    return result;
+}
+
+/* ---- process entry -------------------------------------------------- */
+
+static void player_entry(void)
+{
+    struct Player *pl;
+    struct PlayerShared *ps = g_ps;
+
+    pl = AllocVec(sizeof(struct Player), MEMF_ANY | MEMF_CLEAR);
+    if (pl) pl->dec = AllocVec(sizeof(struct Decoder), MEMF_ANY | MEMF_CLEAR);
+
+    if (pl && pl->dec) {
+        pl->ps = ps;
+        if (!ahi_open(pl)) pl->ahi_open = FALSE;
+
+        ps->player_task = FindTask(NULL);
+        notify(pl);
+        if (!pl->ahi_open)
+            set_state(pl, PS_ERROR, "ahi.device not found - please install AHI");
+
+        for (;;) {
+            int c = pl->next_cmd;
+            pl->next_cmd = PC_NONE;
+            if (c == PC_NONE) {
+                Wait(CMD_SIGS);
+                c = take_cmd(pl);
+            }
+            if (c == PC_QUIT) break;
+            if (c == PC_PLAY) pl->next_cmd = play(pl);
+            else if (c == PC_STOP) set_state(pl, PS_STOPPED, NULL);
+        }
+        ahi_stop(pl);
+        ahi_close(pl);
+        src_net_cleanup();
+    }
+    if (pl) {
+        if (pl->dec) FreeVec(pl->dec);
+        FreeVec(pl);
+    }
+
+    Forbid();                      /* we're gone before the GUI can run */
+    ps->player_task = NULL;
+    Signal(ps->gui_task, ps->gui_sigmask);
+}
+
+/* ---- GUI side -------------------------------------------------------- */
+
+BOOL player_start(struct PlayerShared *ps)
+{
+    struct Process *proc;
+    g_ps = ps;
+    ps->player_task = NULL;
+    proc = CreateNewProcTags(NP_Entry, (ULONG)player_entry,
+                             NP_Name, (ULONG)"AmiWave Player",
+                             NP_StackSize, 65536,
+                             NP_Priority, 1,
+                             TAG_DONE);
+    if (!proc) return FALSE;
+    while (!ps->player_task) {
+        Wait(ps->gui_sigmask);
+        if (ps->player_task) break;
+        /* still not there: the process gave up (out of memory) */
+        if (!FindTask((STRPTR)"AmiWave Player")) return FALSE;
+    }
+    return TRUE;
+}
+
+void player_command(struct PlayerShared *ps, int cmd, const char *url)
+{
+    if (!ps->player_task) return;
+    ObtainSemaphore(&ps->lock);
+    ps->cmd = cmd;
+    if (url) aw_strlcpy(ps->cmd_url, url, AW_URL);
+    ReleaseSemaphore(&ps->lock);
+    Signal(ps->player_task, SIGBREAKF_CTRL_E);
+}
+
+void player_quit(struct PlayerShared *ps)
+{
+    if (!ps->player_task) return;
+    player_command(ps, PC_QUIT, NULL);
+    Signal(ps->player_task, SIGBREAKF_CTRL_C);
+    while (ps->player_task)
+        Wait(ps->gui_sigmask);
+}

@@ -1,0 +1,1150 @@
+/*
+ * AmiWave - streaming radio and MP3 player for AmigaOS 3.2
+ *
+ * Main window: a borderless, freely sizeable "LED wall" spectrum
+ * analyser with the track title on top and round transport buttons,
+ * modelled after the Battery Buddy music widget.
+ */
+#include <exec/types.h>
+#include <exec/memory.h>
+#include <dos/dos.h>
+#include <intuition/intuition.h>
+#include <intuition/screens.h>
+#include <graphics/gfx.h>
+#include <graphics/rastport.h>
+#include <graphics/text.h>
+#include <graphics/view.h>
+#include <graphics/gfxmacros.h>
+#include <devices/timer.h>
+#include <workbench/startup.h>
+#include <libraries/diskfont.h>
+
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/intuition.h>
+#include <proto/graphics.h>
+#include <proto/diskfont.h>
+
+#include <stdio.h>
+#include <string.h>
+
+#include "app.h"
+#include "vis.h"
+#include "tables.h"
+
+long __oslibversion = 39;      /* auto-opened libraries: OS 3.0+ */
+
+static const char version[] = "$VER: AmiWave " AW_VERSION " (19.12.2026)";
+
+struct App app;
+
+/* ------------------------------------------------------------------ */
+/* themes                                                               */
+/* ------------------------------------------------------------------ */
+
+#define GRAD_PENS 16
+#define BG_PENS   12
+
+struct Theme {
+    const char *name;
+    UBYTE grad[5][3];        /* top ... bottom of the LED wall */
+    UBYTE peak[3];
+    UBYTE bg[3][3];          /* left, middle, right */
+};
+
+static const struct Theme themes[] = {
+    { "Sunset",
+      { {0x4c,0xd4,0xea}, {0x55,0x78,0xea}, {0x96,0x4e,0xe2}, {0xdc,0x4a,0xcc}, {0xff,0x48,0x98} },
+      {0xff,0xdc,0xcc},
+      { {0x0c,0x0e,0x1c}, {0x2c,0x12,0x2c}, {0x9a,0x2c,0x22} } },
+    { "Ocean",
+      { {0xb0,0xff,0xec}, {0x30,0xd8,0xd0}, {0x18,0x98,0xd8}, {0x18,0x58,0xc8}, {0x28,0x2c,0xa8} },
+      {0xff,0xff,0xff},
+      { {0x04,0x0a,0x18}, {0x06,0x1c,0x30}, {0x0c,0x40,0x5c} } },
+    { "Fire",
+      { {0xff,0xf4,0x80}, {0xff,0xc0,0x30}, {0xff,0x78,0x18}, {0xe0,0x30,0x20}, {0x90,0x10,0x30} },
+      {0xff,0xff,0xe0},
+      { {0x10,0x06,0x06}, {0x28,0x0c,0x08}, {0x5a,0x1c,0x0a} } },
+    { "Amiga",
+      { {0xff,0xff,0xff}, {0xff,0xaa,0x22}, {0xff,0x88,0x00}, {0x33,0x77,0xcc}, {0x00,0x55,0xaa} },
+      {0xff,0xff,0xff},
+      { {0x00,0x0c,0x22}, {0x00,0x22,0x55}, {0x00,0x44,0x88} } },
+};
+#define NTHEMES (int)(sizeof(themes) / sizeof(themes[0]))
+
+static LONG pen_grad[GRAD_PENS], pen_bg[BG_PENS];
+static LONG pen_peak, pen_white, pen_black, pen_ring, pen_star, pen_dim, pen_frame;
+static BOOL pens_ok;
+
+/* ------------------------------------------------------------------ */
+/* window and rendering state                                           */
+/* ------------------------------------------------------------------ */
+
+enum { B_CLOSE, B_PREV, B_PLAY, B_NEXT, B_STAR, B_MODE, B_THEME, B_LIST, NBUTTONS };
+enum { MODE_SPECTRUM, MODE_MIRROR, MODE_SCOPE, NMODES };
+
+struct Btn { WORD cx, cy, r; };
+
+static struct {
+    WORD w, h;
+    WORD gx0, gy0, gx1, gy1;
+    WORD cols, rows, pitch, cell;
+    struct Btn btn[NBUTTONS];
+    WORD size_x, size_y;     /* resize handle area (from here to corner) */
+} lay;
+
+static struct BitMap *offbm;
+static struct RastPort offrp;
+static struct AreaInfo areainfo;
+static WORD areabuf[120];
+static struct TmpRas tmpras;
+static PLANEPTR tmpraster;
+static WORD tmpw, tmph;
+
+static struct TextFont *font_title, *font_artist, *font_small;
+static WORD font_for_h;
+
+static struct VisState vis;
+static ULONG last_vis_seq, ticks_since_vis;
+static short vis_window[VIS_SAMPLES];
+
+static struct MsgPort *timerport;
+static struct timerequest *timereq;
+static BOOL timer_pending;
+
+/* what is shown (copied from the player under its lock) */
+static char disp_title[AW_STR], disp_artist[AW_STR], disp_msg[AW_STR];
+static int  disp_state;
+static ULONG disp_elapsed, disp_bitrate, disp_rate;
+static BOOL disp_stream;
+
+static int pressed = -1, hover_press = -1;
+static int dragging, resizing;
+static WORD drag_mx, drag_my, drag_wx, drag_wy, drag_ww, drag_wh;
+static BOOL quit;
+
+/* ------------------------------------------------------------------ */
+
+static LONG getpen(const UBYTE *c)
+{
+    struct ColorMap *cm = app.scr->ViewPort.ColorMap;
+    return ObtainBestPen(cm, c[0] * 0x01010101UL, c[1] * 0x01010101UL, c[2] * 0x01010101UL,
+                         OBP_Precision, PRECISION_IMAGE, TAG_DONE);
+}
+
+static void mix(UBYTE *out, const UBYTE *a, const UBYTE *b, int num, int den)
+{
+    int i;
+    for (i = 0; i < 3; i++) out[i] = a[i] + ((b[i] - a[i]) * num) / den;
+}
+
+static void release_pens(void)
+{
+    struct ColorMap *cm;
+    int i;
+    if (!pens_ok) return;
+    cm = app.scr->ViewPort.ColorMap;
+    for (i = 0; i < GRAD_PENS; i++) ReleasePen(cm, pen_grad[i]);
+    for (i = 0; i < BG_PENS; i++) ReleasePen(cm, pen_bg[i]);
+    ReleasePen(cm, pen_peak);
+    ReleasePen(cm, pen_white);
+    ReleasePen(cm, pen_black);
+    ReleasePen(cm, pen_ring);
+    ReleasePen(cm, pen_star);
+    ReleasePen(cm, pen_dim);
+    ReleasePen(cm, pen_frame);
+    pens_ok = FALSE;
+}
+
+static void obtain_pens(void)
+{
+    const struct Theme *t = &themes[app.theme];
+    UBYTE c[3];
+    static const UBYTE white[3] = {0xff, 0xf8, 0xf4}, black[3] = {0x08, 0x06, 0x10},
+                       ring[3] = {0xd8, 0xc8, 0xe0}, star[3] = {0xff, 0x9c, 0x1c},
+                       dim[3] = {0x90, 0x88, 0xa0}, frame[3] = {0x50, 0x58, 0x70};
+    int i;
+
+    release_pens();
+    for (i = 0; i < GRAD_PENS; i++) {
+        /* 5 stops spread over GRAD_PENS entries */
+        int pos = i * 4 * 64 / (GRAD_PENS - 1);
+        int seg = pos / 64;
+        if (seg > 3) seg = 3;
+        mix(c, t->grad[seg], t->grad[seg + 1], pos - seg * 64, 64);
+        pen_grad[i] = getpen(c);
+    }
+    for (i = 0; i < BG_PENS; i++) {
+        int half = BG_PENS / 2;
+        if (i < half) mix(c, t->bg[0], t->bg[1], i, half);
+        else mix(c, t->bg[1], t->bg[2], i - half, BG_PENS - half - 1);
+        pen_bg[i] = getpen(c);
+    }
+    pen_peak = getpen(t->peak);
+    pen_white = getpen(white);
+    pen_black = getpen(black);
+    pen_ring = getpen(ring);
+    pen_star = getpen(star);
+    pen_dim = getpen(dim);
+    pen_frame = getpen(frame);
+    pens_ok = TRUE;
+}
+
+/* ------------------------------------------------------------------ */
+/* layout, fonts, offscreen buffer                                      */
+/* ------------------------------------------------------------------ */
+
+static struct TextFont *open_font(const char *name, WORD size, UBYTE style)
+{
+    struct TextAttr ta;
+    struct TextFont *f;
+    ta.ta_Name = (STRPTR)name;
+    ta.ta_YSize = size;
+    ta.ta_Style = style;
+    ta.ta_Flags = 0;
+    f = OpenDiskFont(&ta);
+    if (!f) {
+        ta.ta_Name = (STRPTR)"topaz.font";
+        ta.ta_YSize = 8;
+        ta.ta_Style = 0;
+        f = OpenFont(&ta);
+    }
+    return f;
+}
+
+static void close_fonts(void)
+{
+    if (font_title) CloseFont(font_title);
+    if (font_artist) CloseFont(font_artist);
+    if (font_small) CloseFont(font_small);
+    font_title = font_artist = font_small = NULL;
+}
+
+static void setup_fonts(void)
+{
+    WORD h = lay.h;
+    if (font_title && font_for_h == h) return;
+    close_fonts();
+    font_title = open_font("helvetica.font", h / 8 < 11 ? 11 : h / 8, FSF_BOLD);
+    font_artist = open_font("helvetica.font", h / 12 < 9 ? 9 : h / 12, 0);
+    font_small = open_font("helvetica.font", h / 17 < 9 ? 9 : h / 17, 0);
+    font_for_h = h;
+}
+
+static void do_layout(void)
+{
+    WORD w = app.win->Width, h = app.win->Height;
+    WORD gh, gw, s;
+    int i;
+
+    lay.w = w;
+    lay.h = h;
+    lay.gx0 = w * 5 / 100;
+    lay.gx1 = w - w * 5 / 100;
+    lay.gy0 = h * 16 / 100;
+    lay.gy1 = h * 90 / 100;
+    gh = lay.gy1 - lay.gy0;
+    gw = lay.gx1 - lay.gx0;
+    lay.pitch = gh / 14;
+    if (lay.pitch < 4) lay.pitch = 4;
+    lay.rows = gh / lay.pitch;
+    lay.cols = gw / lay.pitch;
+    if (lay.cols > VIS_MAX_BARS) {
+        lay.cols = VIS_MAX_BARS;
+        lay.pitch = gw / lay.cols;
+    }
+    lay.cell = lay.pitch - (lay.pitch / 5 < 1 ? 1 : lay.pitch / 5);
+    /* centre the grid */
+    lay.gx0 += (gw - lay.cols * lay.pitch) / 2;
+    lay.gy0 = lay.gy1 - lay.rows * lay.pitch;
+
+    s = h;
+    lay.btn[B_CLOSE].cx = w - s * 12 / 100;  lay.btn[B_CLOSE].cy = s * 12 / 100;  lay.btn[B_CLOSE].r = s * 8 / 100;
+    lay.btn[B_PREV].cx = w * 29 / 100;       lay.btn[B_PREV].cy = s * 63 / 100;   lay.btn[B_PREV].r = s * 19 / 100;
+    lay.btn[B_PLAY].cx = w * 50 / 100;       lay.btn[B_PLAY].cy = s * 63 / 100;   lay.btn[B_PLAY].r = s * 19 / 100;
+    lay.btn[B_NEXT].cx = w * 71 / 100;       lay.btn[B_NEXT].cy = s * 63 / 100;   lay.btn[B_NEXT].r = s * 19 / 100;
+    for (i = B_STAR; i <= B_LIST; i++) {
+        lay.btn[i].cx = w - s * 12 / 100;
+        lay.btn[i].cy = s * (27 + (i - B_STAR) * 16) / 100;
+        lay.btn[i].r = s * 7 / 100;
+    }
+    lay.size_x = w - s * 12 / 100;
+    lay.size_y = h - s * 12 / 100;
+
+    vis_setup(&vis, lay.cols, lay.rows);
+    setup_fonts();
+}
+
+static void free_offscreen(void)
+{
+    if (tmpraster) { FreeRaster(tmpraster, tmpw, tmph); tmpraster = NULL; }
+    if (offbm) { WaitBlit(); FreeBitMap(offbm); offbm = NULL; }
+}
+
+static BOOL alloc_offscreen(void)
+{
+    WORD w = app.win->Width, h = app.win->Height;
+    struct BitMap *friend = app.win->RPort->BitMap;
+    ULONG depth = GetBitMapAttr(friend, BMA_DEPTH);
+
+    free_offscreen();
+    offbm = AllocBitMap(w, h, depth, BMF_MINPLANES, friend);
+    if (!offbm) offbm = AllocBitMap(w, h, depth, 0, NULL);
+    if (!offbm) return FALSE;
+    InitRastPort(&offrp);
+    offrp.BitMap = offbm;
+
+    tmpw = w; tmph = h;
+    tmpraster = AllocRaster(w, h);
+    if (!tmpraster) return FALSE;
+    InitTmpRas(&tmpras, tmpraster, RASSIZE(w, h));
+    InitArea(&areainfo, areabuf, sizeof(areabuf) / 5);
+    offrp.TmpRas = &tmpras;
+    offrp.AreaInfo = &areainfo;
+    return TRUE;
+}
+
+/* ------------------------------------------------------------------ */
+/* drawing primitives                                                   */
+/* ------------------------------------------------------------------ */
+
+static struct RastPort *rp = &offrp;
+
+static void box(LONG pen, WORD x0, WORD y0, WORD x1, WORD y1)
+{
+    if (x1 < x0 || y1 < y0) return;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 >= lay.w) x1 = lay.w - 1;
+    if (y1 >= lay.h) y1 = lay.h - 1;
+    if (x1 < x0 || y1 < y0) return;
+    SetAPen(rp, pen);
+    RectFill(rp, x0, y0, x1, y1);
+}
+
+static void disc(LONG pen, WORD cx, WORD cy, WORD r)
+{
+    if (r < 1) return;
+    SetAPen(rp, pen);
+    SetOPen(rp, pen);
+    AreaEllipse(rp, cx, cy, r, r);
+    AreaEnd(rp);
+    BNDRYOFF(rp);
+}
+
+static void ring(LONG pen, WORD cx, WORD cy, WORD r, WORD thick)
+{
+    WORD i;
+    SetAPen(rp, pen);
+    for (i = 0; i < thick; i++) DrawEllipse(rp, cx, cy, r - i, r - i);
+}
+
+static void poly(LONG pen, const WORD *pts, int n)
+{
+    int i;
+    SetAPen(rp, pen);
+    SetOPen(rp, pen);
+    AreaMove(rp, pts[0], pts[1]);
+    for (i = 1; i < n; i++) AreaDraw(rp, pts[i * 2], pts[i * 2 + 1]);
+    AreaEnd(rp);
+    BNDRYOFF(rp);
+}
+
+static void line(LONG pen, WORD x0, WORD y0, WORD x1, WORD y1)
+{
+    SetAPen(rp, pen);
+    Move(rp, x0, y0);
+    Draw(rp, x1, y1);
+}
+
+static void thick_line(LONG pen, WORD x0, WORD y0, WORD x1, WORD y1, WORD t)
+{
+    WORD i, o = t / 2;
+    for (i = 0; i < t; i++) {
+        line(pen, x0 + i - o, y0, x1 + i - o, y1);
+        line(pen, x0, y0 + i - o, x1, y1 + i - o);
+    }
+}
+
+/* text clipped to a width, with a soft drop shadow */
+static void text_shadow(struct TextFont *f, const char *s, WORD x, WORD y, WORD maxw, LONG pen)
+{
+    struct TextExtent te;
+    LONG len = strlen(s), fit;
+    if (!f || !len) return;
+    SetFont(rp, f);
+    SetSoftStyle(rp, (f == font_title && !(f->tf_Style & FSF_BOLD)) ? FSF_BOLD : 0, FSF_BOLD);
+    fit = TextFit(rp, (STRPTR)s, len, &te, NULL, 1, maxw, 32767);
+    if (fit <= 0) return;
+    SetDrMd(rp, JAM1);
+    SetAPen(rp, pen_black);
+    Move(rp, x + 2, y + f->tf_Baseline + 2);
+    Text(rp, (STRPTR)s, fit);
+    SetAPen(rp, pen);
+    Move(rp, x, y + f->tf_Baseline);
+    Text(rp, (STRPTR)s, fit);
+}
+
+/* ------------------------------------------------------------------ */
+/* the picture                                                          */
+/* ------------------------------------------------------------------ */
+
+static LONG row_pen(int row_from_top, int rows)
+{
+    int i = rows > 1 ? row_from_top * (GRAD_PENS - 1) / (rows - 1) : 0;
+    return pen_grad[i];
+}
+
+static void draw_background(void)
+{
+    int i;
+    WORD w = lay.w, h = lay.h;
+    for (i = 0; i < BG_PENS; i++) {
+        WORD x0 = w * i / BG_PENS, x1 = w * (i + 1) / BG_PENS - 1;
+        box(pen_bg[i], x0, 0, x1, h - 1);
+    }
+    /* rounded frame */
+    {
+        WORD r = h / 10;
+        SetAPen(rp, pen_frame);
+        Move(rp, r, 0); Draw(rp, w - 1 - r, 0);
+        Move(rp, r, h - 1); Draw(rp, w - 1 - r, h - 1);
+        Move(rp, 0, r); Draw(rp, 0, h - 1 - r);
+        Move(rp, w - 1, r); Draw(rp, w - 1, h - 1 - r);
+        /* cut the corners with the screen background colour */
+        for (i = 0; i < r; i++) {
+            /* x where the quarter circle starts on this row */
+            LONG dy = r - i, dx = 0;
+            while ((dx + 1) * (dx + 1) + dy * dy <= r * r) dx++;
+            {
+                WORD cut = r - dx;
+                if (cut > 0) {
+                    box(0, 0, i, cut - 1, i);
+                    box(0, w - cut, i, w - 1, i);
+                    box(0, 0, h - 1 - i, cut - 1, h - 1 - i);
+                    box(0, w - cut, h - 1 - i, w - 1, h - 1 - i);
+                }
+                SetAPen(rp, pen_frame);
+                WritePixel(rp, cut, i);
+                WritePixel(rp, w - 1 - cut, i);
+                WritePixel(rp, cut, h - 1 - i);
+                WritePixel(rp, w - 1 - cut, h - 1 - i);
+            }
+        }
+    }
+}
+
+static void cell(int col, int row_from_top, LONG pen)
+{
+    WORD x = lay.gx0 + col * lay.pitch, y = lay.gy0 + row_from_top * lay.pitch;
+    box(pen, x, y, x + lay.cell - 1, y + lay.cell - 1);
+}
+
+static void draw_leds(void)
+{
+    int c, r, rows = lay.rows;
+
+    if (app.mode == MODE_SCOPE) {
+        int mid = rows / 2;
+        for (c = 0; c < lay.cols; c++) {
+            LONG v = vis_window[c * VIS_SAMPLES / lay.cols];
+            int h = (int)(v * (rows / 2) / 26000);
+            int a = h < 0 ? mid : mid - h, b = h < 0 ? mid - h : mid;
+            if (a < 0) a = 0;
+            if (b > rows - 1) b = rows - 1;
+            for (r = a; r <= b; r++) cell(c, r, row_pen(r, rows));
+        }
+        return;
+    }
+
+    for (c = 0; c < lay.cols; c++) {
+        int lit = vis_bar_rows(&vis, c);
+        int pk = vis_peak_row(&vis, c);
+        if (lit > rows) lit = rows;
+        if (app.mode == MODE_MIRROR) {
+            int mid = rows / 2, half = (lit + 1) / 2;
+            for (r = mid - half; r < mid + half; r++)
+                if (r >= 0 && r < rows) cell(c, r, row_pen(r, rows));
+        } else {
+            for (r = rows - lit; r < rows; r++) cell(c, r, row_pen(r, rows));
+            if (pk > lit && pk <= rows) {
+                /* peak cap: a thin bar on top of the peak cell */
+                WORD x = lay.gx0 + c * lay.pitch;
+                WORD y = lay.gy0 + (rows - pk) * lay.pitch;
+                WORD t = lay.cell / 3 < 1 ? 1 : lay.cell / 3;
+                box(pen_peak, x, y, x + lay.cell - 1, y + t - 1);
+            }
+        }
+    }
+}
+
+static void draw_transport(void)
+{
+    int i;
+    for (i = B_PREV; i <= B_NEXT; i++) {
+        struct Btn *b = &lay.btn[i];
+        WORD s = b->r / 2, t = b->r / 12 + 1;
+        WORD cx = b->cx, cy = b->cy;
+        LONG pen = (pressed == i && hover_press == i) ? pen_dim : pen_white;
+        ring(pressed == i && hover_press == i ? pen_white : pen_ring, cx, cy, b->r, b->r > 30 ? 2 : 1);
+
+        if (i == B_PREV || i == B_NEXT) {
+            WORD dir = (i == B_NEXT) ? 1 : -1;
+            WORD tri[6];
+            WORD bx = cx + dir * s * 6 / 10;
+            WORD tip = cx + dir * s * 45 / 100;
+            WORD base = cx - dir * s * 55 / 100;
+            /* shadow then icon */
+            tri[0] = base + 2; tri[1] = cy - s * 6 / 10 + 2;
+            tri[2] = tip + 2;  tri[3] = cy + 2;
+            tri[4] = base + 2; tri[5] = cy + s * 6 / 10 + 2;
+            poly(pen_black, tri, 3);
+            tri[0] = base; tri[1] = cy - s * 6 / 10;
+            tri[2] = tip;  tri[3] = cy;
+            tri[4] = base; tri[5] = cy + s * 6 / 10;
+            poly(pen, tri, 3);
+            if (dir > 0) box(pen, bx - t, cy - s * 6 / 10, bx + t, cy + s * 6 / 10);
+            else box(pen, bx - t, cy - s * 6 / 10, bx + t, cy + s * 6 / 10);
+        } else {
+            BOOL show_pause = (disp_state == PS_PLAYING || disp_state == PS_CONNECTING ||
+                               disp_state == PS_BUFFERING);
+            if (show_pause && disp_stream && disp_state == PS_PLAYING) {
+                /* live radio: stop square */
+                box(pen_black, cx - s / 2 + 2, cy - s / 2 + 2, cx + s / 2 + 2, cy + s / 2 + 2);
+                box(pen, cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2);
+            } else if (show_pause) {
+                WORD bw = s / 3 + 1;
+                box(pen_black, cx - s / 2 - bw / 2 + 2, cy - s * 6 / 10 + 2, cx - s / 2 + bw / 2 + 2, cy + s * 6 / 10 + 2);
+                box(pen_black, cx + s / 2 - bw / 2 + 2, cy - s * 6 / 10 + 2, cx + s / 2 + bw / 2 + 2, cy + s * 6 / 10 + 2);
+                box(pen, cx - s / 2 - bw / 2, cy - s * 6 / 10, cx - s / 2 + bw / 2, cy + s * 6 / 10);
+                box(pen, cx + s / 2 - bw / 2, cy - s * 6 / 10, cx + s / 2 + bw / 2, cy + s * 6 / 10);
+            } else {
+                WORD tri[6];
+                tri[0] = cx - s * 4 / 10 + 2; tri[1] = cy - s * 7 / 10 + 2;
+                tri[2] = cx + s * 7 / 10 + 2; tri[3] = cy + 2;
+                tri[4] = cx - s * 4 / 10 + 2; tri[5] = cy + s * 7 / 10 + 2;
+                poly(pen_black, tri, 3);
+                tri[0] -= 2; tri[1] -= 2; tri[2] -= 2; tri[3] -= 2; tri[4] -= 2; tri[5] -= 2;
+                poly(pen, tri, 3);
+            }
+        }
+    }
+}
+
+static BOOL current_is_fav(void)
+{
+    struct PlItem *it = pl_get(&app.pl, app.cur);
+    return it && pl_find(&app.favs, it->location) != NULL;
+}
+
+static void draw_side(void)
+{
+    static const WORD star_x[10] = {0, 265, 951, 428, 588, 0, -588, -428, -951, -265};
+    static const WORD star_y[10] = {-1000, -364, -309, 139, 809, 450, 809, 139, -309, -364};
+    struct Btn *b;
+    WORD pts[20];
+    int i;
+    WORD R;
+
+    for (i = B_STAR; i <= B_LIST; i++) {
+        b = &lay.btn[i];
+        ring((pressed == i && hover_press == i) ? pen_white : pen_frame, b->cx, b->cy, b->r, 1);
+    }
+
+    /* star: favourite */
+    b = &lay.btn[B_STAR];
+    R = b->r * 8 / 10;
+    for (i = 0; i < 10; i++) {
+        pts[i * 2] = b->cx + star_x[i] * R / 1000;
+        pts[i * 2 + 1] = b->cy + star_y[i] * R / 1000 + R / 8;
+    }
+    if (current_is_fav()) poly(pen_star, pts, 10);
+    else {
+        SetAPen(rp, pen_star);
+        Move(rp, pts[18], pts[19]);
+        for (i = 0; i < 10; i++) Draw(rp, pts[i * 2], pts[i * 2 + 1]);
+    }
+
+    /* bars: visualiser mode */
+    b = &lay.btn[B_MODE];
+    {
+        WORD bw = b->r / 4 + 1, gap = b->r / 3 + 1, hgt = b->r * 9 / 10;
+        static const UBYTE hp[3] = {55, 100, 70};
+        for (i = 0; i < 3; i++) {
+            WORD x = b->cx + (i - 1) * gap;
+            WORD hh = hgt * hp[i] / 100;
+            if (app.mode == MODE_MIRROR)
+                box(pen_white, x - bw / 2, b->cy - hh / 2, x + bw / 2, b->cy + hh / 2);
+            else if (app.mode == MODE_SCOPE)
+                box(pen_white, x - bw / 2, b->cy - (i == 1 ? hh / 2 : 0), x + bw / 2, b->cy + (i == 1 ? 0 : hh / 3));
+            else
+                box(pen_white, x - bw / 2, b->cy + hgt / 2 - hh, x + bw / 2, b->cy + hgt / 2);
+        }
+    }
+
+    /* dots: colour theme */
+    b = &lay.btn[B_THEME];
+    {
+        WORD d = b->r / 4 + 1;
+        disc(pen_grad[GRAD_PENS - 1], b->cx - d * 2 - 1, b->cy, d * 6 / 10);
+        disc(pen_grad[GRAD_PENS / 2], b->cx, b->cy, d);
+        disc(pen_grad[1], b->cx + d * 2 + 1, b->cy, d);
+    }
+
+    /* note: playlist */
+    b = &lay.btn[B_LIST];
+    {
+        WORD u = b->r / 5 + 1;
+        WORD hx = b->cx - u, hy = b->cy + u * 2;
+        disc(pen_white, hx, hy, u + u / 2);
+        box(pen_white, hx + u, b->cy - u * 3, hx + u + (u / 2 > 0 ? u / 2 : 1), hy);
+        thick_line(pen_white, hx + u, b->cy - u * 3, hx + u * 3, b->cy - u, u / 2 + 1);
+    }
+
+    /* close */
+    b = &lay.btn[B_CLOSE];
+    ring((pressed == B_CLOSE && hover_press == B_CLOSE) ? pen_white : pen_ring, b->cx, b->cy, b->r, b->r > 14 ? 2 : 1);
+    {
+        WORD k = b->r * 5 / 10, t = b->r / 6 + 1;
+        thick_line(pen_white, b->cx - k, b->cy - k, b->cx + k, b->cy + k, t);
+        thick_line(pen_white, b->cx - k, b->cy + k, b->cx + k, b->cy - k, t);
+    }
+
+    /* resize grip */
+    {
+        WORD x1 = lay.w - lay.h / 16, y1 = lay.h - lay.h / 16, g = lay.h / 14;
+        for (i = 1; i <= 3; i++)
+            thick_line(pen_ring, x1 - g * i / 2 * 1, y1, x1, y1 - g * i / 2 * 1, 2);
+    }
+}
+
+static void format_time(char *buf, ULONG secs)
+{
+    sprintf(buf, "%lu:%02lu", (unsigned long)(secs / 60), (unsigned long)(secs % 60));
+}
+
+static void draw_text(void)
+{
+    WORD x = lay.w * 5 / 100, maxw = lay.btn[B_CLOSE].cx - lay.btn[B_CLOSE].r - x - 4;
+    WORD y = lay.h * 6 / 100;
+    char status[96];
+    const char *artist = disp_artist;
+
+    text_shadow(font_title, disp_title[0] ? disp_title : "AmiWave", x, y, maxw, pen_white);
+    if (font_title) y += font_title->tf_YSize + lay.h / 40;
+
+    if (disp_state == PS_ERROR || disp_msg[0]) artist = disp_msg;
+    else if (!disp_title[0] && !artist[0]) artist = "Press the note for your playlist";
+    text_shadow(font_artist, artist, x, y, maxw - lay.w / 10, disp_state == PS_ERROR ? pen_star : pen_white);
+
+    /* small status line at the bottom */
+    status[0] = 0;
+    if (disp_state == PS_PLAYING || disp_state == PS_PAUSED) {
+        char t[16];
+        format_time(t, disp_elapsed);
+        if (disp_stream) sprintf(status, "LIVE  %s", t);
+        else strcpy(status, t);
+        if (disp_bitrate) sprintf(status + strlen(status), "   %lu kbps", (unsigned long)disp_bitrate);
+        if (disp_rate) sprintf(status + strlen(status), "   %lu.%lu kHz",
+                               (unsigned long)(disp_rate / 1000), (unsigned long)(disp_rate % 1000 / 100));
+        if (disp_state == PS_PAUSED) strcat(status, "   PAUSED");
+    }
+    if (app.volume < 64) sprintf(status + strlen(status), "   vol %d%%", app.volume * 100 / 64);
+    if (font_small && status[0])
+        text_shadow(font_small, status, x, lay.h - font_small->tf_YSize - lay.h / 60 - 1,
+                    lay.w - x - lay.h / 5, pen_white);
+}
+
+static void render(void)
+{
+    if (!offbm || !pens_ok) return;
+    draw_background();
+    draw_leds();
+    draw_text();
+    draw_transport();
+    draw_side();
+    BltBitMapRastPort(offbm, 0, 0, app.win->RPort, 0, 0, lay.w, lay.h, 0xC0);
+}
+
+/* ------------------------------------------------------------------ */
+/* visualiser tick                                                      */
+/* ------------------------------------------------------------------ */
+
+static void update_vis(void)
+{
+    struct PlayerShared *ps = &app.ps;
+    int i;
+
+    if (disp_state == PS_PLAYING) {
+        int idx = ps->vis_idx;
+        ULONG frames = ps->vis_frames[idx], off;
+        ULONG step = (disp_rate ? disp_rate : 44100) / 25;
+        if (ps->vis_seq != last_vis_seq) {
+            last_vis_seq = ps->vis_seq;
+            ticks_since_vis = 0;
+        } else
+            ticks_since_vis++;
+        if (frames >= VIS_SAMPLES) {
+            off = ticks_since_vis * step;
+            if (off > frames - VIS_SAMPLES) off = frames - VIS_SAMPLES;
+            for (i = 0; i < VIS_SAMPLES; i++) vis_window[i] = ps->vis[idx][off + i];
+            vis_update_spectrum(&vis, vis_window);
+        } else
+            vis_update_fall(&vis);
+    } else if (disp_state == PS_PAUSED || disp_state == PS_BUFFERING || disp_state == PS_CONNECTING) {
+        for (i = 0; i < VIS_SAMPLES; i++) vis_window[i] = 0;
+        vis_update_fall(&vis);
+    } else {
+        /* idle: gentle wave, and a soft sine for the scope */
+        for (i = 0; i < VIS_SAMPLES; i++)
+            vis_window[i] = aw_sin_q15[(i * 2 + vis.frame * 4) & 255] / 6;
+        vis_update_idle(&vis);
+    }
+}
+
+static void start_timer(void)
+{
+    if (!timereq || timer_pending) return;
+    timereq->tr_node.io_Command = TR_ADDREQUEST;
+    timereq->tr_time.tv_secs = 0;
+    timereq->tr_time.tv_micro = (disp_state == PS_PLAYING || app.win->Flags & WFLG_WINDOWACTIVE) ? 40000 : 80000;
+    SendIO((struct IORequest *)timereq);
+    timer_pending = TRUE;
+}
+
+/* ------------------------------------------------------------------ */
+/* playback control                                                     */
+/* ------------------------------------------------------------------ */
+
+void app_play(LONG index)
+{
+    struct PlItem *it;
+    if (app.pl.count == 0) {
+        plwin_open();
+        return;
+    }
+    if (index < 0) index = app.pl.count - 1;
+    if (index >= app.pl.count) index = 0;
+    it = pl_get(&app.pl, index);
+    if (!it) return;
+    app.cur = index;
+    aw_strlcpy(disp_title, it->name, AW_STR);
+    disp_artist[0] = 0;
+    disp_msg[0] = 0;
+    disp_elapsed = 0;
+    disp_stream = strncmp(it->location, "http", 4) == 0;
+    disp_state = PS_CONNECTING;
+    player_command(&app.ps, PC_PLAY, it->location);
+    plwin_update();
+}
+
+void app_stop(void)
+{
+    player_command(&app.ps, PC_STOP, NULL);
+}
+
+void app_playlist_changed(void)
+{
+    if (app.cur >= app.pl.count) app.cur = app.pl.count - 1;
+    render();
+}
+
+static void play_pause(void)
+{
+    switch (disp_state) {
+    case PS_PLAYING:
+        if (disp_stream) app_stop();
+        else player_command(&app.ps, PC_PAUSE, NULL);
+        break;
+    case PS_PAUSED:
+        player_command(&app.ps, PC_RESUME, NULL);
+        break;
+    case PS_CONNECTING:
+    case PS_BUFFERING:
+        app_stop();
+        break;
+    default:
+        app_play(app.cur < 0 ? 0 : app.cur);
+        break;
+    }
+}
+
+static void next_track(int dir)
+{
+    if (app.pl.count == 0) { plwin_open(); return; }
+    if (dir < 0 && !disp_stream && disp_elapsed > 3 &&
+        (disp_state == PS_PLAYING || disp_state == PS_PAUSED)) {
+        app_play(app.cur);             /* back to the start of this one */
+        return;
+    }
+    app_play(app.cur + dir);
+}
+
+static void toggle_fav(void)
+{
+    struct PlItem *it = pl_get(&app.pl, app.cur), *f;
+    if (!it) return;
+    f = pl_find(&app.favs, it->location);
+    if (f) pl_remove(&app.favs, f);
+    else {
+        /* prefer the live title for streams? keep the station name */
+        pl_add(&app.favs, it->location, it->name);
+    }
+    pl_save(&app.favs, FAVS_FILE);
+}
+
+static void set_volume(int v)
+{
+    if (v < 0) v = 0;
+    if (v > 64) v = 64;
+    app.volume = v;
+    app.ps.volume = v;
+}
+
+static void status_changed(void)
+{
+    struct PlayerShared *ps = &app.ps;
+    int finished;
+    ObtainSemaphore(&ps->lock);
+    disp_state = ps->state;
+    if (ps->title[0]) aw_strlcpy(disp_title, ps->title, AW_STR);
+    aw_strlcpy(disp_artist, ps->artist, AW_STR);
+    aw_strlcpy(disp_msg, ps->message, AW_STR);
+    disp_elapsed = ps->elapsed;
+    disp_bitrate = ps->bitrate;
+    disp_rate = ps->samplerate;
+    disp_stream = ps->is_stream;
+    finished = ps->finished;
+    ps->finished = 0;
+    ps->title[0] = 0;          /* only take new titles */
+    ReleaseSemaphore(&ps->lock);
+
+    if (finished && app.pl.count > 0) app_play(app.cur + 1);
+}
+
+/* ------------------------------------------------------------------ */
+/* input                                                                */
+/* ------------------------------------------------------------------ */
+
+static int hit(WORD x, WORD y)
+{
+    int i;
+    for (i = 0; i < NBUTTONS; i++) {
+        LONG dx = x - lay.btn[i].cx, dy = y - lay.btn[i].cy, r = lay.btn[i].r + 2;
+        if (dx * dx + dy * dy <= r * r) return i;
+    }
+    return -1;
+}
+
+static void press(int b)
+{
+    switch (b) {
+    case B_CLOSE: quit = TRUE; break;
+    case B_PREV:  next_track(-1); break;
+    case B_PLAY:  play_pause(); break;
+    case B_NEXT:  next_track(1); break;
+    case B_STAR:  toggle_fav(); break;
+    case B_MODE:  app.mode = (app.mode + 1) % NMODES; break;
+    case B_THEME:
+        app.theme = (app.theme + 1) % NTHEMES;
+        obtain_pens();
+        break;
+    case B_LIST:
+        if (app.plwin) plwin_close();
+        else plwin_open();
+        break;
+    }
+}
+
+static void handle_window(void)
+{
+    struct IntuiMessage *im;
+    BOOL moved = FALSE, sized = FALSE;
+    WORD mx = 0, my = 0;
+
+    while ((im = (struct IntuiMessage *)GetMsg(app.win->UserPort)) != NULL) {
+        ULONG cls = im->Class;
+        UWORD code = im->Code;
+        WORD x = im->MouseX, y = im->MouseY;
+        ReplyMsg((struct Message *)im);
+
+        switch (cls) {
+        case IDCMP_CLOSEWINDOW:
+            quit = TRUE;
+            break;
+        case IDCMP_NEWSIZE:
+            if (alloc_offscreen()) {
+                do_layout();
+                render();
+            }
+            break;
+        case IDCMP_REFRESHWINDOW:
+            BeginRefresh(app.win);
+            EndRefresh(app.win, TRUE);
+            render();
+            break;
+        case IDCMP_MOUSEBUTTONS:
+            if (code == SELECTDOWN) {
+                int b = hit(x, y);
+                if (b >= 0) {
+                    pressed = hover_press = b;
+                } else if (x >= lay.size_x && y >= lay.size_y) {
+                    resizing = 1;
+                } else {
+                    dragging = 1;
+                }
+                drag_mx = app.scr->MouseX;
+                drag_my = app.scr->MouseY;
+                drag_wx = app.win->LeftEdge;
+                drag_wy = app.win->TopEdge;
+                drag_ww = app.win->Width;
+                drag_wh = app.win->Height;
+            } else if (code == SELECTUP) {
+                if (pressed >= 0 && hit(x, y) == pressed) press(pressed);
+                pressed = hover_press = -1;
+                dragging = resizing = 0;
+            }
+            break;
+        case IDCMP_MOUSEMOVE:
+            mx = app.scr->MouseX;
+            my = app.scr->MouseY;
+            if (dragging) moved = TRUE;
+            if (resizing) sized = TRUE;
+            if (pressed >= 0) hover_press = hit(x, y);
+            break;
+        case IDCMP_VANILLAKEY:
+            switch (code) {
+            case 27: quit = TRUE; break;
+            case ' ': play_pause(); break;
+            case 'n': case 'N': next_track(1); break;
+            case 'b': case 'B': next_track(-1); break;
+            case 's': case 'S': app_stop(); break;
+            case 'p': case 'P': case 'l': case 'L': press(B_LIST); break;
+            case 'm': case 'M': press(B_MODE); break;
+            case 't': case 'T': press(B_THEME); break;
+            case 'f': case 'F': toggle_fav(); break;
+            case '+': case '=': set_volume(app.volume + 4); break;
+            case '-': set_volume(app.volume - 4); break;
+            }
+            break;
+        case IDCMP_RAWKEY:
+            switch (code) {
+            case 0x4C: set_volume(app.volume + 4); break;   /* up */
+            case 0x4D: set_volume(app.volume - 4); break;   /* down */
+            case 0x4E: next_track(1); break;                /* right */
+            case 0x4F: next_track(-1); break;               /* left */
+            }
+            break;
+        }
+    }
+
+    if (moved) {
+        WORD tx = drag_wx + (mx - drag_mx), ty = drag_wy + (my - drag_my);
+        if (tx < 0) tx = 0;
+        if (ty < 0) ty = 0;
+        if (tx + app.win->Width > app.scr->Width) tx = app.scr->Width - app.win->Width;
+        if (ty + app.win->Height > app.scr->Height) ty = app.scr->Height - app.win->Height;
+        ChangeWindowBox(app.win, tx, ty, app.win->Width, app.win->Height);
+    }
+    if (sized) {
+        WORD tw = drag_ww + (mx - drag_mx), th = drag_wh + (my - drag_my);
+        if (tw < app.win->MinWidth) tw = app.win->MinWidth;
+        if (th < app.win->MinHeight) th = app.win->MinHeight;
+        if (app.win->LeftEdge + tw > app.scr->Width) tw = app.scr->Width - app.win->LeftEdge;
+        if (app.win->TopEdge + th > app.scr->Height) th = app.scr->Height - app.win->TopEdge;
+        if (tw != app.win->Width || th != app.win->Height)
+            ChangeWindowBox(app.win, app.win->LeftEdge, app.win->TopEdge, tw, th);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+/* settings                                                             */
+/* ------------------------------------------------------------------ */
+
+static WORD pref_x = -1, pref_y = -1, pref_w = 480, pref_h = 220;
+
+static void load_prefs(void)
+{
+    BPTR fh = Open((STRPTR)PREFS_FILE, MODE_OLDFILE);
+    char line[128];
+    if (!fh) return;
+    if (FGets(fh, (STRPTR)line, sizeof(line))) {
+        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 220;
+        if (sscanf(line, "%d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h) >= 3) {
+            if (t >= 0 && t < NTHEMES) app.theme = t;
+            if (m >= 0 && m < NMODES) app.mode = m;
+            if (v >= 0 && v <= 64) app.volume = v;
+            pref_x = x; pref_y = y;
+            if (w >= 280 && h >= 130) { pref_w = w; pref_h = h; }
+        }
+    }
+    Close(fh);
+}
+
+static void save_prefs(void)
+{
+    BPTR fh = Open((STRPTR)PREFS_FILE, MODE_NEWFILE);
+    char line[128];
+    if (!fh) return;
+    sprintf(line, "%d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
+            app.win ? app.win->LeftEdge : -1, app.win ? app.win->TopEdge : -1,
+            app.win ? app.win->Width : 480, app.win ? app.win->Height : 220);
+    FPuts(fh, (STRPTR)line);
+    Close(fh);
+}
+
+static void default_stations(void)
+{
+    pl_add(&app.pl, "http://ice1.somafm.com/vaporwaves-128-mp3", "SomaFM Vaporwaves");
+    pl_add(&app.pl, "http://ice1.somafm.com/groovesalad-128-mp3", "SomaFM Groove Salad");
+    pl_add(&app.pl, "http://ice1.somafm.com/defcon-128-mp3", "SomaFM DEF CON Radio");
+    pl_add(&app.pl, "http://ice1.somafm.com/spacestation-128-mp3", "SomaFM Space Station");
+    pl_add(&app.pl, "http://stream.radioparadise.com/mp3-128", "Radio Paradise");
+}
+
+/* files given on the command line or as Workbench project icons */
+static int add_args(int argc, char **argv)
+{
+    int added = 0, i;
+    if (argc > 1) {
+        for (i = 1; i < argc; i++) {
+            if (pl_add(&app.pl, argv[i], NULL)) added++;
+        }
+    } else if (argc == 0 && argv) {
+        struct WBStartup *wbs = (struct WBStartup *)argv;
+        char path[512];
+        for (i = 1; i < wbs->sm_NumArgs; i++) {
+            struct WBArg *a = &wbs->sm_ArgList[i];
+            if (!a->wa_Lock || !NameFromLock(a->wa_Lock, (STRPTR)path, sizeof(path))) continue;
+            AddPart((STRPTR)path, a->wa_Name, sizeof(path));
+            if (pl_add(&app.pl, path, NULL)) added++;
+        }
+    }
+    return added;
+}
+
+/* ------------------------------------------------------------------ */
+
+int main(int argc, char **argv)
+{
+    BYTE sigbit = -1;
+    int rc = 20, newargs;
+    LONG first_new;
+
+    memset(&app, 0, sizeof(app));
+    app.cur = -1;
+    app.volume = 64;
+    pl_init(&app.pl);
+    pl_init(&app.favs);
+    InitSemaphore(&app.ps.lock);
+    (void)version;
+
+    load_prefs();
+    pl_load(&app.pl, PLAYLIST_FILE);
+    pl_load(&app.favs, FAVS_FILE);
+    first_new = app.pl.count;
+    newargs = add_args(argc, argv);
+    if (app.pl.count == 0) default_stations();
+
+    sigbit = AllocSignal(-1);
+    if (sigbit < 0) goto out;
+    app.ps.gui_task = FindTask(NULL);
+    app.ps.gui_sigmask = 1UL << sigbit;
+    app.ps.volume = app.volume;
+
+    if (!player_start(&app.ps)) {
+        PutStr((STRPTR)"AmiWave: can't start the player process\n");
+        goto out;
+    }
+
+    app.scr = LockPubScreen(NULL);
+    if (!app.scr) goto out;
+
+    if (pref_x < 0 || pref_x + pref_w > app.scr->Width) pref_x = (app.scr->Width - pref_w) / 2;
+    if (pref_y < 0 || pref_y + pref_h > app.scr->Height) pref_y = (app.scr->Height - pref_h) / 3;
+    if (pref_w > app.scr->Width) pref_w = app.scr->Width;
+    if (pref_h > app.scr->Height) pref_h = app.scr->Height;
+
+    app.win = OpenWindowTags(NULL,
+        WA_Left, pref_x, WA_Top, pref_y,
+        WA_Width, pref_w, WA_Height, pref_h,
+        WA_MinWidth, 280, WA_MinHeight, 130,
+        WA_MaxWidth, ~0, WA_MaxHeight, ~0,
+        WA_Borderless, TRUE,
+        WA_Activate, TRUE,
+        WA_RMBTrap, TRUE,
+        WA_ReportMouse, TRUE,
+        WA_SimpleRefresh, TRUE,
+        WA_Title, (ULONG)"AmiWave",
+        WA_PubScreen, (ULONG)app.scr,
+        WA_IDCMP, IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_NEWSIZE | IDCMP_REFRESHWINDOW |
+                  IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_CLOSEWINDOW,
+        TAG_DONE);
+    UnlockPubScreen(NULL, app.scr);
+    if (!app.win) goto out;
+
+    timerport = CreateMsgPort();
+    if (timerport) timereq = (struct timerequest *)CreateIORequest(timerport, sizeof(struct timerequest));
+    if (!timereq || OpenDevice((STRPTR)TIMERNAME, UNIT_VBLANK, (struct IORequest *)timereq, 0) != 0) {
+        if (timereq) DeleteIORequest((struct IORequest *)timereq);
+        timereq = NULL;
+        goto out;
+    }
+
+    obtain_pens();
+    if (!alloc_offscreen()) goto out;
+    do_layout();
+    render();
+
+    if (newargs > 0) app_play(first_new);
+
+    start_timer();
+    rc = 0;
+
+    while (!quit) {
+        ULONG winsig = 1UL << app.win->UserPort->mp_SigBit;
+        ULONG timsig = 1UL << timerport->mp_SigBit;
+        ULONG plsig = plwin_sigmask();
+        ULONG sigs = Wait(winsig | timsig | plsig | app.ps.gui_sigmask | SIGBREAKF_CTRL_C);
+
+        if (sigs & SIGBREAKF_CTRL_C) quit = TRUE;
+        if (sigs & app.ps.gui_sigmask) status_changed();
+        if (sigs & winsig) handle_window();
+        if (plsig && (sigs & plsig)) plwin_handle();
+        if (sigs & timsig) {
+            if (CheckIO((struct IORequest *)timereq)) {
+                WaitIO((struct IORequest *)timereq);
+                timer_pending = FALSE;
+                update_vis();
+                render();
+                start_timer();
+            }
+        }
+    }
+
+out:
+    if (app.ps.player_task) player_quit(&app.ps);
+    plwin_close();
+    plwin_cleanup();
+    if (timereq) {
+        if (timer_pending) {
+            AbortIO((struct IORequest *)timereq);
+            WaitIO((struct IORequest *)timereq);
+        }
+        CloseDevice((struct IORequest *)timereq);
+        DeleteIORequest((struct IORequest *)timereq);
+    }
+    if (timerport) DeleteMsgPort(timerport);
+    if (app.win) {
+        save_prefs();
+        free_offscreen();
+        release_pens();
+        close_fonts();
+        CloseWindow(app.win);
+        pl_save(&app.pl, PLAYLIST_FILE);
+    }
+    pl_clear(&app.pl);
+    pl_clear(&app.favs);
+    if (sigbit >= 0) FreeSignal(sigbit);
+    return rc;
+}

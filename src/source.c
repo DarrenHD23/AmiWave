@@ -1,0 +1,836 @@
+/*
+ * AmiWave - input sources
+ *
+ *  - local MP3 files (reads ID3v2 / ID3v1 for title and artist)
+ *  - http:// streams: Shoutcast / Icecast with ICY metadata, redirects,
+ *    and .pls / .m3u playlist URLs
+ *
+ * The network code uses bsdsocket.library (Roadshow, AmiTCP, Miami...).
+ * It is opened by the process that plays, because sockets belong to the
+ * task that opened the library.
+ */
+#include <exec/types.h>
+#include <exec/memory.h>
+#include <dos/dos.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+
+#include <proto/bsdsocket.h>
+#include <sys/socket.h>
+#include <sys/filio.h>
+#include <netinet/in.h>
+#include <netdb.h>
+
+#include <string.h>
+
+#include "source.h"
+#include "shared.h"
+
+struct Library *SocketBase = NULL;   /* opened on demand, see net_init() */
+
+#define RING_SIZE      (192 * 1024)
+#define AW_EWOULDBLOCK 35
+#define AW_EINPROGRESS 36
+#define AW_EINTR       4
+
+#define CONNECT_TIMEOUT 12
+#define READ_TIMEOUT    20
+
+/* ------------------------------------------------------------------ */
+/* small helpers                                                        */
+/* ------------------------------------------------------------------ */
+
+static int lower(int c)
+{
+    if (c >= 'A' && c <= 'Z') return c + 32;
+    return c;
+}
+
+static int strnicmp_aw(const char *a, const char *b, int n)
+{
+    while (n-- > 0) {
+        int ca = lower((unsigned char)*a++), cb = lower((unsigned char)*b++);
+        if (ca != cb) return ca - cb;
+        if (!ca) return 0;
+    }
+    return 0;
+}
+
+static const char *stristr_aw(const char *h, const char *n)
+{
+    int ln = strlen(n);
+    for (; *h; h++)
+        if (strnicmp_aw(h, n, ln) == 0) return h;
+    return NULL;
+}
+
+static int ends_with_i(const char *s, const char *ext)
+{
+    int ls = strlen(s), le = strlen(ext);
+    /* ignore a query string */
+    const char *q = strchr(s, '?');
+    if (q) ls = q - s;
+    return ls >= le && strnicmp_aw(s + ls - le, ext, le) == 0;
+}
+
+static LONG atol_aw(const char *s)
+{
+    LONG v = 0;
+    while (*s == ' ') s++;
+    while (*s >= '0' && *s <= '9') v = v * 10 + (*s++ - '0');
+    return v;
+}
+
+static void trim(char *s)
+{
+    int l = strlen(s);
+    while (l > 0 && (s[l - 1] == ' ' || s[l - 1] == '\r' || s[l - 1] == '\n' || s[l - 1] == '\t'))
+        s[--l] = 0;
+    while (*s == ' ' || *s == '\t') memmove(s, s + 1, strlen(s));
+}
+
+const char *src_display_name(const char *loc)
+{
+    const char *p = loc, *last = loc;
+    if (strnicmp_aw(loc, "http://", 7) == 0 || strnicmp_aw(loc, "https://", 8) == 0)
+        return loc;
+    for (; *p; p++)
+        if (*p == '/' || *p == ':') last = p + 1;
+    return last;
+}
+
+/* ------------------------------------------------------------------ */
+/* text decoding for tags and metadata (to Latin-1, the Amiga charset)  */
+/* ------------------------------------------------------------------ */
+
+static void utf8_to_latin1(char *dst, const UBYTE *src, LONG len, LONG dsize)
+{
+    LONG i = 0, o = 0;
+    while (i < len && o < dsize - 1) {
+        UBYTE c = src[i];
+        if (c == 0) break;
+        if (c < 0x80) { dst[o++] = c; i++; }
+        else if ((c & 0xE0) == 0xC0 && i + 1 < len) {
+            ULONG cp = ((c & 0x1F) << 6) | (src[i + 1] & 0x3F);
+            dst[o++] = cp < 256 ? (char)cp : '?';
+            i += 2;
+        } else if ((c & 0xF0) == 0xE0) {
+            ULONG cp = 0;
+            if (i + 2 < len) cp = ((c & 0x0F) << 12) | ((src[i + 1] & 0x3F) << 6) | (src[i + 2] & 0x3F);
+            /* a few common typographic characters */
+            if (cp == 0x2019 || cp == 0x2018) dst[o++] = '\'';
+            else if (cp == 0x201C || cp == 0x201D) dst[o++] = '"';
+            else if (cp == 0x2013 || cp == 0x2014) dst[o++] = '-';
+            else dst[o++] = '?';
+            i += 3;
+        } else if ((c & 0xF8) == 0xF0) { dst[o++] = '?'; i += 4; }
+        else { dst[o++] = c; i++; }   /* not UTF-8 after all: keep Latin-1 */
+    }
+    dst[o] = 0;
+}
+
+static int looks_utf8(const UBYTE *s, LONG len)
+{
+    LONG i;
+    int multi = 0;
+    for (i = 0; i < len && s[i]; i++) {
+        if (s[i] < 0x80) continue;
+        if ((s[i] & 0xE0) == 0xC0 && i + 1 < len && (s[i + 1] & 0xC0) == 0x80) { multi = 1; i++; continue; }
+        if ((s[i] & 0xF0) == 0xE0 && i + 2 < len && (s[i + 1] & 0xC0) == 0x80 && (s[i + 2] & 0xC0) == 0x80) { multi = 1; i += 2; continue; }
+        return 0;
+    }
+    return multi;
+}
+
+static void id3_text(char *dst, LONG dsize, const UBYTE *p, LONG len)
+{
+    UBYTE enc;
+    LONG o = 0, i;
+    dst[0] = 0;
+    if (len < 1) return;
+    enc = p[0];
+    p++; len--;
+    if (enc == 1 || enc == 2) {          /* UTF-16 (with BOM) / UTF-16BE */
+        int be = 1;
+        if (enc == 1 && len >= 2) {
+            if (p[0] == 0xFF && p[1] == 0xFE) be = 0;
+            if ((p[0] == 0xFF && p[1] == 0xFE) || (p[0] == 0xFE && p[1] == 0xFF)) { p += 2; len -= 2; }
+        }
+        for (i = 0; i + 1 < len && o < dsize - 1; i += 2) {
+            UWORD cp = be ? (p[i] << 8) | p[i + 1] : (p[i + 1] << 8) | p[i];
+            if (cp == 0) break;
+            dst[o++] = cp < 256 ? (char)cp : '?';
+        }
+        dst[o] = 0;
+    } else if (enc == 3) {
+        utf8_to_latin1(dst, p, len, dsize);
+    } else {
+        for (i = 0; i < len && p[i] && o < dsize - 1; i++) dst[o++] = p[i];
+        dst[o] = 0;
+    }
+    trim(dst);
+}
+
+static ULONG be32(const UBYTE *p) { return ((ULONG)p[0] << 24) | ((ULONG)p[1] << 16) | ((ULONG)p[2] << 8) | p[3]; }
+static ULONG syncsafe(const UBYTE *p) { return ((ULONG)(p[0] & 0x7f) << 21) | ((ULONG)(p[1] & 0x7f) << 14) | ((ULONG)(p[2] & 0x7f) << 7) | (p[3] & 0x7f); }
+
+static void parse_id3v2(struct Source *s, const UBYTE *tag, LONG size, int ver)
+{
+    LONG pos = 0;
+    while (pos + 10 <= size) {
+        const UBYTE *f = tag + pos;
+        LONG fsize, hdr;
+        char id[5];
+        if (ver == 2) {
+            if (pos + 6 > size || f[0] == 0) break;
+            id[0] = f[0]; id[1] = f[1]; id[2] = f[2]; id[3] = 0;
+            fsize = (f[3] << 16) | (f[4] << 8) | f[5];
+            hdr = 6;
+        } else {
+            if (f[0] == 0) break;
+            CopyMem((APTR)f, id, 4); id[4] = 0;
+            fsize = (ver == 4) ? (LONG)syncsafe(f + 4) : (LONG)be32(f + 4);
+            hdr = 10;
+        }
+        if (fsize <= 0 || pos + hdr + fsize > size) break;
+        if (!strcmp(id, "TIT2") || !strcmp(id, "TT2"))
+            id3_text(s->title, sizeof(s->title), f + hdr, fsize);
+        else if (!strcmp(id, "TPE1") || !strcmp(id, "TP1"))
+            id3_text(s->artist, sizeof(s->artist), f + hdr, fsize);
+        pos += hdr + fsize;
+    }
+}
+
+static void read_tags(struct Source *s)
+{
+    UBYTE h[10];
+    LONG start = 0;
+
+    if (Read(s->fh, h, 10) == 10 && h[0] == 'I' && h[1] == 'D' && h[2] == '3') {
+        LONG size = syncsafe(h + 6);
+        int ver = h[3];
+        start = 10 + size + ((h[5] & 0x10) ? 10 : 0);
+        if (size > 0 && size < 512 * 1024 && !(h[5] & 0x80)) {   /* no unsync support */
+            UBYTE *tag = AllocVec(size, MEMF_ANY);
+            if (tag) {
+                if (Read(s->fh, tag, size) == size) {
+                    LONG skip = 0;
+                    if ((h[5] & 0x40) && ver >= 3 && size > 4)   /* extended header */
+                        skip = (ver == 4) ? (LONG)syncsafe(tag) : (LONG)be32(tag) + 4;
+                    if (skip < size) parse_id3v2(s, tag + skip, size - skip, ver);
+                }
+                FreeVec(tag);
+            }
+        }
+    }
+
+    if (!s->title[0]) {                         /* ID3v1 at the end */
+        UBYTE v1[128];
+        if (Seek(s->fh, -128, OFFSET_END) >= 0 && Read(s->fh, v1, 128) == 128 &&
+            v1[0] == 'T' && v1[1] == 'A' && v1[2] == 'G') {
+            CopyMem(v1 + 3, s->title, 30);  s->title[30] = 0;  trim(s->title);
+            CopyMem(v1 + 33, s->artist, 30); s->artist[30] = 0; trim(s->artist);
+        }
+    }
+    Seek(s->fh, start, OFFSET_BEGINNING);
+}
+
+/* ------------------------------------------------------------------ */
+/* network                                                              */
+/* ------------------------------------------------------------------ */
+
+static int net_init(struct Source *s)
+{
+    if (SocketBase) return 1;
+    SocketBase = OpenLibrary("bsdsocket.library", 4);
+    if (!SocketBase) {
+        aw_strlcpy(s->error, "No TCP/IP stack (bsdsocket.library)", sizeof(s->error));
+        return 0;
+    }
+    return 1;
+}
+
+void src_net_cleanup(void)
+{
+    if (SocketBase) {
+        CloseLibrary(SocketBase);
+        SocketBase = NULL;
+    }
+}
+
+/* wait until the socket is readable (or writable). 1 ready, 0 timeout,
+   SRC_INTR if one of sigmask arrived, SRC_ERR on error */
+static int sock_wait(LONG sock, int for_write, LONG seconds, ULONG sigmask)
+{
+    fd_set fds;
+    ULONG tv[2];
+    ULONG sigs = sigmask;
+    LONG r;
+
+    FD_ZERO(&fds);
+    FD_SET(sock, &fds);
+    tv[0] = seconds;
+    tv[1] = 0;
+    r = WaitSelect(sock + 1, for_write ? NULL : (APTR)&fds, for_write ? (APTR)&fds : NULL,
+                   NULL, (APTR)tv, &sigs);
+    if (r < 0) return (Errno() == AW_EINTR) ? SRC_INTR : SRC_ERR;
+    if (sigs & sigmask) {
+        /* WaitSelect took the signal away; put it back for the caller */
+        SetSignal(sigs & sigmask, sigs & sigmask);
+        return SRC_INTR;
+    }
+    return r > 0 ? 1 : 0;
+}
+
+struct Url {
+    char host[128];
+    char path[384];
+    UWORD port;
+};
+
+static int parse_url(const char *u, struct Url *url, char *err)
+{
+    const char *p, *slash, *colon;
+    int hl;
+
+    if (strnicmp_aw(u, "https://", 8) == 0) {
+        aw_strlcpy(err, "HTTPS streams are not supported - try http://", 128);
+        return 0;
+    }
+    if (strnicmp_aw(u, "http://", 7) != 0) {
+        aw_strlcpy(err, "Not an http:// address", 128);
+        return 0;
+    }
+    p = u + 7;
+    slash = strchr(p, '/');
+    if (!slash) slash = p + strlen(p);
+    colon = memchr(p, ':', slash - p);
+    url->port = 80;
+    hl = (colon ? colon : slash) - p;
+    if (hl <= 0 || hl >= (int)sizeof(url->host)) {
+        aw_strlcpy(err, "Bad address", 128);
+        return 0;
+    }
+    CopyMem((APTR)p, url->host, hl);
+    url->host[hl] = 0;
+    if (colon) url->port = (UWORD)atol_aw(colon + 1);
+    if (*slash) aw_strlcpy(url->path, slash, sizeof(url->path));
+    else aw_strlcpy(url->path, "/", sizeof(url->path));
+    return 1;
+}
+
+static LONG tcp_connect(struct Source *s, struct Url *url, ULONG sigmask)
+{
+    struct hostent *he;
+    struct sockaddr_in sa;
+    LONG sock, one = 1, r;
+
+    he = gethostbyname((STRPTR)url->host);
+    if (!he || !he->h_addr_list || !he->h_addr_list[0]) {
+        aw_strlcpy(s->error, "Can't find server ", sizeof(s->error));
+        strncat(s->error, url->host, sizeof(s->error) - strlen(s->error) - 1);
+        return SRC_ERR;
+    }
+    sock = socket(AF_INET, SOCK_STREAM, 0);
+    if (sock < 0) {
+        aw_strlcpy(s->error, "Can't create socket", sizeof(s->error));
+        return SRC_ERR;
+    }
+    IoctlSocket(sock, FIONBIO, (APTR)&one);
+
+    memset(&sa, 0, sizeof(sa));
+    sa.sin_len = sizeof(sa);
+    sa.sin_family = AF_INET;
+    sa.sin_port = htons(url->port);
+    CopyMem(he->h_addr_list[0], &sa.sin_addr, 4);
+
+    r = connect(sock, (struct sockaddr *)&sa, sizeof(sa));
+    if (r < 0) {
+        LONG e = Errno();
+        if (e != AW_EINPROGRESS && e != AW_EWOULDBLOCK) {
+            CloseSocket(sock);
+            aw_strlcpy(s->error, "Connection refused", sizeof(s->error));
+            return SRC_ERR;
+        }
+        r = sock_wait(sock, 1, CONNECT_TIMEOUT, sigmask);
+        if (r != 1) {
+            CloseSocket(sock);
+            if (r == SRC_INTR) return SRC_INTR;
+            aw_strlcpy(s->error, "Connection timed out", sizeof(s->error));
+            return SRC_ERR;
+        } else {
+            LONG soerr = 0;
+            LONG len = sizeof(soerr);
+            getsockopt(sock, SOL_SOCKET, SO_ERROR, &soerr, (APTR)&len);
+            if (soerr) {
+                CloseSocket(sock);
+                aw_strlcpy(s->error, "Can't connect to server", sizeof(s->error));
+                return SRC_ERR;
+            }
+        }
+    }
+    return sock;
+}
+
+static int send_all(LONG sock, const char *buf, LONG len, ULONG sigmask)
+{
+    while (len > 0) {
+        LONG n = send(sock, (APTR)buf, len, 0);
+        if (n < 0) {
+            if (Errno() == AW_EWOULDBLOCK) {
+                int w = sock_wait(sock, 1, CONNECT_TIMEOUT, sigmask);
+                if (w != 1) return w == SRC_INTR ? SRC_INTR : SRC_ERR;
+                continue;
+            }
+            return SRC_ERR;
+        }
+        buf += n;
+        len -= n;
+    }
+    return 1;
+}
+
+/* ---- ring buffer -------------------------------------------------- */
+
+static void ring_put(struct Source *s, const UBYTE *d, LONG n)
+{
+    while (n > 0 && s->rcount < s->rsize) {
+        LONG chunk = s->rsize - s->rtail;
+        if (chunk > n) chunk = n;
+        if (chunk > s->rsize - s->rcount) chunk = s->rsize - s->rcount;
+        CopyMem((APTR)d, s->ring + s->rtail, chunk);
+        s->rtail = (s->rtail + chunk) % s->rsize;
+        s->rcount += chunk;
+        d += chunk;
+        n -= chunk;
+    }
+}
+
+static LONG ring_get(struct Source *s, UBYTE *d, LONG n)
+{
+    LONG got = 0;
+    while (n > 0 && s->rcount > 0) {
+        LONG chunk = s->rsize - s->rhead;
+        if (chunk > n) chunk = n;
+        if (chunk > s->rcount) chunk = s->rcount;
+        CopyMem(s->ring + s->rhead, d, chunk);
+        s->rhead = (s->rhead + chunk) % s->rsize;
+        s->rcount -= chunk;
+        d += chunk;
+        n -= chunk;
+        got += chunk;
+    }
+    return got;
+}
+
+/* ---- ICY metadata ------------------------------------------------- */
+
+static void parse_meta(struct Source *s)
+{
+    const char *p = strstr(s->metabuf, "StreamTitle='");
+    char text[256], *dash;
+    const char *end;
+    if (!p) return;
+    p += 13;
+    end = strstr(p, "';");
+    if (!end) end = p + strlen(p);
+    if (end - p > 250) end = p + 250;
+    if (looks_utf8((const UBYTE *)p, end - p)) {
+        utf8_to_latin1(text, (const UBYTE *)p, end - p, sizeof(text));
+    } else {
+        CopyMem((APTR)p, text, end - p);
+        text[end - p] = 0;
+    }
+    trim(text);
+    if (!text[0]) return;
+
+    dash = strstr(text, " - ");
+    if (dash) {
+        *dash = 0;
+        aw_strlcpy(s->artist, text, sizeof(s->artist));
+        aw_strlcpy(s->title, dash + 3, sizeof(s->title));
+        trim(s->artist);
+        trim(s->title);
+    } else {
+        aw_strlcpy(s->title, text, sizeof(s->title));
+        aw_strlcpy(s->artist, s->station, sizeof(s->artist));
+    }
+    s->info_changed = 1;
+}
+
+/* split raw stream bytes into audio (to the ring) and metadata */
+static void feed_raw(struct Source *s, const UBYTE *d, LONG n)
+{
+    LONG i = 0;
+    if (s->metaint <= 0) {
+        ring_put(s, d, n);
+        return;
+    }
+    while (i < n) {
+        if (s->metastate == 0) {
+            LONG take = n - i;
+            if (take > s->metaleft) take = s->metaleft;
+            ring_put(s, d + i, take);
+            i += take;
+            s->metaleft -= take;
+            if (s->metaleft == 0) s->metastate = 1;
+        } else if (s->metastate == 1) {
+            s->metalen = d[i++] * 16;
+            s->metapos = 0;
+            if (s->metalen == 0) {
+                s->metastate = 0;
+                s->metaleft = s->metaint;
+            } else
+                s->metastate = 2;
+        } else {
+            LONG take = n - i;
+            if (take > s->metalen - s->metapos) take = s->metalen - s->metapos;
+            if (s->metapos + take <= 4096)
+                CopyMem((APTR)(d + i), s->metabuf + s->metapos, take);
+            i += take;
+            s->metapos += take;
+            if (s->metapos >= s->metalen) {
+                s->metabuf[s->metalen < 4096 ? s->metalen : 4096] = 0;
+                parse_meta(s);
+                s->metastate = 0;
+                s->metaleft = s->metaint;
+            }
+        }
+    }
+}
+
+/* read whatever the socket has right now. Returns bytes, 0 nothing,
+   SRC_EOF on close, SRC_ERR */
+static LONG pump(struct Source *s)
+{
+    UBYTE tmp[4096];
+    LONG total = 0;
+    for (;;) {
+        LONG room = s->rsize - s->rcount, n;
+        if (room < 4096 + 16) break;    /* leave room for one chunk */
+        n = recv(s->sock, tmp, sizeof(tmp), 0);
+        if (n == 0) { s->eof = 1; return total ? total : SRC_EOF; }
+        if (n < 0) {
+            if (Errno() == AW_EWOULDBLOCK) break;
+            if (total) break;
+            aw_strlcpy(s->error, "Connection lost", sizeof(s->error));
+            return SRC_ERR;
+        }
+        feed_raw(s, tmp, n);
+        total += n;
+    }
+    return total;
+}
+
+static void header_value(char *dst, LONG size, const char *headers, const char *name)
+{
+    const char *p = headers;
+    int ln = strlen(name);
+    dst[0] = 0;
+    while (p && *p) {
+        if (strnicmp_aw(p, name, ln) == 0 && p[ln] == ':') {
+            const char *v = p + ln + 1, *e;
+            LONG l;
+            while (*v == ' ' || *v == '\t') v++;
+            e = v;
+            while (*e && *e != '\r' && *e != '\n') e++;
+            l = e - v;
+            if (l >= size) l = size - 1;
+            CopyMem((APTR)v, dst, l);
+            dst[l] = 0;
+            return;
+        }
+        p = strchr(p, '\n');
+        if (p) p++;
+    }
+}
+
+/* find the first stream address in a .pls or .m3u body */
+static int playlist_first_url(const char *body, char *out, LONG size)
+{
+    const char *p = body;
+    while (p && *p) {
+        const char *line = p, *e;
+        const char *v = line;
+        LONG l;
+        e = line;
+        while (*e && *e != '\r' && *e != '\n') e++;
+        if (strnicmp_aw(line, "File", 4) == 0) {
+            v = strchr(line, '=');
+            v = (v && v < e) ? v + 1 : e;
+        }
+        while (*v == ' ') v++;
+        if (strnicmp_aw(v, "http://", 7) == 0 || strnicmp_aw(v, "https://", 8) == 0) {
+            l = e - v;
+            if (l >= size) l = size - 1;
+            CopyMem((APTR)v, out, l);
+            out[l] = 0;
+            trim(out);
+            return 1;
+        }
+        p = e;
+        while (*p == '\r' || *p == '\n') p++;
+    }
+    return 0;
+}
+
+static int net_open(struct Source *s, const char *location, ULONG sigmask)
+{
+    char cur[AW_URL];
+    char *buf;
+    int hops, result = SRC_ERR;
+
+    if (!net_init(s)) return SRC_ERR;
+
+    buf = AllocVec(8192 + 1, MEMF_ANY);
+    if (!buf) { aw_strlcpy(s->error, "Out of memory", sizeof(s->error)); return SRC_ERR; }
+    aw_strlcpy(cur, location, sizeof(cur));
+
+    for (hops = 0; hops < 6; hops++) {
+        struct Url url;
+        char req[600], value[256];
+        LONG sock, got = 0, hdrlen = 0, status;
+        char *hend = NULL;
+        int want_list;
+
+        if (!parse_url(cur, &url, s->error)) break;
+        sock = tcp_connect(s, &url, sigmask);
+        if (sock < 0) { result = sock; break; }
+
+        strcpy(req, "GET ");
+        strncat(req, url.path, 400);
+        strcat(req, " HTTP/1.0\r\nHost: ");
+        strncat(req, url.host, 120);
+        strcat(req, "\r\nUser-Agent: AmiWave/" AW_VERSION " (AmigaOS)\r\n"
+                    "Accept: */*\r\nIcy-MetaData: 1\r\nConnection: close\r\n\r\n");
+        if ((result = send_all(sock, req, strlen(req), sigmask)) != 1) {
+            if (result != SRC_INTR) aw_strlcpy(s->error, "Can't send request", sizeof(s->error));
+            CloseSocket(sock);
+            break;
+        }
+
+        /* read the response headers */
+        for (;;) {
+            LONG n;
+            int w = sock_wait(sock, 0, READ_TIMEOUT, sigmask);
+            if (w != 1) {
+                result = (w == SRC_INTR) ? SRC_INTR : SRC_ERR;
+                if (w == 0) aw_strlcpy(s->error, "Server did not answer", sizeof(s->error));
+                break;
+            }
+            n = recv(sock, buf + got, 8192 - got, 0);
+            if (n <= 0) {
+                if (n < 0 && Errno() == AW_EWOULDBLOCK) continue;
+                break;
+            }
+            got += n;
+            buf[got] = 0;
+            hend = strstr(buf, "\r\n\r\n");
+            if (hend) { hdrlen = hend - buf + 4; break; }
+            hend = strstr(buf, "\n\n");
+            if (hend) { hdrlen = hend - buf + 2; break; }
+            if (got >= 8192) break;
+        }
+        if (!hdrlen) {
+            CloseSocket(sock);
+            if (result != SRC_INTR) {
+                if (!s->error[0]) aw_strlcpy(s->error, "Bad answer from server", sizeof(s->error));
+                result = SRC_ERR;
+            }
+            break;
+        }
+
+        /* status line: "HTTP/1.x 200 OK" or "ICY 200 OK" */
+        {
+            const char *sp = strchr(buf, ' ');
+            status = sp ? atol_aw(sp + 1) : 0;
+        }
+
+        if (status >= 300 && status < 400) {
+            header_value(value, sizeof(value), buf, "Location");
+            CloseSocket(sock);
+            if (!value[0]) { aw_strlcpy(s->error, "Bad redirect", sizeof(s->error)); break; }
+            if (value[0] == '/') {          /* relative redirect */
+                char tmp[AW_URL];
+                strcpy(tmp, "http://");
+                strncat(tmp, url.host, 120);
+                if (url.port != 80) {
+                    char pb[8];
+                    int pv = url.port, k = 6;
+                    pb[7] = 0;
+                    do { pb[k--] = '0' + pv % 10; pv /= 10; } while (pv && k >= 0);
+                    pb[k] = ':';
+                    strcat(tmp, pb + k);
+                }
+                strncat(tmp, value, sizeof(tmp) - strlen(tmp) - 1);
+                aw_strlcpy(cur, tmp, sizeof(cur));
+            } else
+                aw_strlcpy(cur, value, sizeof(cur));
+            continue;
+        }
+        if (status != 200) {
+            CloseSocket(sock);
+            aw_strlcpy(s->error, "Server error ", sizeof(s->error));
+            {
+                char num[8];
+                int k = 6, v = (int)status;
+                num[7] = 0;
+                do { num[k--] = '0' + v % 10; v /= 10; } while (v && k >= 0);
+                strcat(s->error, num + k + 1);
+            }
+            break;
+        }
+
+        header_value(value, sizeof(value), buf, "Content-Type");
+        want_list = stristr_aw(value, "scpls") || stristr_aw(value, "mpegurl") ||
+                    ends_with_i(cur, ".pls") || ends_with_i(cur, ".m3u") || ends_with_i(cur, ".m3u8");
+        if (want_list && !stristr_aw(value, "audio/mpeg")) {
+            /* read the (small) playlist body and follow its first entry */
+            LONG n;
+            for (;;) {
+                int w;
+                if (got >= 8192) break;
+                w = sock_wait(sock, 0, READ_TIMEOUT, sigmask);
+                if (w != 1) break;
+                n = recv(sock, buf + got, 8192 - got, 0);
+                if (n == 0) break;
+                if (n < 0) { if (Errno() == AW_EWOULDBLOCK) continue; break; }
+                got += n;
+            }
+            buf[got] = 0;
+            CloseSocket(sock);
+            if (!playlist_first_url(buf + hdrlen, cur, sizeof(cur))) {
+                aw_strlcpy(s->error, "Playlist has no stream address", sizeof(s->error));
+                break;
+            }
+            continue;
+        }
+        if (stristr_aw(value, "aac") || stristr_aw(value, "ogg") || stristr_aw(value, "opus") ||
+            stristr_aw(value, "flac")) {
+            CloseSocket(sock);
+            aw_strlcpy(s->error, "Stream is not MP3 (", sizeof(s->error));
+            strncat(s->error, value, 60);
+            strcat(s->error, ")");
+            break;
+        }
+
+        header_value(value, sizeof(value), buf, "icy-metaint");
+        s->metaint = atol_aw(value);
+        s->metaleft = s->metaint;
+        header_value(value, sizeof(value), buf, "icy-br");
+        s->bitrate = atol_aw(value);
+        header_value(value, sizeof(value), buf, "icy-name");
+        if (looks_utf8((UBYTE *)value, strlen(value)))
+            utf8_to_latin1(s->station, (UBYTE *)value, strlen(value), sizeof(s->station));
+        else
+            aw_strlcpy(s->station, value, sizeof(s->station));
+        trim(s->station);
+        if (s->station[0]) {
+            aw_strlcpy(s->artist, s->station, sizeof(s->artist));
+            s->info_changed = 1;
+        }
+
+        s->ring = AllocVec(RING_SIZE, MEMF_ANY);
+        if (!s->ring) {
+            CloseSocket(sock);
+            aw_strlcpy(s->error, "Out of memory", sizeof(s->error));
+            break;
+        }
+        s->rsize = RING_SIZE;
+        s->sock = sock;
+        if (got > hdrlen) feed_raw(s, (UBYTE *)buf + hdrlen, got - hdrlen);
+        result = 0;
+        break;
+    }
+    if (hops >= 6) aw_strlcpy(s->error, "Too many redirects", sizeof(s->error));
+    FreeVec(buf);
+    return result;
+}
+
+/* ------------------------------------------------------------------ */
+/* public                                                               */
+/* ------------------------------------------------------------------ */
+
+int src_open(struct Source *s, const char *location, ULONG sigmask)
+{
+    memset(s, 0, sizeof(*s));
+    s->sock = -1;
+
+    if (strnicmp_aw(location, "http://", 7) == 0 || strnicmp_aw(location, "https://", 8) == 0) {
+        s->is_net = 1;
+        return net_open(s, location, sigmask);
+    }
+
+    s->fh = Open((STRPTR)location, MODE_OLDFILE);
+    if (!s->fh) {
+        aw_strlcpy(s->error, "Can't open ", sizeof(s->error));
+        strncat(s->error, src_display_name(location), sizeof(s->error) - 12);
+        return SRC_ERR;
+    }
+    read_tags(s);
+    if (!s->title[0]) {
+        /* fall back to the file name without its extension */
+        char *dot;
+        aw_strlcpy(s->title, src_display_name(location), sizeof(s->title));
+        dot = strrchr(s->title, '.');
+        if (dot && dot != s->title) *dot = 0;
+    }
+    s->info_changed = 1;
+    return 0;
+}
+
+LONG src_read(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask)
+{
+    if (!s->is_net) {
+        LONG n = Read(s->fh, buf, len);
+        if (n < 0) {
+            aw_strlcpy(s->error, "Read error", sizeof(s->error));
+            return SRC_ERR;
+        }
+        return n;
+    }
+
+    for (;;) {
+        LONG r = 0;
+        if (!s->eof) r = pump(s);
+        if (r == SRC_ERR && s->rcount == 0) return SRC_ERR;
+        if (s->rcount > 0) return ring_get(s, buf, len);
+        if (s->eof) return SRC_EOF;
+        r = sock_wait(s->sock, 0, READ_TIMEOUT, sigmask);
+        if (r == SRC_INTR) return SRC_INTR;
+        if (r == 0) {
+            aw_strlcpy(s->error, "Stream timed out", sizeof(s->error));
+            return SRC_ERR;
+        }
+        if (r < 0) {
+            aw_strlcpy(s->error, "Network error", sizeof(s->error));
+            return SRC_ERR;
+        }
+    }
+}
+
+LONG src_prefill(struct Source *s, ULONG sigmask)
+{
+    LONG r;
+    if (!s->is_net) return 0;
+    if (s->eof) return SRC_EOF;
+    r = sock_wait(s->sock, 0, 1, sigmask);
+    if (r == SRC_INTR) return SRC_INTR;
+    if (r < 0) return SRC_ERR;
+    r = pump(s);
+    if (r == SRC_ERR) return SRC_ERR;
+    return s->rcount;            /* caller checks s->eof */
+}
+
+LONG src_buffered(struct Source *s)
+{
+    return s->rcount;
+}
+
+void src_close(struct Source *s)
+{
+    if (s->fh) { Close(s->fh); s->fh = 0; }
+    if (s->sock >= 0 && SocketBase) { CloseSocket(s->sock); }
+    s->sock = -1;
+    if (s->ring) { FreeVec(s->ring); s->ring = NULL; }
+}

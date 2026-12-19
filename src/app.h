@@ -1,0 +1,45 @@
+/*
+ * AmiWave - application state shared by the main window and the
+ * playlist window
+ */
+#ifndef AW_APP_H
+#define AW_APP_H
+
+#include <exec/types.h>
+#include <intuition/intuition.h>
+#include "shared.h"
+#include "playlist.h"
+
+struct App {
+    struct PlayerShared ps;
+    struct Playlist pl;
+    struct Playlist favs;
+    LONG   cur;               /* playing / selected playlist index, -1 none */
+    int    theme;
+    int    mode;
+    int    volume;            /* 0..64 */
+    struct Screen *scr;
+    struct Window *win;       /* main window */
+    struct Window *plwin;     /* playlist window, NULL when closed */
+};
+
+extern struct App app;
+
+#define FAVS_FILE     "PROGDIR:AmiWave-Favorites.m3u"
+#define PLAYLIST_FILE "PROGDIR:AmiWave.m3u"
+#define PREFS_FILE    "PROGDIR:AmiWave.prefs"
+
+/* main.c */
+void app_play(LONG index);
+void app_stop(void);
+void app_playlist_changed(void);   /* redraw / fix cur after edits */
+
+/* plwin.c */
+BOOL  plwin_open(void);
+void  plwin_close(void);
+void  plwin_handle(void);          /* call when its signal arrives */
+ULONG plwin_sigmask(void);
+void  plwin_update(void);          /* list or current item changed */
+void  plwin_cleanup(void);         /* free the file requester etc. */
+
+#endif

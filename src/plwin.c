@@ -1,0 +1,441 @@
+/*
+ * AmiWave - playlist window (GadTools)
+ *
+ * Add MP3 files (multi-select), add stream addresses, remove, clear,
+ * load / save .m3u and .pls, load favourites, double-click to play.
+ */
+#include <exec/types.h>
+#include <exec/memory.h>
+#include <dos/dos.h>
+#include <intuition/intuition.h>
+#include <intuition/gadgetclass.h>
+#include <libraries/gadtools.h>
+#include <libraries/asl.h>
+#include <workbench/startup.h>
+
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/intuition.h>
+#include <proto/gadtools.h>
+#include <proto/asl.h>
+
+#include <string.h>
+
+#include "app.h"
+
+enum { G_LIST = 1, G_URL, G_ADDURL, G_ADDFILES, G_REMOVE, G_CLEAR, G_PLAY,
+       G_LOAD, G_SAVE, G_FAVS, G_UP, G_DOWN };
+
+static APTR vi;
+static struct Gadget *glist, *g_list, *g_url;
+static struct FileRequester *fr_files, *fr_lists;
+static LONG selected = -1;
+static ULONG last_secs, last_micros;
+static LONG last_click = -1;
+
+ULONG plwin_sigmask(void)
+{
+    return app.plwin ? 1UL << app.plwin->UserPort->mp_SigBit : 0;
+}
+
+static void detach(void)
+{
+    if (app.plwin && g_list)
+        GT_SetGadgetAttrs(g_list, app.plwin, NULL, GTLV_Labels, ~0UL, TAG_DONE);
+}
+
+static void attach(void)
+{
+    if (app.plwin && g_list) {
+        LONG sel = selected >= 0 ? selected : app.cur;
+        GT_SetGadgetAttrs(g_list, app.plwin, NULL,
+                          GTLV_Labels, (ULONG)&app.pl.list,
+                          GTLV_Selected, sel >= 0 ? sel : ~0UL,
+                          GTLV_MakeVisible, sel >= 0 ? sel : 0,
+                          TAG_DONE);
+    }
+}
+
+void plwin_update(void)
+{
+    selected = app.cur;
+    detach();
+    attach();
+}
+
+BOOL plwin_open(void)
+{
+    struct NewGadget ng;
+    struct Gadget *g;
+    struct TextAttr *ta;
+    WORD fh, bh, x0, y0, iw, ih, bw, lvh, gap = 4;
+
+    if (app.plwin) {
+        WindowToFront(app.plwin);
+        ActivateWindow(app.plwin);
+        return TRUE;
+    }
+
+    vi = GetVisualInfo(app.scr, TAG_DONE);
+    if (!vi) return FALSE;
+
+    ta = app.scr->Font;
+    fh = ta->ta_YSize;
+    bh = fh + 6;
+    iw = 440;
+    lvh = (fh + 1) * 12 + 4;
+    x0 = app.scr->WBorLeft + 6;
+    y0 = app.scr->WBorTop + app.scr->Font->ta_YSize + 1 + 6;
+    bw = (iw - 12 - 3 * gap) / 4;
+
+    g = CreateContext(&glist);
+    memset(&ng, 0, sizeof(ng));
+    ng.ng_VisualInfo = vi;
+    ng.ng_TextAttr = ta;
+
+    ng.ng_LeftEdge = x0;
+    ng.ng_TopEdge = y0;
+    ng.ng_Width = iw - 12;
+    ng.ng_Height = lvh;
+    ng.ng_GadgetText = NULL;
+    ng.ng_GadgetID = G_LIST;
+    g = g_list = CreateGadget(LISTVIEW_KIND, g, &ng,
+                              GTLV_Labels, (ULONG)&app.pl.list,
+                              GTLV_ShowSelected, 0,
+                              GTLV_Selected, app.cur >= 0 ? app.cur : ~0UL,
+                              GTLV_MakeVisible, app.cur >= 0 ? app.cur : 0,
+                              TAG_DONE);
+
+    ng.ng_TopEdge = y0 + lvh + gap;
+    ng.ng_LeftEdge = x0 + 36;
+    ng.ng_Width = iw - 12 - 36 - bw - gap;
+    ng.ng_Height = bh;
+    ng.ng_GadgetText = (UBYTE *)"URL";
+    ng.ng_Flags = PLACETEXT_LEFT;
+    ng.ng_GadgetID = G_URL;
+    g = g_url = CreateGadget(STRING_KIND, g, &ng, GTST_String, (ULONG)"http://", GTST_MaxChars, 500, TAG_DONE);
+
+    ng.ng_LeftEdge = x0 + iw - 12 - bw;
+    ng.ng_Width = bw;
+    ng.ng_GadgetText = (UBYTE *)"Add URL";
+    ng.ng_Flags = PLACETEXT_IN;
+    ng.ng_GadgetID = G_ADDURL;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+
+    /* row 1 */
+    ng.ng_TopEdge += bh + gap;
+    ng.ng_LeftEdge = x0;
+    ng.ng_GadgetText = (UBYTE *)"Add files...";
+    ng.ng_GadgetID = G_ADDFILES;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_LeftEdge += bw + gap;
+    ng.ng_GadgetText = (UBYTE *)"Remove";
+    ng.ng_GadgetID = G_REMOVE;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_LeftEdge += bw + gap;
+    ng.ng_Width = (bw - gap) / 2;
+    ng.ng_GadgetText = (UBYTE *)"Up";
+    ng.ng_GadgetID = G_UP;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_LeftEdge += ng.ng_Width + gap;
+    ng.ng_Width = bw - ng.ng_Width - gap;
+    ng.ng_GadgetText = (UBYTE *)"Down";
+    ng.ng_GadgetID = G_DOWN;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_LeftEdge += ng.ng_Width + gap;
+    ng.ng_Width = bw;
+    ng.ng_GadgetText = (UBYTE *)"Play";
+    ng.ng_GadgetID = G_PLAY;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+
+    /* row 2 */
+    ng.ng_TopEdge += bh + gap;
+    ng.ng_LeftEdge = x0;
+    ng.ng_GadgetText = (UBYTE *)"Load...";
+    ng.ng_GadgetID = G_LOAD;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_LeftEdge += bw + gap;
+    ng.ng_GadgetText = (UBYTE *)"Save...";
+    ng.ng_GadgetID = G_SAVE;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_LeftEdge += bw + gap;
+    ng.ng_GadgetText = (UBYTE *)"Favourites";
+    ng.ng_GadgetID = G_FAVS;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_LeftEdge += bw + gap;
+    ng.ng_GadgetText = (UBYTE *)"Clear";
+    ng.ng_GadgetID = G_CLEAR;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+
+    if (!g) {
+        FreeGadgets(glist);
+        glist = NULL;
+        FreeVisualInfo(vi);
+        vi = NULL;
+        return FALSE;
+    }
+
+    ih = ng.ng_TopEdge + bh + 6 - (app.scr->WBorTop + app.scr->Font->ta_YSize + 1);
+
+    app.plwin = OpenWindowTags(NULL,
+        WA_Left, app.win->LeftEdge,
+        WA_Top, app.win->TopEdge + app.win->Height + 2 < app.scr->Height - 100 ? app.win->TopEdge + app.win->Height + 2 : 20,
+        WA_InnerWidth, iw,
+        WA_InnerHeight, ih,
+        WA_Title, (ULONG)"AmiWave Playlist",
+        WA_PubScreen, (ULONG)app.scr,
+        WA_Gadgets, (ULONG)glist,
+        WA_DragBar, TRUE,
+        WA_DepthGadget, TRUE,
+        WA_CloseGadget, TRUE,
+        WA_Activate, TRUE,
+        WA_SimpleRefresh, TRUE,
+        WA_AutoAdjust, TRUE,
+        WA_IDCMP, LISTVIEWIDCMP | BUTTONIDCMP | STRINGIDCMP | IDCMP_CLOSEWINDOW |
+                  IDCMP_REFRESHWINDOW | IDCMP_VANILLAKEY,
+        TAG_DONE);
+    if (!app.plwin) {
+        FreeGadgets(glist);
+        glist = NULL;
+        FreeVisualInfo(vi);
+        vi = NULL;
+        return FALSE;
+    }
+    GT_RefreshWindow(app.plwin, NULL);
+    selected = app.cur;
+    return TRUE;
+}
+
+void plwin_close(void)
+{
+    if (app.plwin) {
+        CloseWindow(app.plwin);
+        app.plwin = NULL;
+    }
+    if (glist) { FreeGadgets(glist); glist = NULL; }
+    if (vi) { FreeVisualInfo(vi); vi = NULL; }
+    g_list = g_url = NULL;
+}
+
+void plwin_cleanup(void)
+{
+    if (fr_files) { FreeAslRequest(fr_files); fr_files = NULL; }
+    if (fr_lists) { FreeAslRequest(fr_lists); fr_lists = NULL; }
+}
+
+/* ---- actions ---- */
+
+static void add_files(void)
+{
+    LONG i, first = app.pl.count;
+    char path[600];
+    if (!fr_files)
+        fr_files = AllocAslRequestTags(ASL_FileRequest,
+                                       ASLFR_TitleText, (ULONG)"Add MP3 files",
+                                       ASLFR_DoMultiSelect, TRUE,
+                                       ASLFR_DoPatterns, TRUE,
+                                       ASLFR_InitialPattern, (ULONG)"#?.(mp3|mp2|mpa|m3u|pls)",
+                                       ASLFR_RejectIcons, TRUE,
+                                       TAG_DONE);
+    if (!fr_files) return;
+    if (!AslRequestTags(fr_files, ASLFR_Window, (ULONG)app.plwin, ASLFR_SleepWindow, TRUE, TAG_DONE))
+        return;
+
+    detach();
+    if (fr_files->fr_NumArgs > 0) {
+        for (i = 0; i < fr_files->fr_NumArgs; i++) {
+            struct WBArg *a = &fr_files->fr_ArgList[i];
+            if (!NameFromLock(a->wa_Lock, (STRPTR)path, sizeof(path))) continue;
+            AddPart((STRPTR)path, a->wa_Name, sizeof(path));
+            {
+                LONG l = strlen(path);
+                if (l > 4 && (!strcmp(path + l - 4, ".m3u") || !strcmp(path + l - 4, ".pls")))
+                    pl_load(&app.pl, path);
+                else
+                    pl_add(&app.pl, path, NULL);
+            }
+        }
+    } else if (fr_files->fr_File && fr_files->fr_File[0]) {
+        aw_strlcpy(path, (char *)fr_files->fr_Drawer, sizeof(path));
+        AddPart((STRPTR)path, fr_files->fr_File, sizeof(path));
+        pl_add(&app.pl, path, NULL);
+    }
+    attach();
+    app_playlist_changed();
+    if (app.cur < 0 && app.pl.count > first) selected = first;
+}
+
+static BOOL ask_list_file(char *out, LONG size, BOOL save)
+{
+    if (!fr_lists)
+        fr_lists = AllocAslRequestTags(ASL_FileRequest,
+                                       ASLFR_DoPatterns, TRUE,
+                                       ASLFR_InitialPattern, (ULONG)"#?.(m3u|pls)",
+                                       ASLFR_RejectIcons, TRUE,
+                                       TAG_DONE);
+    if (!fr_lists) return FALSE;
+    if (!AslRequestTags(fr_lists,
+                        ASLFR_Window, (ULONG)app.plwin,
+                        ASLFR_SleepWindow, TRUE,
+                        ASLFR_TitleText, (ULONG)(save ? "Save playlist" : "Load playlist"),
+                        ASLFR_DoSaveMode, save,
+                        TAG_DONE))
+        return FALSE;
+    if (!fr_lists->fr_File || !fr_lists->fr_File[0]) return FALSE;
+    aw_strlcpy(out, (char *)fr_lists->fr_Drawer, size);
+    AddPart((STRPTR)out, fr_lists->fr_File, size);
+    if (save) {
+        LONG l = strlen(out);
+        if (l < 4 || (strcmp(out + l - 4, ".m3u") && strcmp(out + l - 4, ".pls")))
+            strncat(out, ".m3u", size - l - 1);
+    }
+    return TRUE;
+}
+
+static void add_url(void)
+{
+    char *s = (char *)((struct StringInfo *)g_url->SpecialInfo)->Buffer;
+    char buf[512];
+    while (*s == ' ') s++;
+    if (strlen(s) < 10 || strncmp(s, "http", 4) != 0) {
+        DisplayBeep(app.scr);
+        return;
+    }
+    aw_strlcpy(buf, s, sizeof(buf));
+    detach();
+    pl_add(&app.pl, buf, NULL);
+    selected = app.pl.count - 1;
+    attach();
+    GT_SetGadgetAttrs(g_url, app.plwin, NULL, GTST_String, (ULONG)"http://", TAG_DONE);
+    app_playlist_changed();
+}
+
+static void remove_selected(void)
+{
+    struct PlItem *it = pl_get(&app.pl, selected);
+    if (!it) return;
+    detach();
+    if (selected == app.cur) {
+        app_stop();
+        app.cur = -1;
+    } else if (selected < app.cur)
+        app.cur--;
+    pl_remove(&app.pl, it);
+    if (selected >= app.pl.count) selected = app.pl.count - 1;
+    attach();
+    app_playlist_changed();
+}
+
+static void move_selected(int dir)
+{
+    struct PlItem *it = pl_get(&app.pl, selected);
+    struct Node *n;
+    LONG to = selected + dir;
+    if (!it || to < 0 || to >= app.pl.count) return;
+    detach();
+    n = &it->node;
+    if (dir < 0) {
+        struct Node *before = n->ln_Pred->ln_Pred;
+        Remove(n);
+        /* before is the list header when moving to the top */
+        Insert(&app.pl.list, n, before == (struct Node *)&app.pl.list ? NULL : before);
+    } else {
+        struct Node *after = n->ln_Succ;
+        Remove(n);
+        Insert(&app.pl.list, n, after);
+    }
+    if (app.cur == selected) app.cur = to;
+    else if (app.cur == to) app.cur = selected;
+    selected = to;
+    attach();
+}
+
+void plwin_handle(void)
+{
+    struct IntuiMessage *im;
+    char path[600];
+    BOOL close = FALSE;
+
+    if (!app.plwin) return;
+    while (app.plwin && (im = GT_GetIMsg(app.plwin->UserPort)) != NULL) {
+        ULONG cls = im->Class;
+        UWORD code = im->Code;
+        ULONG secs = im->Seconds, micros = im->Micros;
+        struct Gadget *gad = (struct Gadget *)im->IAddress;
+        GT_ReplyIMsg(im);
+
+        switch (cls) {
+        case IDCMP_CLOSEWINDOW:
+            close = TRUE;
+            break;
+        case IDCMP_REFRESHWINDOW:
+            GT_BeginRefresh(app.plwin);
+            GT_EndRefresh(app.plwin, TRUE);
+            break;
+        case IDCMP_VANILLAKEY:
+            if (code == 27) close = TRUE;
+            break;
+        case IDCMP_GADGETUP:
+            switch (gad->GadgetID) {
+            case G_LIST:
+                if ((LONG)code == last_click && DoubleClick(last_secs, last_micros, secs, micros)) {
+                    app_play(code);
+                    last_click = -1;
+                } else {
+                    last_click = code;
+                    last_secs = secs;
+                    last_micros = micros;
+                }
+                selected = code;
+                break;
+            case G_URL:
+                if (code == 0 || code == 13 || code == 10) add_url();   /* Return */
+                break;
+            case G_ADDURL:   add_url(); break;
+            case G_ADDFILES: add_files(); break;
+            case G_REMOVE:   remove_selected(); break;
+            case G_UP:       move_selected(-1); break;
+            case G_DOWN:     move_selected(1); break;
+            case G_PLAY:
+                if (selected >= 0) app_play(selected);
+                else if (app.pl.count) app_play(0);
+                break;
+            case G_CLEAR:
+                app_stop();
+                detach();
+                pl_clear(&app.pl);
+                app.cur = -1;
+                selected = -1;
+                attach();
+                app_playlist_changed();
+                break;
+            case G_FAVS:
+                {
+                    struct Node *n;
+                    detach();
+                    for (n = app.favs.list.lh_Head; n->ln_Succ; n = n->ln_Succ) {
+                        struct PlItem *f = (struct PlItem *)n;
+                        if (!pl_find(&app.pl, f->location)) pl_add(&app.pl, f->location, f->name);
+                    }
+                    attach();
+                    app_playlist_changed();
+                }
+                break;
+            case G_LOAD:
+                if (ask_list_file(path, sizeof(path), FALSE)) {
+                    detach();
+                    pl_load(&app.pl, path);
+                    attach();
+                    app_playlist_changed();
+                }
+                break;
+            case G_SAVE:
+                if (ask_list_file(path, sizeof(path), TRUE))
+                    if (!pl_save(&app.pl, path)) DisplayBeep(app.scr);
+                break;
+            }
+            break;
+        }
+    }
+    if (close) plwin_close();
+}
