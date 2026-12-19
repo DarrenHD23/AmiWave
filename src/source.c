@@ -600,7 +600,7 @@ static int net_open(struct Source *s, const char *location, ULONG sigmask)
         strcpy(req, "GET ");
         strncat(req, url.path, 400);
         strcat(req, " HTTP/1.0\r\nHost: ");
-        strncat(req, url.host, sizeof(url.host) - 1);
+        strcat(req, url.host);
         strcat(req, "\r\nUser-Agent: AmiWave/" AW_VERSION " (AmigaOS)\r\n"
                     "Accept: */*\r\nIcy-MetaData: 1\r\nConnection: close\r\n\r\n");
         if ((result = send_all(sock, req, strlen(req), sigmask)) != 1) {
@@ -653,7 +653,7 @@ static int net_open(struct Source *s, const char *location, ULONG sigmask)
             if (value[0] == '/') {          /* relative redirect */
                 char tmp[AW_URL];
                 strcpy(tmp, "http://");
-                strncat(tmp, url.host, sizeof(url.host) - 1);
+                strcat(tmp, url.host);
                 if (url.port != 80) {
                     char pb[8];
                     int pv = url.port, k = 6;
