@@ -33,8 +33,27 @@ jobs:
           name: ppc-module
           path: AmiWave.ppc
 
+  # DSP3210 spectrum analyser for the AA3000+, built with the AT&T d32 tools
+  # (Amiga programs, run under vamos) and checked in the d32sim simulator.
+  dsp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq lhasa >/dev/null
+          pip install -q amitools machine68k numpy
+          git clone -q --depth 1 https://github.com/realA10001986/Amiga d32
+          mkdir d32/tools && cd d32/tools && lhasa xq ../Amiga_DSP3210_Tools.lha
+      - name: Build and simulate AmiWave.dsp
+        run: dsp/build.sh d32/tools
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsp-module
+          path: AmiWave.dsp
+
   build:
-    needs: ppc
+    needs: [ppc, dsp]
     runs-on: ubuntu-latest
     container: amigadev/crosstools:m68k-amigaos
     steps:
@@ -43,6 +62,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: ppc-module
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: dsp-module
 
       - name: Toolchain
         run: |

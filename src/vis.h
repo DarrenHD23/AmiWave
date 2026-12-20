@@ -23,6 +23,10 @@ void vis_setup(struct VisState *v, int nbars, int nrows);
 /* Feed VIS_SAMPLES signed 16-bit mono samples */
 void vis_update_spectrum(struct VisState *v, const short *samples);
 
+/* Band levels computed elsewhere (the DSP): log2(magnitude) * 8, on the
+   same scale vis_update_spectrum uses internally */
+void vis_update_levels(struct VisState *v, const long *lg8);
+
 /* Gentle idle wave, used while nothing is playing */
 void vis_update_idle(struct VisState *v);
 

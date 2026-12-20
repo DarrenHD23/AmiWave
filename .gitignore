@@ -7,3 +7,4 @@ AmiWave.ppc
 ppc/*.o
 ppc/*.so
 ppc/test/harness
+AmiWave.dsp

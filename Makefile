@@ -11,7 +11,7 @@ MADFLAGS = -O2 $(CPU) -noixemul -fomit-frame-pointer -w \
 LDFLAGS = $(CPU) -noixemul -s
 
 SRC = src/main.c src/player.c src/source.c src/playlist.c src/plwin.c src/vis.c \
-      src/ppcdecoder.c
+      src/ppcdecoder.c src/dspvis.c
 MAD = libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huffman.c \
       libmad/layer12.c libmad/layer3.c libmad/stream.c libmad/synth.c \
       libmad/timer.c libmad/version.c
@@ -39,6 +39,7 @@ dist: AmiWave
 	rm -rf dist && mkdir -p dist/AmiWave
 	cp AmiWave dist/AmiWave/
 	cp AmiWave.ppc dist/AmiWave/ 2>/dev/null || echo "note: AmiWave.ppc not built (make ppc)"
+	cp AmiWave.dsp dist/AmiWave/ 2>/dev/null || echo "note: AmiWave.dsp not built (dsp/build.sh)"
 	cp README.md dist/AmiWave/AmiWave.readme
 	cp extras/AmiWave.info dist/AmiWave/AmiWave.info 2>/dev/null || true
 	cp extras/drawer.info dist/AmiWave.info 2>/dev/null || true

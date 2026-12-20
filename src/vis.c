@@ -133,6 +133,17 @@ void vis_update_spectrum(struct VisState *v, const short *samples)
     }
 }
 
+void vis_update_levels(struct VisState *v, const long *lg8)
+{
+    int b;
+    v->frame++;
+    for (b = 0; b < v->nbars; b++) {
+        /* band sums already rise towards the treble: a smaller tilt */
+        long lg = lg8[b] + (b * 6) / v->nbars;
+        apply(v, b, ((long)(lg - 10) * v->nrows << 8) / 78);
+    }
+}
+
 void vis_update_idle(struct VisState *v)
 {
     int b;

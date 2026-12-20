@@ -31,6 +31,7 @@
 #include "app.h"
 #include "vis.h"
 #include "tables.h"
+#include "dspvis.h"
 
 long __oslibversion = 39;      /* auto-opened libraries: OS 3.0+ */
 
@@ -124,6 +125,7 @@ static int dragging, resizing;
 static WORD drag_mx, drag_my, drag_wx, drag_wy, drag_ww, drag_wh;
 static BOOL quit;
 static int decoder_note;     /* frames left to show the decoder choice */
+static char dsp_note[80];    /* shown with decoder_note */
 
 /* ------------------------------------------------------------------ */
 
@@ -659,8 +661,11 @@ static void draw_text(void)
     if (decoder_note > 0) {
         static const char *names[] = { "Decoder: Auto", "Decoder: 68k", "Decoder: PowerPC" };
         if (status[0]) strcat(status, "   ");
-        strcat(status, names[app.decoder]);
-    }
+        if (dsp_note[0]) strcat(status, dsp_note);
+        else strcat(status, names[app.decoder]);
+    } else
+        dsp_note[0] = 0;
+    if (dspvis_active() && (disp_state == PS_PLAYING || disp_state == PS_PAUSED)) strcat(status, "   DSP");
     if (app.volume < 64) sprintf(status + strlen(status), "   vol %d%%", app.volume * 100 / 64);
     if (font_small && status[0])
         text_shadow(font_small, status, x, lay.h - font_small->tf_YSize - lay.h / 60 - 1,
@@ -700,7 +705,17 @@ static void update_vis(void)
             off = ticks_since_vis * step;
             if (off > frames - VIS_SAMPLES) off = frames - VIS_SAMPLES;
             for (i = 0; i < VIS_SAMPLES; i++) vis_window[i] = ps->vis[idx][off + i];
-            vis_update_spectrum(&vis, vis_window);
+            if (dspvis_active()) {
+                static long lg8[VIS_MAX_BARS];
+                int r = dspvis_frame(vis_window, vis.edge, vis.nbars, lg8);
+                if (r > 0) vis_update_levels(&vis, lg8);
+                else if (r < 0) {
+                    aw_strlcpy(dsp_note, "DSP stopped answering - using the CPU", sizeof(dsp_note));
+                    decoder_note = 100;
+                    vis_update_spectrum(&vis, vis_window);
+                }
+            } else
+                vis_update_spectrum(&vis, vis_window);
         } else
             vis_update_fall(&vis);
     } else if (disp_state == PS_PAUSED || disp_state == PS_BUFFERING || disp_state == PS_CONNECTING) {
@@ -936,7 +951,24 @@ static void handle_window(void)
             case 'm': case 'M': press(B_MODE); break;
             case 't': case 'T': press(B_THEME); break;
             case 'f': case 'F': toggle_fav(); break;
+            case 'v': case 'V':
+                app.dspvis = !app.dspvis;
+                if (app.dspvis) {
+                    char err[128];
+                    if (dspvis_open(err)) aw_strlcpy(dsp_note, "Visualiser: DSP3210", sizeof(dsp_note));
+                    else {
+                        aw_strlcpy(dsp_note, "DSP: ", sizeof(dsp_note));
+                        strncat(dsp_note, err, sizeof(dsp_note) - 6);
+                        app.dspvis = 0;
+                    }
+                } else {
+                    dspvis_close();
+                    aw_strlcpy(dsp_note, "Visualiser: CPU", sizeof(dsp_note));
+                }
+                decoder_note = 75;
+                break;
             case 'd': case 'D':
+                dsp_note[0] = 0;
                 app.decoder = (app.decoder + 1) % NDECODERS;
                 app.ps.decoder_pref = app.decoder;
                 decoder_note = 75;
@@ -987,8 +1019,9 @@ static void load_prefs(void)
     char line[128];
     if (!fh) return;
     if (FGets(fh, (STRPTR)line, sizeof(line))) {
-        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 220, dec = 0;
-        if (sscanf(line, "%d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec) >= 3) {
+        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 220, dec = 0, dv = 1;
+        if (sscanf(line, "%d %d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec, &dv) >= 3) {
+            app.dspvis = dv ? 1 : 0;
             if (dec >= 0 && dec < NDECODERS) app.decoder = dec;
             if (t >= 0 && t < NTHEMES) app.theme = t;
             if (m >= 0 && m < NMODES) app.mode = m;
@@ -1005,9 +1038,9 @@ static void save_prefs(void)
     BPTR fh = Open((STRPTR)PREFS_FILE, MODE_NEWFILE);
     char line[128];
     if (!fh) return;
-    sprintf(line, "%d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
+    sprintf(line, "%d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
             app.win ? app.win->LeftEdge : -1, app.win ? app.win->TopEdge : -1,
-            app.win ? app.win->Width : 480, app.win ? app.win->Height : 220, app.decoder);
+            app.win ? app.win->Width : 480, app.win ? app.win->Height : 220, app.decoder, app.dspvis);
     FPuts(fh, (STRPTR)line);
     Close(fh);
 }
@@ -1062,6 +1095,7 @@ int main(int argc, char **argv)
     memset(&app, 0, sizeof(app));
     app.cur = -1;
     app.volume = 64;
+    app.dspvis = 1;
     pl_init(&app.pl);
     pl_init(&app.favs);
     InitSemaphore(&app.ps.lock);
@@ -1120,6 +1154,11 @@ int main(int argc, char **argv)
         goto out;
     }
 
+    if (app.dspvis) {
+        char err[128];
+        dspvis_open(err);         /* quietly falls back to the CPU */
+    }
+
     obtain_pens();
     if (!alloc_offscreen()) goto out;
     do_layout();
@@ -1153,6 +1192,7 @@ int main(int argc, char **argv)
     }
 
 out:
+    dspvis_close();
     if (app.ps.player_task) player_quit(&app.ps);
     plwin_close();
     plwin_cleanup();
