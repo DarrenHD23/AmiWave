@@ -20,7 +20,8 @@ widget.
 - **DSP3210 visualiser** on the AA3000+: with Thomas Winischhofer's DSP3210
   drivers installed and `AmiWave.dsp` next to AmiWave, the spectrum analyser's
   FFT runs on the DSP (in its on-chip RAM, exchanging data through Chip RAM as
-  Compatibility Mode asks), and the status line shows `DSP`.
+  Compatibility Mode asks), and the status line shows `DSP 25/s`: how many results the DSP returned in the
+  last second.
 - Borderless window: drag it anywhere, resize it from the bottom-right grip.
 - MP3 decoding runs in its own process and uses fixed-point maths
   (libmad), so no FPU is needed.

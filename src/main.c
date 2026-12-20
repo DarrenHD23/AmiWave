@@ -126,6 +126,8 @@ static WORD drag_mx, drag_my, drag_wx, drag_wy, drag_ww, drag_wh;
 static BOOL quit;
 static int decoder_note;     /* frames left to show the decoder choice */
 static char dsp_note[80];    /* shown with decoder_note */
+static int dsp_results, dsp_rate;   /* DSP answers counted / last second */
+static ULONG dsp_second;
 
 /* ------------------------------------------------------------------ */
 
@@ -665,7 +667,16 @@ static void draw_text(void)
         else strcat(status, names[app.decoder]);
     } else
         dsp_note[0] = 0;
-    if (dspvis_active() && (disp_state == PS_PLAYING || disp_state == PS_PAUSED)) strcat(status, "   DSP");
+    if (dspvis_active() && (disp_state == PS_PLAYING || disp_state == PS_PAUSED)) {
+        ULONG secs, micros;
+        CurrentTime(&secs, &micros);
+        if (secs != dsp_second) {          /* answers in the last second */
+            dsp_rate = dsp_second ? dsp_results : 0;
+            dsp_results = 0;
+            dsp_second = secs;
+        }
+        sprintf(status + strlen(status), "   DSP %d/s", disp_state == PS_PLAYING ? dsp_rate : 0);
+    }
     if (app.volume < 64) sprintf(status + strlen(status), "   vol %d%%", app.volume * 100 / 64);
     if (font_small && status[0])
         text_shadow(font_small, status, x, lay.h - font_small->tf_YSize - lay.h / 60 - 1,
@@ -708,7 +719,10 @@ static void update_vis(void)
             if (dspvis_active()) {
                 static long lg8[VIS_MAX_BARS];
                 int r = dspvis_frame(vis_window, vis.edge, vis.nbars, lg8);
-                if (r > 0) vis_update_levels(&vis, lg8);
+                if (r > 0) {
+                    vis_update_levels(&vis, lg8);
+                    dsp_results++;
+                }
                 else if (r < 0) {
                     aw_strlcpy(dsp_note, "DSP stopped answering - using the CPU", sizeof(dsp_note));
                     decoder_note = 100;
