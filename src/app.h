@@ -43,5 +43,6 @@ void  plwin_handle(void);          /* call when its signal arrives */
 ULONG plwin_sigmask(void);
 void  plwin_update(void);          /* list or current item changed */
 void  plwin_cleanup(void);         /* free the file requester etc. */
+void  plwin_add_files(void);       /* file requester, adds to the playlist */
 
 #endif

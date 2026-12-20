@@ -44,6 +44,15 @@ systems use the 68k decoder.
 Only plain `http://` streams are supported; most stations offer one. HTTPS,
 AAC and Ogg streams are not supported.
 
+## Menus
+
+Hold the right mouse button over the AmiWave window:
+
+- **Project**: About AmiWave, Playlist, Add files, Quit
+- **Playback**: Play/Pause, Stop, Next, Previous, Favourite, Volume up/down
+- **Settings**: MP3 decoder (Auto / 68k / PowerPC), DSP3210 visualiser,
+  Visualiser (Spectrum / Mirror / Scope), Colours (Sunset / Ocean / Fire / Amiga)
+
 ## Controls
 
 | Button / key | Action |

@@ -225,7 +225,7 @@ void plwin_cleanup(void)
 
 /* ---- actions ---- */
 
-static void add_files(void)
+void plwin_add_files(void)
 {
     LONG i, first = app.pl.count;
     char path[600];
@@ -392,7 +392,7 @@ void plwin_handle(void)
                 if (code == 0 || code == 13 || code == 10) add_url();   /* Return */
                 break;
             case G_ADDURL:   add_url(); break;
-            case G_ADDFILES: add_files(); break;
+            case G_ADDFILES: plwin_add_files(); break;
             case G_REMOVE:   remove_selected(); break;
             case G_UP:       move_selected(-1); break;
             case G_DOWN:     move_selected(1); break;

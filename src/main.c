@@ -18,12 +18,14 @@
 #include <devices/timer.h>
 #include <workbench/startup.h>
 #include <libraries/diskfont.h>
+#include <libraries/gadtools.h>
 
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
 #include <proto/diskfont.h>
+#include <proto/gadtools.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -878,6 +880,227 @@ static int hit(WORD x, WORD y)
     return -1;
 }
 
+/* ------------------------------------------------------------------ */
+/* settings that the keys, buttons and menus share                      */
+/* ------------------------------------------------------------------ */
+
+static void sync_menus(void);
+
+static void set_decoder(int dec)
+{
+    dsp_note[0] = 0;
+    app.decoder = dec;
+    app.ps.decoder_pref = dec;
+    decoder_note = 75;
+    sync_menus();
+}
+
+static void set_dspvis(int on)
+{
+    app.dspvis = on;
+    if (on) {
+        char err[128];
+        if (dspvis_open(err)) aw_strlcpy(dsp_note, "Visualiser: DSP3210", sizeof(dsp_note));
+        else {
+            aw_strlcpy(dsp_note, "DSP: ", sizeof(dsp_note));
+            strncat(dsp_note, err, sizeof(dsp_note) - 6);
+            app.dspvis = 0;
+        }
+    } else {
+        dspvis_close();
+        aw_strlcpy(dsp_note, "Visualiser: CPU", sizeof(dsp_note));
+    }
+    decoder_note = 75;
+    sync_menus();
+}
+
+static void set_theme(int t)
+{
+    app.theme = t % NTHEMES;
+    obtain_pens();
+    sync_menus();
+}
+
+static void set_mode(int m)
+{
+    app.mode = m % NMODES;
+    sync_menus();
+}
+
+/* ------------------------------------------------------------------ */
+/* menus (right mouse button)                                           */
+/* ------------------------------------------------------------------ */
+
+enum {
+    MI_ABOUT = 1, MI_PLAYLIST, MI_ADDFILES, MI_QUIT,
+    MI_PLAYPAUSE, MI_STOP, MI_NEXT, MI_PREV, MI_FAV, MI_VOLUP, MI_VOLDOWN,
+    MI_DEC_AUTO, MI_DEC_68K, MI_DEC_PPC,
+    MI_DSPVIS,
+    MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
+    MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3
+};
+
+#define MX(n, i) (~(1L << (i)) & ((1L << (n)) - 1))
+
+static struct NewMenu newmenu[] = {
+    { NM_TITLE, (STRPTR)"Project",              0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"About AmiWave...",   (STRPTR)"?", 0, 0, (APTR)MI_ABOUT },
+    {  NM_ITEM, NM_BARLABEL,                      0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Playlist...",        (STRPTR)"P", 0, 0, (APTR)MI_PLAYLIST },
+    {  NM_ITEM, (STRPTR)"Add files...",       (STRPTR)"O", 0, 0, (APTR)MI_ADDFILES },
+    {  NM_ITEM, NM_BARLABEL,                      0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Quit",               (STRPTR)"Q", 0, 0, (APTR)MI_QUIT },
+
+    { NM_TITLE, (STRPTR)"Playback",             0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Play / Pause",       (STRPTR)"Z", 0, 0, (APTR)MI_PLAYPAUSE },
+    {  NM_ITEM, (STRPTR)"Stop",               (STRPTR)"S", 0, 0, (APTR)MI_STOP },
+    {  NM_ITEM, (STRPTR)"Next",               (STRPTR)"N", 0, 0, (APTR)MI_NEXT },
+    {  NM_ITEM, (STRPTR)"Previous",           (STRPTR)"B", 0, 0, (APTR)MI_PREV },
+    {  NM_ITEM, NM_BARLABEL,                      0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Favourite",          (STRPTR)"F", 0, 0, (APTR)MI_FAV },
+    {  NM_ITEM, NM_BARLABEL,                      0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Volume up",          (STRPTR)"+", 0, 0, (APTR)MI_VOLUP },
+    {  NM_ITEM, (STRPTR)"Volume down",        (STRPTR)"-", 0, 0, (APTR)MI_VOLDOWN },
+
+    { NM_TITLE, (STRPTR)"Settings",             0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"MP3 decoder",          0, 0, 0, 0 },
+    {   NM_SUB, (STRPTR)"Auto",                 0, CHECKIT, MX(3, 0), (APTR)MI_DEC_AUTO },
+    {   NM_SUB, (STRPTR)"68k",                  0, CHECKIT, MX(3, 1), (APTR)MI_DEC_68K },
+    {   NM_SUB, (STRPTR)"PowerPC (WarpOS)",     0, CHECKIT, MX(3, 2), (APTR)MI_DEC_PPC },
+    {  NM_ITEM, (STRPTR)"DSP3210 visualiser", (STRPTR)"V", CHECKIT | MENUTOGGLE, 0, (APTR)MI_DSPVIS },
+    {  NM_ITEM, NM_BARLABEL,                      0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Visualiser",           0, 0, 0, 0 },
+    {   NM_SUB, (STRPTR)"Spectrum",             0, CHECKIT, MX(3, 0), (APTR)MI_MODE_SPECTRUM },
+    {   NM_SUB, (STRPTR)"Mirror",               0, CHECKIT, MX(3, 1), (APTR)MI_MODE_MIRROR },
+    {   NM_SUB, (STRPTR)"Scope",                0, CHECKIT, MX(3, 2), (APTR)MI_MODE_SCOPE },
+    {  NM_ITEM, (STRPTR)"Colours",              0, 0, 0, 0 },
+    {   NM_SUB, (STRPTR)"Sunset",               0, CHECKIT, MX(4, 0), (APTR)MI_THEME_0 },
+    {   NM_SUB, (STRPTR)"Ocean",                0, CHECKIT, MX(4, 1), (APTR)MI_THEME_1 },
+    {   NM_SUB, (STRPTR)"Fire",                 0, CHECKIT, MX(4, 2), (APTR)MI_THEME_2 },
+    {   NM_SUB, (STRPTR)"Amiga",                0, CHECKIT, MX(4, 3), (APTR)MI_THEME_3 },
+
+    {   NM_END, 0, 0, 0, 0, 0 }
+};
+
+static struct Menu *menustrip;
+static APTR menu_vi;
+
+/* set or clear the check mark of the item with this id */
+static void check_item(struct Menu *m, ULONG id, BOOL on)
+{
+    for (; m; m = m->NextMenu) {
+        struct MenuItem *it;
+        for (it = m->FirstItem; it; it = it->NextItem) {
+            struct MenuItem *sub;
+            if ((ULONG)GTMENUITEM_USERDATA(it) == id) {
+                if (on) it->Flags |= CHECKED; else it->Flags &= ~CHECKED;
+            }
+            for (sub = it->SubItem; sub; sub = sub->NextItem)
+                if ((ULONG)GTMENUITEM_USERDATA(sub) == id) {
+                    if (on) sub->Flags |= CHECKED; else sub->Flags &= ~CHECKED;
+                }
+        }
+    }
+}
+
+static void sync_menus(void)
+{
+    int i;
+    if (!menustrip || !app.win) return;
+    ClearMenuStrip(app.win);
+    for (i = 0; i < NDECODERS; i++) check_item(menustrip, MI_DEC_AUTO + i, app.decoder == i);
+    check_item(menustrip, MI_DSPVIS, app.dspvis != 0);
+    for (i = 0; i < NMODES; i++) check_item(menustrip, MI_MODE_SPECTRUM + i, app.mode == i);
+    for (i = 0; i < NTHEMES; i++) check_item(menustrip, MI_THEME_0 + i, app.theme == i);
+    ResetMenuStrip(app.win, menustrip);
+}
+
+static void setup_menus(void)
+{
+    menu_vi = GetVisualInfo(app.scr, TAG_DONE);
+    if (!menu_vi) return;
+    menustrip = CreateMenus(newmenu, GTMN_FrontPen, 0, TAG_DONE);
+    if (!menustrip) return;
+    if (!LayoutMenus(menustrip, menu_vi, GTMN_NewLookMenus, TRUE, TAG_DONE)) {
+        FreeMenus(menustrip);
+        menustrip = NULL;
+        return;
+    }
+    SetMenuStrip(app.win, menustrip);
+    sync_menus();
+}
+
+static void free_menus(void)
+{
+    if (menustrip) {
+        if (app.win) ClearMenuStrip(app.win);
+        FreeMenus(menustrip);
+        menustrip = NULL;
+    }
+    if (menu_vi) {
+        FreeVisualInfo(menu_vi);
+        menu_vi = NULL;
+    }
+}
+
+static void about(void)
+{
+    struct EasyStruct es;
+    char body[400];
+    char dec[24];
+    aw_strlcpy(dec, disp_decoder[0] ? disp_decoder : "-", sizeof(dec));
+    sprintf(body,
+            "AmiWave " AW_VERSION "\n"
+            "Streaming radio and MP3 player for AmigaOS 3.2\n\n"
+            "MP3 decoding: libmad (GPL), on 68k or PowerPC (WarpOS)\n"
+            "Visualiser: %s\n"
+            "Current decoder: %s\n\n"
+            "DSP3210 support uses the drivers by Thomas Winischhofer.",
+            dspvis_active() ? "DSP3210" : "CPU", dec);
+    es.es_StructSize = sizeof(es);
+    es.es_Flags = 0;
+    es.es_Title = (UBYTE *)"About AmiWave";
+    es.es_TextFormat = (UBYTE *)"%s";
+    es.es_GadgetFormat = (UBYTE *)"OK";
+    EasyRequest(app.win, &es, NULL, (ULONG)body);
+}
+
+static void play_pause(void);
+static void next_track(int dir);
+static void toggle_fav(void);
+static void set_volume(int v);
+
+static void menu_pick(UWORD code)
+{
+    while (code != MENUNULL && menustrip) {
+        struct MenuItem *it = ItemAddress(menustrip, code);
+        if (!it) break;
+        switch ((ULONG)GTMENUITEM_USERDATA(it)) {
+        case MI_ABOUT:      about(); break;
+        case MI_PLAYLIST:   if (app.plwin) plwin_close(); else plwin_open(); break;
+        case MI_ADDFILES:   plwin_open(); plwin_add_files(); break;
+        case MI_QUIT:       quit = TRUE; break;
+        case MI_PLAYPAUSE:  play_pause(); break;
+        case MI_STOP:       app_stop(); break;
+        case MI_NEXT:       next_track(1); break;
+        case MI_PREV:       next_track(-1); break;
+        case MI_FAV:        toggle_fav(); break;
+        case MI_VOLUP:      set_volume(app.volume + 4); break;
+        case MI_VOLDOWN:    set_volume(app.volume - 4); break;
+        case MI_DEC_AUTO:   set_decoder(DEC_AUTO); break;
+        case MI_DEC_68K:    set_decoder(DEC_68K); break;
+        case MI_DEC_PPC:    set_decoder(DEC_PPC); break;
+        case MI_DSPVIS:     set_dspvis((it->Flags & CHECKED) ? 1 : 0); break;
+        case MI_MODE_SPECTRUM: case MI_MODE_MIRROR: case MI_MODE_SCOPE:
+            set_mode((ULONG)GTMENUITEM_USERDATA(it) - MI_MODE_SPECTRUM); break;
+        case MI_THEME_0: case MI_THEME_1: case MI_THEME_2: case MI_THEME_3:
+            set_theme((ULONG)GTMENUITEM_USERDATA(it) - MI_THEME_0); break;
+        }
+        if (quit || !menustrip) break;
+        code = it->NextSelect;
+    }
+}
+
 static void press(int b)
 {
     switch (b) {
@@ -886,11 +1109,8 @@ static void press(int b)
     case B_PLAY:  play_pause(); break;
     case B_NEXT:  next_track(1); break;
     case B_STAR:  toggle_fav(); break;
-    case B_MODE:  app.mode = (app.mode + 1) % NMODES; break;
-    case B_THEME:
-        app.theme = (app.theme + 1) % NTHEMES;
-        obtain_pens();
-        break;
+    case B_MODE:  set_mode(app.mode + 1); break;
+    case B_THEME: set_theme(app.theme + 1); break;
     case B_LIST:
         if (app.plwin) plwin_close();
         else plwin_open();
@@ -913,6 +1133,9 @@ static void handle_window(void)
         switch (cls) {
         case IDCMP_CLOSEWINDOW:
             quit = TRUE;
+            break;
+        case IDCMP_MENUPICK:
+            menu_pick(code);
             break;
         case IDCMP_NEWSIZE:
             if (alloc_offscreen()) {
@@ -965,28 +1188,8 @@ static void handle_window(void)
             case 'm': case 'M': press(B_MODE); break;
             case 't': case 'T': press(B_THEME); break;
             case 'f': case 'F': toggle_fav(); break;
-            case 'v': case 'V':
-                app.dspvis = !app.dspvis;
-                if (app.dspvis) {
-                    char err[128];
-                    if (dspvis_open(err)) aw_strlcpy(dsp_note, "Visualiser: DSP3210", sizeof(dsp_note));
-                    else {
-                        aw_strlcpy(dsp_note, "DSP: ", sizeof(dsp_note));
-                        strncat(dsp_note, err, sizeof(dsp_note) - 6);
-                        app.dspvis = 0;
-                    }
-                } else {
-                    dspvis_close();
-                    aw_strlcpy(dsp_note, "Visualiser: CPU", sizeof(dsp_note));
-                }
-                decoder_note = 75;
-                break;
-            case 'd': case 'D':
-                dsp_note[0] = 0;
-                app.decoder = (app.decoder + 1) % NDECODERS;
-                app.ps.decoder_pref = app.decoder;
-                decoder_note = 75;
-                break;
+            case 'v': case 'V': set_dspvis(!app.dspvis); break;
+            case 'd': case 'D': set_decoder((app.decoder + 1) % NDECODERS); break;
             case '+': case '=': set_volume(app.volume + 4); break;
             case '-': set_volume(app.volume - 4); break;
             }
@@ -1149,13 +1352,13 @@ int main(int argc, char **argv)
         WA_MaxWidth, ~0, WA_MaxHeight, ~0,
         WA_Borderless, TRUE,
         WA_Activate, TRUE,
-        WA_RMBTrap, TRUE,
+        WA_NewLookMenus, TRUE,
         WA_ReportMouse, TRUE,
         WA_SimpleRefresh, TRUE,
         WA_Title, (ULONG)"AmiWave",
         WA_PubScreen, (ULONG)app.scr,
         WA_IDCMP, IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_NEWSIZE | IDCMP_REFRESHWINDOW |
-                  IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_CLOSEWINDOW,
+                  IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_CLOSEWINDOW | IDCMP_MENUPICK,
         TAG_DONE);
     UnlockPubScreen(NULL, app.scr);
     if (!app.win) goto out;
@@ -1173,6 +1376,7 @@ int main(int argc, char **argv)
         dspvis_open(err);         /* quietly falls back to the CPU */
     }
 
+    setup_menus();
     obtain_pens();
     if (!alloc_offscreen()) goto out;
     do_layout();
@@ -1224,6 +1428,7 @@ out:
         free_offscreen();
         release_pens();
         close_fonts();
+        free_menus();
         CloseWindow(app.win);
         pl_save(&app.pl, PLAYLIST_FILE);
     }
