@@ -9,12 +9,12 @@ jobs:
       - run: sudo apt-get install -y -qq lhasa >/dev/null
       - run: |
           mkdir w && cd w
-          for u in http://aminet.net/biz/haage/WarpUP_V31.lha http://aminet.net/biz/haage/warpup_v40.lha http://aminet.net/biz/haage/WarpUp_V40.lha; do
+          for u in https://aminet.net/misc/os/WarpUP_V40.lha http://aminet.net/misc/os/WarpUP_V40.lha; do
             curl -sfL -o a.lha "$u" && echo "GOT $u" && break
           done
-          ls -la; lha xq a.lha || lhasa xq a.lha || true
+          ls -la; lha xq a.lha || true; find . -type f | head -200
           find . -iname '*.h' | head -50
-          find . -iname 'powerpc.h' -exec cat {} \;
+          for f in $(find . -iname 'powerpc.h' -o -iname 'tasksppc.h' -o -iname 'powerpc.i'); do echo "### $f"; cat "$f"; done
           echo ====DOCS
           find . -iname '*.doc' | head -20
           for f in $(find . -iname '*.doc' -o -iname '*.guide' | head -20); do echo "### $f"; grep -n -i -B2 -A12 'cache\|coheren\|AllocVec32\|RunPPC\|stack' "$f" | head -400; done
