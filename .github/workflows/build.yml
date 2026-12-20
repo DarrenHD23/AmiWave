@@ -11,11 +11,38 @@ permissions:
   contents: write
 
 jobs:
+  # PowerPC (WarpOS) decoder module, built with an ordinary PowerPC GCC
+  # and checked against desktop libmad in qemu before it is shipped.
+  ppc:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc-powerpc-linux-gnu qemu-user ffmpeg >/dev/null
+      - name: Build AmiWave.ppc
+        run: make -C ppc
+      - name: Test the module in qemu
+        run: |
+          ffmpeg -loglevel error -f lavfi -i "sine=f=440:d=5" -f lavfi -i "anoisesrc=d=5:c=pink:a=0.3" \
+            -filter_complex "[0][1]amix=inputs=2,aformat=channel_layouts=stereo" -ar 44100 -b:a 128k test.mp3
+          powerpc-linux-gnu-gcc -O1 -static -w -Isrc -o harness ppc/test/harness.c
+          qemu-ppc ./harness AmiWave.ppc test.mp3 out.pcm | tee result.txt
+          grep -q "frames 2" result.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ppc-module
+          path: AmiWave.ppc
+
   build:
+    needs: ppc
     runs-on: ubuntu-latest
     container: amigadev/crosstools:m68k-amigaos
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: ppc-module
 
       - name: Toolchain
         run: |
@@ -28,7 +55,7 @@ jobs:
       - name: Package
         run: |
           make dist
-          ls -la AmiWave AmiWave.lha AmiWave.zip || true
+          ls -la AmiWave AmiWave.ppc AmiWave.lha AmiWave.zip || true
 
       - name: Upload
         uses: actions/upload-artifact@v4
@@ -66,4 +93,4 @@ jobs:
           sleep 3
           gh release create latest-build AmiWave.lha AmiWave.zip -R "$GITHUB_REPOSITORY" \
             --prerelease --target "$GITHUB_SHA" --title "AmiWave latest build" \
-            --notes "Automatic build of ${GITHUB_SHA::7}. Extract AmiWave.lha on the Amiga (or AmiWave.zip on a PC) and run AmiWave. Needs AHI; radio needs a TCP/IP stack such as Roadshow."
+            --notes "Automatic build of ${GITHUB_SHA::7}. Extract AmiWave.lha on the Amiga (or AmiWave.zip on a PC) and run AmiWave. Needs AHI; radio needs a TCP/IP stack such as Roadshow. AmiWave.ppc decodes on a PowerPC card under WarpOS; keep it next to AmiWave."

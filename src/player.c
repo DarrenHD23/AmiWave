@@ -19,6 +19,7 @@
 #include "shared.h"
 #include "source.h"
 #include "mad.h"
+#include "ppcdecoder.h"
 
 /* ---- minimal ahi.device definitions (from AHI's devices/ahi.h) ---- */
 #define AHI_DEVNAME      "ahi.device"
@@ -65,6 +66,10 @@ struct Player {
     ULONG                played;     /* frames played in this track */
     ULONG                played_rate;
     BOOL                 ahi_open;
+    APTR                 bufmem[2];  /* unaligned blocks behind buf[] */
+    struct PPCDecoder   *ppc;
+    BOOL                 ppc_tried;
+    char                 ppc_error[128];
     struct Decoder      *dec;
     struct Source        src;
     char                 url[AW_URL];
@@ -151,9 +156,12 @@ static BOOL ahi_open(struct Player *pl)
     pl->req[1] = AllocVec(sizeof(struct AWAHIRequest), MEMF_PUBLIC);
     if (!pl->req[1]) return FALSE;
     CopyMem(pl->req[0], pl->req[1], sizeof(struct AWAHIRequest));
-    pl->buf[0] = AllocVec(AUDIO_BYTES, MEMF_PUBLIC);
-    pl->buf[1] = AllocVec(AUDIO_BYTES, MEMF_PUBLIC);
-    if (!pl->buf[0] || !pl->buf[1]) return FALSE;
+    /* 32-byte aligned so a PowerPC decoder can write into them safely */
+    pl->bufmem[0] = AllocVec(AUDIO_BYTES + 64, MEMF_PUBLIC);
+    pl->bufmem[1] = AllocVec(AUDIO_BYTES + 64, MEMF_PUBLIC);
+    if (!pl->bufmem[0] || !pl->bufmem[1]) return FALSE;
+    pl->buf[0] = (WORD *)(((ULONG)pl->bufmem[0] + 31) & ~31UL);
+    pl->buf[1] = (WORD *)(((ULONG)pl->bufmem[1] + 31) & ~31UL);
     pl->ahi_open = TRUE;
     return TRUE;
 }
@@ -163,8 +171,8 @@ static void ahi_close(struct Player *pl)
     if (pl->ahi_open) CloseDevice((struct IORequest *)pl->req[0]);
     if (pl->req[1]) FreeVec(pl->req[1]);
     if (pl->req[0]) DeleteIORequest((struct IORequest *)pl->req[0]);
-    if (pl->buf[0]) FreeVec(pl->buf[0]);
-    if (pl->buf[1]) FreeVec(pl->buf[1]);
+    if (pl->bufmem[0]) FreeVec(pl->bufmem[0]);
+    if (pl->bufmem[1]) FreeVec(pl->bufmem[1]);
     if (pl->port) DeleteMsgPort(pl->port);
 }
 
@@ -294,13 +302,104 @@ static int handle_cmd_playing(struct Player *pl, int c)
     }
 }
 
+/* ---- PowerPC decoding ------------------------------------------------ */
+
+/* Should this track be decoded on the PPC? Loads the module on first use. */
+static BOOL want_ppc(struct Player *pl)
+{
+    int pref = pl->ps->decoder_pref;
+    if (pref == DEC_68K) return FALSE;
+    if (!pl->ppc && !pl->ppc_tried) {
+        pl->ppc_tried = TRUE;
+        pl->ppc = ppcdec_open(pl->ppc_error);
+    }
+    if (!pl->ppc && pref == DEC_PPC) {
+        char msg[AW_STR];
+        aw_strlcpy(msg, "PPC: ", AW_STR);
+        strncat(msg, pl->ppc_error, AW_STR - 6);
+        strncat(msg, " - using 68k", AW_STR - strlen(msg) - 1);
+        set_state(pl, PS_CONNECTING, msg);
+    }
+    return pl->ppc != NULL;
+}
+
+/* Decodes the whole track on the PowerPC. Returns a command like play(),
+   sets *finished at the end of the track, *failed after an error (the
+   error state is already set). */
+static int run_ppc(struct Player *pl, int *finished, int *failed)
+{
+    struct PlayerShared *ps = pl->ps;
+    struct PPCDecoder *d = pl->ppc;
+    LONG staged = 0, off = 0, st;
+    int eof = 0, started = 0, c;
+
+    if (ppcdec_reset(d) != AWPPC_OK) {
+        set_state(pl, PS_ERROR, "PPC decoder failed");
+        *failed = 1;
+        return PC_NONE;
+    }
+
+    for (;;) {
+        if (SetSignal(0, 0) & CMD_SIGS) {
+            c = take_cmd(pl);
+            if (c == PC_PAUSE && pl->src.is_net) c = PC_STOP;
+            c = handle_cmd_playing(pl, c);
+            if (c) return (c == PC_STOP) ? PC_NONE : c;
+        }
+
+        if (off >= staged && !eof) {
+            LONG n = src_read(&pl->src, d->staging, PPC_STAGING, CMD_SIGS);
+            update_info(pl);
+            if (n == SRC_INTR) continue;
+            if (n == SRC_ERR) {
+                ahi_drain(pl);
+                set_state(pl, PS_ERROR, pl->src.error);
+                *failed = 1;
+                return PC_NONE;
+            }
+            if (n == 0) eof = 1;
+            staged = n > 0 ? n : 0;
+            off = 0;
+        }
+
+        st = ppcdec_decode(d, d->staging + off, staged - off, eof,
+                           pl->buf[pl->cur] + pl->fill * 2, AUDIO_FRAMES - pl->fill);
+        off += d->job->in_taken;
+
+        if (d->job->out_frames) {
+            if (!started || d->job->samplerate != pl->rate) {
+                pl->rate = d->job->samplerate;
+                ObtainSemaphore(&ps->lock);
+                ps->samplerate = pl->rate;
+                if (!pl->src.bitrate) ps->bitrate = d->job->bitrate / 1000;
+                ReleaseSemaphore(&ps->lock);
+                if (!started) set_state(pl, PS_PLAYING, NULL);
+                started = 1;
+            }
+            pl->fill += d->job->out_frames;
+            if (pl->fill >= AUDIO_FRAMES) ahi_send(pl);
+        }
+
+        if (st == AWPPC_DONE) {
+            *finished = 1;
+            return PC_NONE;
+        }
+        if (st < 0) {
+            ahi_stop(pl);
+            set_state(pl, PS_ERROR, st == AWPPC_ERR_DECODE ? "MP3 decoding error" : "PPC decoder failed");
+            *failed = 1;
+            return PC_NONE;
+        }
+    }
+}
+
 /* Plays pl->url. Returns the next command (PC_NONE when the track ended
    or failed, PC_PLAY / PC_QUIT if one arrived). */
 static int play(struct Player *pl)
 {
     struct PlayerShared *ps = pl->ps;
     struct Decoder *d = pl->dec;
-    int r, result = PC_NONE, eof = 0, started = 0, finished = 0;
+    int r, result = PC_NONE, eof = 0, started = 0, finished = 0, mad_used = 0;
 
     ObtainSemaphore(&ps->lock);
     ps->samplerate = 0;
@@ -361,14 +460,32 @@ static int play(struct Player *pl)
         }
     }
 
-    mad_stream_init(&d->stream);
-    mad_frame_init(&d->frame);
-    mad_synth_init(&d->synth);
     pl->cur = 0;
     pl->fill = 0;
     pl->played = 0;
     pl->played_rate = 0;
     pl->rate = 0;
+
+    if (want_ppc(pl)) {
+        int failed = 0;
+        ObtainSemaphore(&ps->lock);
+        aw_strlcpy(ps->decoder, "PPC", sizeof(ps->decoder));
+        ReleaseSemaphore(&ps->lock);
+        result = run_ppc(pl, &finished, &failed);
+        if (failed) {
+            src_close(&pl->src);
+            return result;
+        }
+        goto finish;
+    }
+
+    ObtainSemaphore(&ps->lock);
+    aw_strlcpy(ps->decoder, "68k", sizeof(ps->decoder));
+    ReleaseSemaphore(&ps->lock);
+    mad_stream_init(&d->stream);
+    mad_frame_init(&d->frame);
+    mad_synth_init(&d->synth);
+    mad_used = 1;
 
     for (;;) {
         int c;
@@ -440,6 +557,7 @@ static int play(struct Player *pl)
         }
     }
 
+finish:
     if (finished) ahi_drain(pl);
     else ahi_stop(pl);
 
@@ -451,9 +569,11 @@ static int play(struct Player *pl)
     notify(pl);
 
 done_err:
-    mad_synth_finish(&d->synth);
-    mad_frame_finish(&d->frame);
-    mad_stream_finish(&d->stream);
+    if (mad_used) {
+        mad_synth_finish(&d->synth);
+        mad_frame_finish(&d->frame);
+        mad_stream_finish(&d->stream);
+    }
     src_close(&pl->src);
     return result;
 }
@@ -490,6 +610,7 @@ static void player_entry(void)
         }
         ahi_stop(pl);
         ahi_close(pl);
+        if (pl->ppc) ppcdec_close(pl->ppc);
         src_net_cleanup();
     }
     if (pl) {

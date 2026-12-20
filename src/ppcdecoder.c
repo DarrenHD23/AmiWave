@@ -1,0 +1,231 @@
+/*
+ * AmiWave - PowerPC (WarpOS) MP3 decoder backend, 68k side
+ *
+ * Loads the PowerPC module (AmiWave.ppc, built from ppc/) into memory,
+ * relocates it, and calls it through powerpc.library/RunPPC. WarpOS does
+ * the cache management for RunPPC; we only make sure every shared block
+ * is 32-byte aligned (AllocVec32) so no cache line is shared with other
+ * data, and invalidate the PPC instruction cache once after loading.
+ */
+#include <exec/types.h>
+#include <exec/memory.h>
+#include <exec/execbase.h>
+#include <dos/dos.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+
+#include <string.h>
+
+#include "ppcdecoder.h"
+#include "shared.h"
+
+#define MODULE_FILE  "PROGDIR:AmiWave.ppc"
+#define PPC_STACK    (64 * 1024)
+#define PPC_HEAP     (128 * 1024)
+
+/* powerpc/powerpc.h (WarpOS) */
+struct AWPPCArgs {
+    APTR  PP_Code;
+    LONG  PP_Offset;
+    ULONG PP_Flags;
+    APTR  PP_Stack;
+    ULONG PP_StackSize;
+    ULONG PP_Regs[15];
+    double PP_FRegs[8];
+};
+#define PPERR_SUCCESS     0
+#define CACHE_ICACHEINV   10
+#define LVO_SETCACHE_PPC  (-510)   /* PPC-side SetCache, called via RunPPC */
+
+/* ---- powerpc.library 68k calls (no proto headers needed) --------------- */
+
+static LONG RunPPC(struct Library *base, struct AWPPCArgs *pa)
+{
+    register LONG d0 __asm("d0");
+    register struct Library *a6 __asm("a6") = base;
+    register struct AWPPCArgs *a0 __asm("a0") = pa;
+    __asm volatile ("jsr a6@(-30:W)"
+                    : "=r"(d0), "+r"(a0)
+                    : "r"(a6)
+                    : "d1", "a1", "fp0", "fp1", "cc", "memory");
+    return d0;
+}
+
+static APTR AllocVec32(struct Library *base, ULONG size, ULONG flags)
+{
+    register APTR d0 __asm("d0");
+    register ULONG sz __asm("d0") = size;
+    register ULONG fl __asm("d1") = flags;
+    register struct Library *a6 __asm("a6") = base;
+    __asm volatile ("jsr a6@(-54:W)"
+                    : "=r"(d0), "+r"(fl)
+                    : "0"(sz), "r"(a6)
+                    : "a0", "a1", "fp0", "fp1", "cc", "memory");
+    return d0;
+}
+
+static void FreeVec32(struct Library *base, APTR mem)
+{
+    register APTR a1 __asm("a1") = mem;
+    register struct Library *a6 __asm("a6") = base;
+    __asm volatile ("jsr a6@(-60:W)"
+                    : "+r"(a1)
+                    : "r"(a6)
+                    : "d0", "d1", "a0", "fp0", "fp1", "cc", "memory");
+}
+
+/* ------------------------------------------------------------------------ */
+
+static LONG call(struct PPCDecoder *d)
+{
+    struct AWPPCArgs pa;
+    memset(&pa, 0, sizeof(pa));
+    pa.PP_Code = (APTR)d->entry;
+    pa.PP_Regs[0] = (ULONG)d->job;          /* r3 */
+    CacheClearU();
+    if (RunPPC(d->base, &pa) != PPERR_SUCCESS) return AWPPC_ERR_CMD;
+    return d->job->status;
+}
+
+static BOOL load_module(struct PPCDecoder *d, char *err)
+{
+    struct AWPPCFileHeader h;
+    ULONG *rel = NULL, i;
+    BPTR fh;
+    BOOL ok = FALSE;
+
+    fh = Open((STRPTR)MODULE_FILE, MODE_OLDFILE);
+    if (!fh) {
+        aw_strlcpy(err, "AmiWave.ppc is missing", 128);
+        return FALSE;
+    }
+    if (Read(fh, &h, sizeof(h)) != sizeof(h) || h.magic != AWPPC_MAGIC ||
+        h.version != AWPPC_VERSION || h.image_size > h.mem_size || h.mem_size > 4 * 1024 * 1024 ||
+        h.entry >= h.image_size || h.nrelocs > 100000) {
+        aw_strlcpy(err, "AmiWave.ppc is damaged or the wrong version", 128);
+        goto out;
+    }
+    rel = AllocVec(h.nrelocs * 8 + 8, MEMF_ANY);
+    d->module = AllocVec32(d->base, h.mem_size, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!rel || !d->module) {
+        aw_strlcpy(err, "Not enough memory for the PPC decoder", 128);
+        goto out;
+    }
+    if (Read(fh, rel, h.nrelocs * 8) != (LONG)(h.nrelocs * 8) ||
+        Read(fh, d->module, h.image_size) != (LONG)h.image_size) {
+        aw_strlcpy(err, "Can't read AmiWave.ppc", 128);
+        goto out;
+    }
+    for (i = 0; i < h.nrelocs; i++) {
+        ULONG off = rel[i * 2], add = rel[i * 2 + 1];
+        if (off + 4 > h.mem_size || (off & 3)) {
+            aw_strlcpy(err, "AmiWave.ppc has a bad relocation", 128);
+            goto out;
+        }
+        *(ULONG *)(d->module + off) = (ULONG)d->module + add;
+    }
+    d->entry = (ULONG)d->module + h.entry;
+    CacheClearU();
+    ok = TRUE;
+
+out:
+    if (rel) FreeVec(rel);
+    Close(fh);
+    return ok;
+}
+
+static void icache_invalidate(struct PPCDecoder *d)
+{
+    struct AWPPCArgs pa;
+    memset(&pa, 0, sizeof(pa));
+    pa.PP_Code = d->base;
+    pa.PP_Offset = LVO_SETCACHE_PPC;
+    pa.PP_Regs[0] = (ULONG)d->base;        /* r3: library base   */
+    pa.PP_Regs[1] = CACHE_ICACHEINV;       /* r4: what to do     */
+    pa.PP_Regs[8] = 0;                     /* r5: start (0: all) */
+    pa.PP_Regs[9] = 0;                     /* r6: length         */
+    RunPPC(d->base, &pa);
+}
+
+struct PPCDecoder *ppcdec_open(char *err)
+{
+    struct PPCDecoder *d;
+    LONG st;
+
+    d = AllocVec(sizeof(*d), MEMF_ANY | MEMF_CLEAR);
+    if (!d) {
+        aw_strlcpy(err, "Out of memory", 128);
+        return NULL;
+    }
+    d->base = OpenLibrary((STRPTR)"powerpc.library", 14);
+    if (!d->base) {
+        aw_strlcpy(err, "No WarpOS (powerpc.library 14+)", 128);
+        FreeVec(d);
+        return NULL;
+    }
+    if (!load_module(d, err)) {
+        ppcdec_close(d);
+        return NULL;
+    }
+    d->job = AllocVec32(d->base, sizeof(struct AWPPCJob), MEMF_PUBLIC | MEMF_CLEAR);
+    d->stack = AllocVec32(d->base, PPC_STACK, MEMF_PUBLIC);
+    d->heap = AllocVec32(d->base, PPC_HEAP, MEMF_PUBLIC | MEMF_CLEAR);
+    d->staging = AllocVec32(d->base, PPC_STAGING, MEMF_PUBLIC);
+    if (!d->job || !d->stack || !d->heap || !d->staging) {
+        aw_strlcpy(err, "Not enough memory for the PPC decoder", 128);
+        ppcdec_close(d);
+        return NULL;
+    }
+
+    icache_invalidate(d);
+
+    d->job->stack_top = (ULONG)d->stack + PPC_STACK - 64;
+    d->job->heap = (ULONG)d->heap;
+    d->job->heap_size = PPC_HEAP;
+    d->job->cmd = AWPPC_CMD_INIT;
+    st = call(d);
+    if (st != AWPPC_OK || d->job->version != AWPPC_VERSION) {
+        aw_strlcpy(err, st == AWPPC_ERR_HEAP ? "PPC decoder needs more memory"
+                                              : "PPC decoder did not start", 128);
+        ppcdec_close(d);
+        return NULL;
+    }
+    return d;
+}
+
+void ppcdec_close(struct PPCDecoder *d)
+{
+    if (!d) return;
+    if (d->base) {
+        if (d->staging) FreeVec32(d->base, d->staging);
+        if (d->heap) FreeVec32(d->base, d->heap);
+        if (d->stack) FreeVec32(d->base, d->stack);
+        if (d->job) FreeVec32(d->base, d->job);
+        if (d->module) FreeVec32(d->base, d->module);
+        CloseLibrary(d->base);
+    }
+    FreeVec(d);
+}
+
+LONG ppcdec_reset(struct PPCDecoder *d)
+{
+    d->job->cmd = AWPPC_CMD_RESET;
+    return call(d);
+}
+
+LONG ppcdec_decode(struct PPCDecoder *d, const UBYTE *in, ULONG in_len, BOOL eof,
+                   WORD *out, ULONG out_max)
+{
+    struct AWPPCJob *j = d->job;
+    LONG st;
+    j->cmd = AWPPC_CMD_DECODE;
+    j->in = (ULONG)in;
+    j->in_len = in_len;
+    j->eof = eof ? 1 : 0;
+    j->out = (ULONG)out;
+    j->out_max = out_max;
+    st = call(d);
+    /* make sure the 68k sees what the PPC wrote */
+    if (j->out_frames) CacheClearE(out, j->out_frames * 4, CACRF_ClearD);
+    return st;
+}

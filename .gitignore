@@ -3,3 +3,7 @@ dist/
 AmiWave
 AmiWave.lha
 AmiWave.zip
+AmiWave.ppc
+ppc/*.o
+ppc/*.so
+ppc/test/harness

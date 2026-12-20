@@ -24,7 +24,9 @@
 extern "C" {
 # endif
 
-# define FPM_DEFAULT
+# if !defined(FPM_PPC) && !defined(FPM_64BIT) && !defined(FPM_DEFAULT)
+#  define FPM_DEFAULT
+# endif
 
 
 

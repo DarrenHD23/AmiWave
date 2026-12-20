@@ -117,11 +117,13 @@ static char disp_title[AW_STR], disp_artist[AW_STR], disp_msg[AW_STR];
 static int  disp_state;
 static ULONG disp_elapsed, disp_bitrate, disp_rate;
 static BOOL disp_stream;
+static char disp_decoder[8];
 
 static int pressed = -1, hover_press = -1;
 static int dragging, resizing;
 static WORD drag_mx, drag_my, drag_wx, drag_wy, drag_ww, drag_wh;
 static BOOL quit;
+static int decoder_note;     /* frames left to show the decoder choice */
 
 /* ------------------------------------------------------------------ */
 
@@ -627,7 +629,7 @@ static void draw_text(void)
 {
     WORD x = lay.w * 5 / 100, maxw = lay.btn[B_CLOSE].cx - lay.btn[B_CLOSE].r - x - 4;
     WORD y = lay.h * 6 / 100;
-    char status[96];
+    char status[160];
     const char *artist = disp_artist;
 
     text_shadow(font_title, disp_title[0] ? disp_title : "AmiWave", x, y, maxw, pen_white);
@@ -647,7 +649,17 @@ static void draw_text(void)
         if (disp_bitrate) sprintf(status + strlen(status), "   %lu kbps", (unsigned long)disp_bitrate);
         if (disp_rate) sprintf(status + strlen(status), "   %lu.%lu kHz",
                                (unsigned long)(disp_rate / 1000), (unsigned long)(disp_rate % 1000 / 100));
+        if (disp_decoder[0]) {
+            strcat(status, "   ");
+            strcat(status, disp_decoder);
+            if (app.decoder == DEC_PPC && strcmp(disp_decoder, "PPC")) strcat(status, " (no PPC)");
+        }
         if (disp_state == PS_PAUSED) strcat(status, "   PAUSED");
+    }
+    if (decoder_note > 0) {
+        static const char *names[] = { "Decoder: Auto", "Decoder: 68k", "Decoder: PowerPC" };
+        if (status[0]) strcat(status, "   ");
+        strcat(status, names[app.decoder]);
     }
     if (app.volume < 64) sprintf(status + strlen(status), "   vol %d%%", app.volume * 100 / 64);
     if (font_small && status[0])
@@ -814,6 +826,7 @@ static void status_changed(void)
     disp_bitrate = ps->bitrate;
     disp_rate = ps->samplerate;
     disp_stream = ps->is_stream;
+    aw_strlcpy(disp_decoder, ps->decoder, sizeof(disp_decoder));
     finished = ps->finished;
     ps->finished = 0;
     ps->title[0] = 0;          /* only take new titles */
@@ -923,6 +936,11 @@ static void handle_window(void)
             case 'm': case 'M': press(B_MODE); break;
             case 't': case 'T': press(B_THEME); break;
             case 'f': case 'F': toggle_fav(); break;
+            case 'd': case 'D':
+                app.decoder = (app.decoder + 1) % NDECODERS;
+                app.ps.decoder_pref = app.decoder;
+                decoder_note = 75;
+                break;
             case '+': case '=': set_volume(app.volume + 4); break;
             case '-': set_volume(app.volume - 4); break;
             }
@@ -969,8 +987,9 @@ static void load_prefs(void)
     char line[128];
     if (!fh) return;
     if (FGets(fh, (STRPTR)line, sizeof(line))) {
-        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 220;
-        if (sscanf(line, "%d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h) >= 3) {
+        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 220, dec = 0;
+        if (sscanf(line, "%d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec) >= 3) {
+            if (dec >= 0 && dec < NDECODERS) app.decoder = dec;
             if (t >= 0 && t < NTHEMES) app.theme = t;
             if (m >= 0 && m < NMODES) app.mode = m;
             if (v >= 0 && v <= 64) app.volume = v;
@@ -986,9 +1005,9 @@ static void save_prefs(void)
     BPTR fh = Open((STRPTR)PREFS_FILE, MODE_NEWFILE);
     char line[128];
     if (!fh) return;
-    sprintf(line, "%d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
+    sprintf(line, "%d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
             app.win ? app.win->LeftEdge : -1, app.win ? app.win->TopEdge : -1,
-            app.win ? app.win->Width : 480, app.win ? app.win->Height : 220);
+            app.win ? app.win->Width : 480, app.win ? app.win->Height : 220, app.decoder);
     FPuts(fh, (STRPTR)line);
     Close(fh);
 }
@@ -1060,6 +1079,7 @@ int main(int argc, char **argv)
     app.ps.gui_task = FindTask(NULL);
     app.ps.gui_sigmask = 1UL << sigbit;
     app.ps.volume = app.volume;
+    app.ps.decoder_pref = app.decoder;
 
     if (!player_start(&app.ps)) {
         PutStr((STRPTR)"AmiWave: can't start the player process\n");
@@ -1125,6 +1145,7 @@ int main(int argc, char **argv)
                 WaitIO((struct IORequest *)timereq);
                 timer_pending = FALSE;
                 update_vis();
+                if (decoder_note > 0) decoder_note--;
                 render();
                 start_timer();
             }

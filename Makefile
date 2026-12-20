@@ -10,7 +10,8 @@ MADFLAGS = -O2 $(CPU) -noixemul -fomit-frame-pointer -w \
           -DHAVE_CONFIG_H -DFPM_DEFAULT -Ilibmad
 LDFLAGS = $(CPU) -noixemul -s
 
-SRC = src/main.c src/player.c src/source.c src/playlist.c src/plwin.c src/vis.c
+SRC = src/main.c src/player.c src/source.c src/playlist.c src/plwin.c src/vis.c \
+      src/ppcdecoder.c
 MAD = libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huffman.c \
       libmad/layer12.c libmad/layer3.c libmad/stream.c libmad/synth.c \
       libmad/timer.c libmad/version.c
@@ -18,6 +19,10 @@ MAD = libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huffman.c \
 OBJ = $(SRC:src/%.c=build/%.o) $(MAD:libmad/%.c=build/mad_%.o)
 
 all: AmiWave
+
+# PowerPC (WarpOS) decoder module, needs powerpc-linux-gnu-gcc
+ppc:
+	$(MAKE) -C ppc
 
 AmiWave: $(OBJ)
 	$(CC) $(LDFLAGS) -o $@ $(OBJ)
@@ -33,6 +38,7 @@ build/mad_%.o: libmad/%.c
 dist: AmiWave
 	rm -rf dist && mkdir -p dist/AmiWave
 	cp AmiWave dist/AmiWave/
+	cp AmiWave.ppc dist/AmiWave/ 2>/dev/null || echo "note: AmiWave.ppc not built (make ppc)"
 	cp README.md dist/AmiWave/AmiWave.readme
 	cp extras/AmiWave.info dist/AmiWave/AmiWave.info 2>/dev/null || true
 	cp extras/drawer.info dist/AmiWave.info 2>/dev/null || true
@@ -41,5 +47,6 @@ dist: AmiWave
 
 clean:
 	rm -rf build dist AmiWave AmiWave.lha AmiWave.zip
+	$(MAKE) -C ppc clean
 
-.PHONY: all dist clean
+.PHONY: all ppc dist clean

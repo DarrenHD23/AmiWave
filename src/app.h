@@ -18,6 +18,7 @@ struct App {
     int    theme;
     int    mode;
     int    volume;            /* 0..64 */
+    int    decoder;           /* DEC_AUTO, DEC_68K, DEC_PPC */
     struct Screen *scr;
     struct Window *win;       /* main window */
     struct Window *plwin;     /* playlist window, NULL when closed */

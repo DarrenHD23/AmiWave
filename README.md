@@ -20,6 +20,9 @@ widget.
 - Borderless window: drag it anywhere, resize it from the bottom-right grip.
 - MP3 decoding runs in its own process and uses fixed-point maths
   (libmad), so no FPU is needed.
+- **PowerPC decoding** on CyberStorm PPC / Blizzard PPC under **WarpOS**:
+  keep `AmiWave.ppc` next to AmiWave and the MP3 decoding moves to the
+  PowerPC automatically, leaving the 68k free for networking and the display.
 
 ## Requirements
 
@@ -29,6 +32,9 @@ widget.
 - A **TCP/IP stack** for radio (Roadshow, which comes with OS 3.2, AmiTCP or
   Miami). Local files work without one.
 - A screen with 64 or more colours looks best (256 colours or RTG ideal).
+
+For PowerPC decoding: WarpOS (`powerpc.library` 14 or newer). PowerUP-only
+systems use the 68k decoder.
 
 Only plain `http://` streams are supported; most stations offer one. HTTPS,
 AAC and Ogg streams are not supported.
@@ -45,6 +51,7 @@ AAC and Ogg streams are not supported.
 | Dots / `T` | Colour theme |
 | ♪ / `P` | Open the playlist window |
 | ↑ ↓ / `+` `-` | Volume |
+| `D` | Decoder: Auto (PowerPC when WarpOS is there), 68k, PowerPC. Takes effect from the next track |
 | ✕ / Esc | Quit |
 
 You can also start it from the Shell with files: `AmiWave Music:song.mp3`,
@@ -67,7 +74,13 @@ image; download `AmiWave.lha` from the run's artifacts, or from Releases for
 tags starting with `v`. Locally, with the m68k-amigaos GCC in your path:
 
     make        # AmiWave
+    make ppc    # AmiWave.ppc (needs powerpc-linux-gnu-gcc)
     make dist   # AmiWave.lha and AmiWave.zip
+
+The PowerPC module is a position-independent blob built with an ordinary
+PowerPC GCC (`ppc/`), loaded and relocated by AmiWave itself and called with
+`powerpc.library/RunPPC`. CI runs it in qemu and checks its output against
+desktop libmad before packaging.
 
 ## Licence
 

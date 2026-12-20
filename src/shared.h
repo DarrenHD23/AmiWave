@@ -14,6 +14,14 @@
 #define AW_URL       512
 #define VIS_BUF      4096     /* = AUDIO_FRAMES in player.c */
 
+/* MP3 decoder choice */
+enum {
+    DEC_AUTO = 0,               /* PowerPC if WarpOS is there, else 68k  */
+    DEC_68K,
+    DEC_PPC,
+    NDECODERS
+};
+
 /* player state */
 enum {
     PS_STOPPED = 0,
@@ -45,6 +53,7 @@ struct PlayerShared {
     int  cmd;
     char cmd_url[AW_URL];
     volatile int volume;        /* 0..64, read by the player directly     */
+    volatile int decoder_pref;  /* DEC_..., used from the next track on   */
 
     /* player -> GUI (under lock) */
     int   state;
@@ -56,6 +65,7 @@ struct PlayerShared {
     ULONG samplerate;
     ULONG bitrate;              /* kbit/s                                 */
     ULONG elapsed;              /* seconds played                         */
+    char  decoder[8];           /* "68k" or "PPC" for the current track   */
 
     /* visualisation: mono copy of the buffer that is audible right now.
        Two halves; vis_idx is the one the GUI may read. */
