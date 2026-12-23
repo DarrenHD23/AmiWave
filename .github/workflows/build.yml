@@ -88,9 +88,10 @@ jobs:
           make -j2 TARGET=classic dist
           # The 68060 traps on 64-bit MULx.L / DIVx.L (register pair operands).
           # Show which multiply / divide forms each build of the renderer uses.
-          for t in "" "-mtune=68030"; do
-            m68k-amigaos-gcc -O2 -fomit-frame-pointer -m68020-60 $t -Isrc -c -o /tmp/r.o src/rgbgfx.c
-            echo "== rgbgfx.c -m68020-60 $t"
+          for t in "-m68020-60" "-m68020-60 -mtune=68030" "-m68020" "-m68060" "-mcpu=68060" "-m68040"; do
+            m68k-amigaos-gcc -O2 -fomit-frame-pointer $t -Isrc -c -o /tmp/r.o src/rgbgfx.c
+            echo "== rgbgfx.c $t"
+            echo "libgcc calls: $(m68k-amigaos-objdump -dr /tmp/r.o | grep -cE '__(mul|div|udiv|mod|umod)[sd]i3' || true)"
             echo "64-bit forms: $(m68k-amigaos-objdump -d /tmp/r.o | grep -Ec '(mul|div)[su]l[[:space:]]+[^[:space:]]+,d[0-7]:d[0-7]' || true)"
             m68k-amigaos-objdump -d /tmp/r.o | awk -F'\t' '{print $3}' | grep -iE '^(mul|div)' | awk '{print $1}' | sort | uniq -c
             m68k-amigaos-objdump -d /tmp/r.o | grep -iE '(mul|div)[a-z]*l[[:space:]]' | head -6
