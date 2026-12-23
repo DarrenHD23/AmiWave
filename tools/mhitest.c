@@ -4,6 +4,7 @@
  *
  *     MHITest                      (tries LIBS:MHI/mhimdev.library)
  *     MHITest LIBS:MHI/mhiz3660.library
+ *     MHITest LIBS:MHI/mhimdev.library Music:song.mp3   (also plays it)
  *
  * It tries three ways: from the Shell itself, from a new process started
  * like AmiWave's player, and from a new process that also opens the
@@ -14,6 +15,7 @@
 #include <exec/tasks.h>
 #include <dos/dos.h>
 #include <dos/dostags.h>
+#include <exec/memory.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <stdio.h>
@@ -81,6 +83,48 @@ static void try_child(int opens, const char *how)
     else printf("  %-34s failed (%d)\n", how, child_result);
 }
 
+/* plays secs seconds of the file through the driver, queueing 16 KB
+   buffers the way AmiWave does; vol < 0 leaves the volume alone */
+static void play_test(struct Library *b, const char *file, int secs, int vol, const char *what)
+{
+    enum { NB = 8, SZ = 16384 };
+    UBYTE *buf[NB];
+    int used[NB], i, t, queued = 0, played = 0, started = 0;
+    BYTE sig = AllocSignal(-1);
+    BPTR fh = Open((STRPTR)file, MODE_OLDFILE);
+    APTR h = NULL;
+    printf("  %s\n", what);
+    for (i = 0; i < NB; i++) { buf[i] = AllocVec(SZ, MEMF_PUBLIC); used[i] = 0; }
+    if (!fh) { printf("    can't open the file\n"); goto out; }
+    if (sig < 0 || !buf[NB - 1]) { printf("    out of memory or signals\n"); goto out; }
+    h = mhi_alloc_decoder(b, FindTask(NULL), 1UL << sig);
+    if (!h) { printf("    decoder REFUSED\n"); goto out; }
+    if (vol >= 0) mhi_set_param(b, h, MHIP_VOLUME, (ULONG)vol);
+    for (t = 0; t < secs * 25; t++) {
+        APTR e;
+        while ((e = mhi_get_empty(b, h)) != NULL)
+            for (i = 0; i < NB; i++) if (buf[i] == e && used[i]) { used[i] = 0; queued--; played++; }
+        for (i = 0; i < NB; i++) {
+            LONG n;
+            if (used[i]) continue;
+            n = Read(fh, buf[i], SZ);
+            if (n <= 0) break;
+            if (!mhi_queue_buffer(b, h, buf[i], (ULONG)n)) { printf("    QueueBuffer refused\n"); break; }
+            used[i] = 1; queued++;
+        }
+        if (!started && queued >= NB / 2) { mhi_play(b, h); started = 1; }
+        if (t % 25 == 0)
+            printf("    %2ds: status %lu, %d buffers queued, %d played\n", t / 25,
+                   (unsigned long)mhi_get_status(b, h), queued, played);
+        Delay(2);
+    }
+out:
+    if (h) { mhi_stop(b, h); Delay(3); mhi_free_decoder(b, h); }
+    if (fh) Close(fh);
+    for (i = 0; i < NB; i++) if (buf[i]) FreeVec(buf[i]);
+    if (sig >= 0) FreeSignal(sig);
+}
+
 int main(int argc, char **argv)
 {
     struct Library *b;
@@ -113,6 +157,12 @@ int main(int argc, char **argv)
         try_child(1, "3. new process opening the driver:");
     }
     try_alloc(b, "4. from this Shell again:");
+    if (argc > 2) {
+        printf("Listen to each part:\n");
+        play_test(b, argv[2], 6, -1, "A. 6 s, volume left as the driver has it");
+        play_test(b, argv[2], 6, 100, "B. 6 s, volume set to 100 (full)");
+        play_test(b, argv[2], 6, 64, "C. 6 s, volume set to 64 (as AmiWave at 64%)");
+    }
     if (done_sig >= 0) FreeSignal(done_sig);
     CloseLibrary(b);
     return 0;
