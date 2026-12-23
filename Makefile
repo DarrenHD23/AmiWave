@@ -68,10 +68,12 @@ endif
 
 ifeq ($(TARGET),aros)
   AROS_CC ?= x86_64-aros-gcc
+  # the amigadev image has the SDK here, not where its gcc looks
+  AROS_SYSROOT ?= $(dir $(shell which $(AROS_CC) 2>/dev/null))..
   CC      = $(AROS_CC)
   CPU     =
   MADCPU  =
-  SYS     =
+  SYS     = --sysroot=$(AROS_SYSROOT)
   FPM     = -DFPM_64BIT -DOPT_ACCURACY
 endif
 
