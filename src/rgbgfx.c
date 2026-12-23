@@ -1,0 +1,405 @@
+/*
+ * AmiWave - small antialiased 32-bit drawing library (portable C)
+ */
+#include <stdlib.h>
+#include <string.h>
+#include "rgbgfx.h"
+
+/* ---- pixels ------------------------------------------------------- */
+
+static inline void plot(struct RBuf *b, int x, int y, rgb_t c, int a)
+{
+    uint32_t *p, d;
+    unsigned a1, ia;
+    if (a <= 0 || (unsigned)x >= (unsigned)b->w || (unsigned)y >= (unsigned)b->h) return;
+    if (a > 255) a = 255;
+    p = b->px + y * b->w + x;
+    a1 = a + (a >> 7);              /* 0..256 */
+    ia = 256 - a1;
+    d = *p;
+    *p = ((((d >> 24) * ia >> 8) + a) << 24)
+       | (((((d >> 16) & 255) * ia + ((c >> 16) & 255) * a1) >> 8) << 16)
+       | (((((d >> 8) & 255) * ia + ((c >> 8) & 255) * a1) >> 8) << 8)
+       | ((((d & 255) * ia + (c & 255) * a1) >> 8));
+}
+
+void rg_clear(struct RBuf *b, uint32_t argb)
+{
+    int i, n = b->w * b->h;
+    for (i = 0; i < n; i++) b->px[i] = argb;
+}
+
+void rg_rect(struct RBuf *b, int x0, int y0, int x1, int y1, rgb_t c, int a)
+{
+    int x, y;
+    if (x0 < 0) x0 = 0;
+    if (y0 < 0) y0 = 0;
+    if (x1 >= b->w) x1 = b->w - 1;
+    if (y1 >= b->h) y1 = b->h - 1;
+    if (a >= 255) {
+        uint32_t v = 0xff000000UL | c;
+        for (y = y0; y <= y1; y++) {
+            uint32_t *p = b->px + y * b->w + x0;
+            for (x = x0; x <= x1; x++) *p++ = v;
+        }
+        return;
+    }
+    for (y = y0; y <= y1; y++)
+        for (x = x0; x <= x1; x++) plot(b, x, y, c, a);
+}
+
+static unsigned long isqrt(unsigned long v)
+{
+    unsigned long r = 0, bit = 1UL << 30;
+    while (bit > v) bit >>= 2;
+    while (bit) {
+        if (v >= r + bit) { v -= r + bit; r = (r >> 1) + bit; }
+        else r >>= 1;
+        bit >>= 2;
+    }
+    return r;
+}
+
+/* coverage from a signed distance in FX units (negative = inside) */
+static inline int cov(long d)
+{
+    long c = (FX / 2 - d) * 255 / FX;
+    return c < 0 ? 0 : c > 255 ? 255 : (int)c;
+}
+
+/* ---- shapes -------------------------------------------------------- */
+
+void rg_disc(struct RBuf *b, int cx, int cy, int r, rgb_t c, int a)
+{
+    int x0 = (cx - r) / FX - 1, x1 = (cx + r) / FX + 1;
+    int y0 = (cy - r) / FX - 1, y1 = (cy + r) / FX + 1;
+    long rin = r > FX ? r - FX : 0, rout = r + FX;
+    long rin2 = rin * rin, rout2 = rout * rout;
+    int x, y;
+    if (y0 < 0) y0 = 0;
+    if (x0 < 0) x0 = 0;
+    if (y1 >= b->h) y1 = b->h - 1;
+    if (x1 >= b->w) x1 = b->w - 1;
+    for (y = y0; y <= y1; y++) {
+        long dy = y * FX + FX / 2 - cy;
+        for (x = x0; x <= x1; x++) {
+            long dx = x * FX + FX / 2 - cx, d2 = dx * dx + dy * dy;
+            if (d2 >= rout2) continue;
+            if (d2 <= rin2) plot(b, x, y, c, a);
+            else plot(b, x, y, c, a * cov((long)isqrt(d2) - r) / 255);
+        }
+    }
+}
+
+void rg_ring(struct RBuf *b, int cx, int cy, int r, int thick, rgb_t c, int a)
+{
+    int x0 = (cx - r - thick) / FX - 1, x1 = (cx + r + thick) / FX + 1;
+    int y0 = (cy - r - thick) / FX - 1, y1 = (cy + r + thick) / FX + 1;
+    long half = thick / 2;
+    long ro = r + half + FX, ri = r - half - FX;
+    long ro2 = ro * ro, ri2 = ri > 0 ? ri * ri : 0;
+    int x, y;
+    if (y0 < 0) y0 = 0;
+    if (x0 < 0) x0 = 0;
+    if (y1 >= b->h) y1 = b->h - 1;
+    if (x1 >= b->w) x1 = b->w - 1;
+    for (y = y0; y <= y1; y++) {
+        long dy = y * FX + FX / 2 - cy;
+        for (x = x0; x <= x1; x++) {
+            long dx = x * FX + FX / 2 - cx, d2 = dx * dx + dy * dy, d;
+            if (d2 >= ro2 || d2 <= ri2) continue;
+            d = (long)isqrt(d2) - r;
+            if (d < 0) d = -d;
+            plot(b, x, y, c, a * cov(d - half) / 255);
+        }
+    }
+}
+
+void rg_capsule(struct RBuf *b, int ax, int ay, int bx, int by, int rad, rgb_t c, int a)
+{
+    int x0 = (ax < bx ? ax : bx) - rad, x1 = (ax > bx ? ax : bx) + rad;
+    int y0 = (ay < by ? ay : by) - rad, y1 = (ay > by ? ay : by) + rad;
+    long vx = bx - ax, vy = by - ay, len2 = vx * vx + vy * vy;
+    int x, y;
+    x0 = x0 / FX - 1; x1 = x1 / FX + 1; y0 = y0 / FX - 1; y1 = y1 / FX + 1;
+    if (y0 < 0) y0 = 0;
+    if (x0 < 0) x0 = 0;
+    if (y1 >= b->h) y1 = b->h - 1;
+    if (x1 >= b->w) x1 = b->w - 1;
+    for (y = y0; y <= y1; y++) {
+        for (x = x0; x <= x1; x++) {
+            long px = x * FX + FX / 2 - ax, py = y * FX + FX / 2 - ay, qx, qy;
+            long long t = len2 ? ((long long)px * vx + (long long)py * vy) * 4096 / len2 : 0;
+            if (t < 0) t = 0;
+            if (t > 4096) t = 4096;
+            qx = px - (long)(vx * t >> 12);
+            qy = py - (long)(vy * t >> 12);
+            plot(b, x, y, c, a * cov((long)isqrt(qx * qx + qy * qy) - rad) / 255);
+        }
+    }
+}
+
+void rg_rrect(struct RBuf *b, int x0f, int y0f, int x1f, int y1f, int rad, rgb_t c, int a)
+{
+    int x0 = x0f / FX - 1, x1 = x1f / FX + 1, y0 = y0f / FX - 1, y1 = y1f / FX + 1;
+    int cx = (x0f + x1f) / 2, cy = (y0f + y1f) / 2;
+    int hx = (x1f - x0f) / 2 - rad, hy = (y1f - y0f) / 2 - rad;
+    int x, y;
+    if (hx < 0) hx = 0;
+    if (hy < 0) hy = 0;
+    if (y0 < 0) y0 = 0;
+    if (x0 < 0) x0 = 0;
+    if (y1 >= b->h) y1 = b->h - 1;
+    if (x1 >= b->w) x1 = b->w - 1;
+    for (y = y0; y <= y1; y++) {
+        long qy = y * FX + FX / 2 - cy;
+        if (qy < 0) qy = -qy;
+        qy -= hy;
+        for (x = x0; x <= x1; x++) {
+            long qx = x * FX + FX / 2 - cx, d;
+            if (qx < 0) qx = -qx;
+            qx -= hx;
+            if (qx <= 0 && qy <= 0) d = (qx > qy ? qx : qy) - rad;
+            else {
+                long ox = qx > 0 ? qx : 0, oy = qy > 0 ? qy : 0;
+                d = (long)isqrt(ox * ox + oy * oy) - rad;
+            }
+            plot(b, x, y, c, a * cov(d) / 255);
+        }
+    }
+}
+
+/* polygon: 4 sub-scanlines per pixel row, exact horizontal coverage */
+void rg_poly(struct RBuf *b, const int *pts, int n, rgb_t c, int a)
+{
+    int miny = 1 << 30, maxy = -(1 << 30), minx = 1 << 30, maxx = -(1 << 30);
+    int i, y, s;
+    static unsigned short acc[4096];
+    int xs[32];
+    for (i = 0; i < n; i++) {
+        if (pts[i * 2] < minx) minx = pts[i * 2];
+        if (pts[i * 2] > maxx) maxx = pts[i * 2];
+        if (pts[i * 2 + 1] < miny) miny = pts[i * 2 + 1];
+        if (pts[i * 2 + 1] > maxy) maxy = pts[i * 2 + 1];
+    }
+    minx = minx / FX - 1; maxx = maxx / FX + 1;
+    if (minx < 0) minx = 0;
+    if (maxx >= b->w) maxx = b->w - 1;
+    if (maxx - minx + 2 > 4096 || n > 16) return;
+    for (y = miny / FX - 1; y <= maxy / FX + 1; y++) {
+        if (y < 0 || y >= b->h) continue;
+        memset(acc, 0, (maxx - minx + 2) * sizeof(acc[0]));
+        for (s = 0; s < 4; s++) {
+            int sy = y * FX + s * (FX / 4) + FX / 8, nx = 0, k;
+            for (i = 0; i < n; i++) {
+                int x0 = pts[i * 2], y0 = pts[i * 2 + 1];
+                int x1 = pts[((i + 1) % n) * 2], y1 = pts[((i + 1) % n) * 2 + 1];
+                if ((y0 <= sy && y1 > sy) || (y1 <= sy && y0 > sy))
+                    xs[nx++] = x0 + (int)((long)(sy - y0) * (x1 - x0) / (y1 - y0));
+            }
+            for (i = 1; i < nx; i++) {         /* sort */
+                int v = xs[i];
+                for (k = i; k > 0 && xs[k - 1] > v; k--) xs[k] = xs[k - 1];
+                xs[k] = v;
+            }
+            for (i = 0; i + 1 < nx; i += 2) {  /* even-odd spans */
+                int xa = xs[i], xb = xs[i + 1], px;
+                if (xa < minx * FX) xa = minx * FX;
+                if (xb > (maxx + 1) * FX) xb = (maxx + 1) * FX;
+                for (px = xa / FX; px * FX < xb; px++) {
+                    int l = px * FX, r = l + FX;
+                    int lo = xa > l ? xa : l, hi = xb < r ? xb : r;
+                    if (hi > lo) acc[px - minx] += hi - lo;
+                }
+            }
+        }
+        for (i = minx; i <= maxx; i++)
+            if (acc[i - minx]) plot(b, i, y, c, a * acc[i - minx] / (4 * FX));
+    }
+}
+
+void rg_over(struct RBuf *dst, const struct RBuf *src, const short *row_x0, const short *row_x1)
+{
+    int x, y;
+    for (y = 0; y < dst->h && y < src->h; y++) {
+        int xa = row_x0 ? row_x0[y] : 0, xb = row_x1 ? row_x1[y] : src->w - 1;
+        const uint32_t *s = src->px + y * src->w;
+        uint32_t *d = dst->px + y * dst->w;
+        for (x = xa; x <= xb; x++) {
+            uint32_t sv = s[x], dv;
+            unsigned a = sv >> 24, ia;
+            if (!a) continue;
+            if (a == 255) { d[x] = sv; continue; }
+            ia = 256 - (a + (a >> 7));
+            dv = d[x];
+            d[x] = 0xff000000UL
+                 | ((((sv >> 16) & 255) + (((dv >> 16) & 255) * ia >> 8)) << 16)
+                 | ((((sv >> 8) & 255) + (((dv >> 8) & 255) * ia >> 8)) << 8)
+                 | (((sv & 255) + ((dv & 255) * ia >> 8)));
+        }
+    }
+}
+
+/* ---- text ------------------------------------------------------------ */
+
+#define NGLYPHS 191
+
+struct RGlyph {
+    unsigned char *a;    /* alpha, w*h; NULL until first use */
+    short w, h, x, y;
+};
+
+struct RFont {
+    const struct FontData *fd;
+    int px;
+    struct RGlyph g[NGLYPHS];
+};
+
+static int glyph_index(unsigned char c)
+{
+    if (c >= 32 && c < 127) return c - 32;
+    if (c >= 160) return 95 + (c - 160);
+    return '?' - 32;
+}
+
+struct RFont *rf_open(const struct FontData *fd, int px)
+{
+    struct RFont *f = calloc(1, sizeof(*f));
+    if (!f) return NULL;
+    f->fd = fd;
+    f->px = px < 4 ? 4 : px;
+    return f;
+}
+
+void rf_close(struct RFont *f)
+{
+    int i;
+    if (!f) return;
+    for (i = 0; i < NGLYPHS; i++) free(f->g[i].a);
+    free(f);
+}
+
+int rf_ascent(struct RFont *f)
+{
+    return (f->fd->ascent * f->px + f->fd->size / 2) / f->fd->size;
+}
+
+int rf_height(struct RFont *f)
+{
+    return ((f->fd->ascent + f->fd->descent) * f->px + f->fd->size / 2) / f->fd->size;
+}
+
+/* box-filter resample of one line: n source values to m, 8-bit */
+static void resample(const unsigned char *src, int n, int sstep, unsigned char *dst, int m, int dstep)
+{
+    /* each destination sample covers n/m source samples (16.16) */
+    long scale = ((long)n << 16) / m, pos = 0;
+    int i;
+    for (i = 0; i < m; i++) {
+        long a = pos, e = pos + scale, sum = 0, w = 0;
+        while (a < e) {
+            long idx = a >> 16, next = (idx + 1) << 16, seg;
+            if (next > e) next = e;
+            seg = next - a;
+            if (idx >= n) idx = n - 1;
+            sum += src[idx * sstep] * seg;
+            w += seg;
+            a = next;
+        }
+        dst[i * dstep] = w ? (unsigned char)(sum / w) : 0;
+        pos = e;
+    }
+}
+
+static struct RGlyph *glyph(struct RFont *f, int idx)
+{
+    struct RGlyph *g = &f->g[idx];
+    const struct FontGlyph *fg = &f->fd->glyphs[idx];
+    unsigned char *full, *tmp;
+    const unsigned char *p;
+    int i, n, w, h, size = f->fd->size;
+    if (g->a || !fg->w) return g;
+
+    w = (fg->w * f->px + size - 1) / size;
+    h = (fg->h * f->px + size - 1) / size;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    full = malloc(fg->w * fg->h);
+    tmp = malloc(w * fg->h);
+    g->a = malloc(w * h);
+    if (!full || !tmp || !g->a) {
+        free(full); free(tmp); free(g->a); g->a = NULL;
+        return g;
+    }
+    /* unpack */
+    p = f->fd->data + fg->offset;
+    n = fg->w * fg->h;
+    for (i = 0; i < n;) {
+        unsigned char b = *p++;
+        if (b & 0x80) {
+            int run = (b & 0x3f) + 1, v = (b & 0x40) ? 255 : 0;
+            while (run-- && i < n) full[i++] = v;
+        } else
+            full[i++] = b * 17;
+    }
+    for (i = 0; i < fg->h; i++) resample(full + i * fg->w, fg->w, 1, tmp + i * w, w, 1);
+    for (i = 0; i < w; i++) resample(tmp + i, fg->h, w, g->a + i, h, w);
+    free(full);
+    free(tmp);
+    g->w = w;
+    g->h = h;
+    g->x = (fg->xoff * f->px) / size;
+    g->y = (fg->yoff * f->px) / size;
+    return g;
+}
+
+static long advance16(struct RFont *f, int idx)
+{
+    return ((long)f->fd->glyphs[idx].advance * f->px << 16) / f->fd->size;
+}
+
+int rf_width(struct RFont *f, const char *s)
+{
+    long pen = 0;
+    for (; *s; s++) pen += advance16(f, glyph_index((unsigned char)*s));
+    return (int)((pen + 0x8000) >> 16);
+}
+
+void rf_text(struct RBuf *b, struct RFont *f, int x, int y, const char *s, int maxw, rgb_t c, int a)
+{
+    long pen = (long)x << 16, limit = (long)(x + maxw) << 16;
+    long dots = advance16(f, glyph_index('.')) * 3;
+    int full = rf_width(f, s) <= maxw;
+    for (; *s; s++) {
+        int idx = glyph_index((unsigned char)*s), gx, gy, i, j;
+        struct RGlyph *g;
+        long adv = advance16(f, idx);
+        if (!full && pen + adv + dots > limit) {
+            /* truncate with "..." */
+            int k;
+            for (k = 0; k < 3; k++) {
+                g = glyph(f, glyph_index('.'));
+                if (g->a) {
+                    gx = (int)(pen >> 16) + g->x;
+                    gy = y + g->y;
+                    for (j = 0; j < g->h; j++)
+                        for (i = 0; i < g->w; i++)
+                            plot(b, gx + i, gy + j, c, a * g->a[j * g->w + i] / 255);
+                }
+                pen += advance16(f, glyph_index('.'));
+            }
+            return;
+        }
+        g = glyph(f, idx);
+        if (g->a) {
+            gx = (int)(pen >> 16) + g->x;
+            gy = y + g->y;
+            for (j = 0; j < g->h; j++) {
+                const unsigned char *row = g->a + j * g->w;
+                for (i = 0; i < g->w; i++)
+                    if (row[i]) plot(b, gx + i, gy + j, c, a * row[i] / 255);
+            }
+        }
+        pen += adv;
+    }
+}

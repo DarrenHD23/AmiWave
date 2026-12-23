@@ -10,6 +10,8 @@
 #include "shared.h"
 #include "playlist.h"
 
+enum { WS_BORDERLESS = 0, WS_STANDARD = 1 };
+
 struct App {
     struct PlayerShared ps;
     struct Playlist pl;
@@ -20,6 +22,8 @@ struct App {
     int    volume;            /* 0..64 */
     int    decoder;           /* DEC_AUTO, DEC_68K, DEC_PPC */
     int    dspvis;            /* use the DSP3210 for the visualiser */
+    int    winstyle;          /* WS_BORDERLESS or WS_STANDARD */
+    int    hq;                /* smooth 32-bit drawing on RTG screens */
     struct Screen *scr;
     struct Window *win;       /* main window */
     struct Window *plwin;     /* playlist window, NULL when closed */

@@ -29,11 +29,13 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <stdint.h>
 
 #include "app.h"
 #include "vis.h"
 #include "tables.h"
 #include "dspvis.h"
+#include "hqrender.h"
 
 long __oslibversion = 39;      /* auto-opened libraries: OS 3.0+ */
 
@@ -108,6 +110,20 @@ static struct TextFont *font_title, *font_artist, *font_small;
 static WORD font_for_h;
 
 static struct VisState vis;
+
+/* content area of the window (inside the borders in standard style) */
+#define CX0 (app.win->BorderLeft)
+#define CY0 (app.win->BorderTop)
+#define CW  (app.win->Width - app.win->BorderLeft - app.win->BorderRight)
+#define CH  (app.win->Height - app.win->BorderTop - app.win->BorderBottom)
+
+/* RTG: 32-bit antialiased drawing through cybergraphics.library */
+struct Library *CyberGfxBase = NULL;
+static BOOL hq_active;
+static uint32_t *hq_fb;
+static LONG hq_fb_size;
+static BOOL reopen_pending;
+static char wintitle[AW_STR + 16];
 static ULONG last_vis_seq, ticks_since_vis;
 static short vis_window[VIS_SAMPLES];
 
@@ -241,7 +257,7 @@ static void setup_fonts(void)
 
 static void do_layout(void)
 {
-    WORD w = app.win->Width, h = app.win->Height;
+    WORD w = CW, h = CH;
     WORD gh, gw, s;
     int i;
 
@@ -278,6 +294,12 @@ static void do_layout(void)
     }
     lay.size_x = w - s * 12 / 100;
     lay.size_y = h - s * 12 / 100;
+    if (app.winstyle == WS_STANDARD) {
+        /* Intuition's own close and size gadgets do these jobs */
+        lay.btn[B_CLOSE].cx = -10000;
+        lay.btn[B_CLOSE].r = 0;
+        lay.size_x = lay.size_y = 32000;
+    }
 
     vis_setup(&vis, lay.cols, lay.rows);
     setup_fonts();
@@ -291,7 +313,7 @@ static void free_offscreen(void)
 
 static BOOL alloc_offscreen(void)
 {
-    WORD w = app.win->Width, h = app.win->Height;
+    WORD w = CW, h = CH;
     struct BitMap *friend = app.win->RPort->BitMap;
     ULONG depth = GetBitMapAttr(friend, BMA_DEPTH);
 
@@ -412,7 +434,7 @@ static void draw_background(void)
         box(pen_bg[i], x0, 0, x1, h - 1);
     }
     /* rounded frame */
-    {
+    if (app.winstyle == WS_BORDERLESS) {
         WORD r = h / 10;
         SetAPen(rp, pen_frame);
         Move(rp, r, 0); Draw(rp, w - 1 - r, 0);
@@ -609,6 +631,8 @@ static void draw_side(void)
         thick_line(pen_white, hx + u, b->cy - u * 3, hx + u * 3, b->cy - u, u / 2 + 1);
     }
 
+    if (app.winstyle != WS_BORDERLESS) return;
+
     /* close */
     b = &lay.btn[B_CLOSE];
     ring((pressed == B_CLOSE && hover_press == B_CLOSE) ? pen_white : pen_ring, b->cx, b->cy, b->r, b->r > 14 ? 2 : 1);
@@ -631,21 +655,14 @@ static void format_time(char *buf, ULONG secs)
     sprintf(buf, "%lu:%02lu", (unsigned long)(secs / 60), (unsigned long)(secs % 60));
 }
 
-static void draw_text(void)
+/* the three lines of text, for both renderers */
+static void build_texts(const char **title, const char **artist, char *status)
 {
-    WORD x = lay.w * 5 / 100, maxw = lay.btn[B_CLOSE].cx - lay.btn[B_CLOSE].r - x - 4;
-    WORD y = lay.h * 6 / 100;
-    char status[160];
-    const char *artist = disp_artist;
+    *title = disp_title[0] ? disp_title : "AmiWave";
+    *artist = disp_artist;
+    if (disp_state == PS_ERROR || disp_msg[0]) *artist = disp_msg;
+    else if (!disp_title[0] && !disp_artist[0]) *artist = "Press the note for your playlist";
 
-    text_shadow(font_title, disp_title[0] ? disp_title : "AmiWave", x, y, maxw, pen_white);
-    if (font_title) y += font_title->tf_YSize + lay.h / 40;
-
-    if (disp_state == PS_ERROR || disp_msg[0]) artist = disp_msg;
-    else if (!disp_title[0] && !artist[0]) artist = "Press the note for your playlist";
-    text_shadow(font_artist, artist, x, y, maxw - lay.w / 10, disp_state == PS_ERROR ? pen_star : pen_white);
-
-    /* small status line at the bottom */
     status[0] = 0;
     if (disp_state == PS_PLAYING || disp_state == PS_PAUSED) {
         char t[16];
@@ -680,20 +697,154 @@ static void draw_text(void)
         sprintf(status + strlen(status), "   DSP %d/s", disp_state == PS_PLAYING ? dsp_rate : 0);
     }
     if (app.volume < 64) sprintf(status + strlen(status), "   vol %d%%", app.volume * 100 / 64);
+}
+
+static WORD text_maxw(WORD x)
+{
+    if (app.winstyle == WS_BORDERLESS) return lay.btn[B_CLOSE].cx - lay.btn[B_CLOSE].r - x - 4;
+    return lay.btn[B_STAR].cx - lay.btn[B_STAR].r - x - 4;
+}
+
+static void draw_text(void)
+{
+    WORD x = lay.w * 5 / 100, maxw = text_maxw(x);
+    WORD y = lay.h * 6 / 100;
+    char status[200];
+    const char *title, *artist;
+
+    build_texts(&title, &artist, status);
+    text_shadow(font_title, title, x, y, maxw, pen_white);
+    if (font_title) y += font_title->tf_YSize + lay.h / 40;
+    text_shadow(font_artist, artist, x, y, maxw - lay.w / 10, disp_state == PS_ERROR ? pen_star : pen_white);
     if (font_small && status[0])
         text_shadow(font_small, status, x, lay.h - font_small->tf_YSize - lay.h / 60 - 1,
                     lay.w - x - lay.h / 5, pen_white);
 }
 
+/* ---- RTG ------------------------------------------------------------ */
+
+#define CYBRMATTR_DEPTH       0x80000007UL
+#define CYBRMATTR_ISCYBERGFX  0x80000008UL
+#define RECTFMT_ARGB          2
+
+static ULONG GetCyberMapAttr(struct BitMap *bm, ULONG attr)
+{
+    register ULONG d0 __asm("d0") = attr;
+    register struct BitMap *a0 __asm("a0") = bm;
+    register struct Library *a6 __asm("a6") = CyberGfxBase;
+    __asm volatile ("jsr a6@(-96:W)"
+                    : "+r"(d0), "+r"(a0)
+                    : "r"(a6)
+                    : "d1", "a1", "cc", "memory");
+    return d0;
+}
+
+static ULONG WritePixelArray(APTR src, UWORD sx, UWORD sy, UWORD mod, struct RastPort *drp,
+                             UWORD dx, UWORD dy, UWORD w, UWORD h, UBYTE fmt)
+{
+    register ULONG d0 __asm("d0") = sx;
+    register ULONG d1 __asm("d1") = sy;
+    register ULONG d2 __asm("d2") = mod;
+    register ULONG d3 __asm("d3") = dx;
+    register ULONG d4 __asm("d4") = dy;
+    register ULONG d5 __asm("d5") = w;
+    register ULONG d6 __asm("d6") = h;
+    register ULONG d7 __asm("d7") = fmt;
+    register APTR a0 __asm("a0") = src;
+    register struct RastPort *a1 __asm("a1") = drp;
+    register struct Library *a6 __asm("a6") = CyberGfxBase;
+    __asm volatile ("jsr a6@(-126:W)"
+                    : "+r"(d0), "+r"(d1), "+r"(a0), "+r"(a1)
+                    : "r"(d2), "r"(d3), "r"(d4), "r"(d5), "r"(d6), "r"(d7), "r"(a6)
+                    : "cc", "memory");
+    return d0;
+}
+
+/* a true-colour RTG screen? */
+static BOOL hq_possible(void)
+{
+    struct BitMap *bm;
+    if (!CyberGfxBase) return FALSE;
+    bm = app.win->RPort->BitMap;
+    return GetCyberMapAttr(bm, CYBRMATTR_ISCYBERGFX) && GetCyberMapAttr(bm, CYBRMATTR_DEPTH) > 8;
+}
+
+static uint32_t screen_bg_rgb(void)
+{
+    ULONG c[3];
+    GetRGB32(app.scr->ViewPort.ColorMap, 0, 1, c);
+    return ((c[0] >> 24) << 16) | ((c[1] >> 24) << 8) | (c[2] >> 24);
+}
+
+static void render_hq(void)
+{
+    static int lit[VIS_MAX_BARS], pk[VIS_MAX_BARS];
+    struct HQState st;
+    char status[200];
+    const char *title, *artist;
+    int i;
+    LONG need = (LONG)lay.w * lay.h * 4;
+
+    if (need > hq_fb_size) {
+        if (hq_fb) FreeVec(hq_fb);
+        hq_fb = AllocVec(need, MEMF_ANY);
+        hq_fb_size = hq_fb ? need : 0;
+        if (!hq_fb) { hq_active = FALSE; return; }
+    }
+    memset(&st, 0, sizeof(st));
+    st.w = lay.w;
+    st.h = lay.h;
+    st.borderless = app.winstyle == WS_BORDERLESS;
+    st.corner_rgb = screen_bg_rgb();
+    st.grad = themes[app.theme].grad;
+    st.peak = themes[app.theme].peak;
+    st.bg = themes[app.theme].bg;
+    st.gx0 = lay.gx0; st.gy0 = lay.gy0; st.cols = lay.cols; st.rows = lay.rows;
+    st.pitch = lay.pitch; st.cell = lay.cell;
+    st.mode = app.mode;
+    for (i = 0; i < lay.cols; i++) { lit[i] = vis_bar_rows(&vis, i); pk[i] = vis_peak_row(&vis, i); }
+    st.lit = lit; st.peakrow = pk; st.scope = vis_window;
+
+    build_texts(&title, &artist, status);
+    st.title = title; st.artist = artist; st.status = status;
+    st.artist_is_error = disp_state == PS_ERROR;
+    st.text_x = lay.w * 5 / 100;
+    st.title_px = lay.h * 17 / 100;
+    st.artist_px = lay.h * 11 / 100;
+    st.status_px = lay.h * 7 / 100;
+    st.title_y = lay.h * 4 / 100;
+    st.artist_y = st.title_y + st.title_px * 112 / 100;
+    st.status_y = lay.h - st.status_px * 125 / 100 - lay.h / 60;
+    st.text_maxw = text_maxw(st.text_x);
+    st.artist_maxw = st.text_maxw - lay.w / 10;
+    st.status_maxw = lay.w - st.text_x - lay.h / 5;
+    for (i = 0; i < NBUTTONS && i < HQB_N; i++) {
+        st.btn[i].cx = lay.btn[i].cx; st.btn[i].cy = lay.btn[i].cy; st.btn[i].r = lay.btn[i].r;
+        st.btn[i].pressed = (pressed == i && hover_press == i);
+    }
+    if (disp_state == PS_PLAYING && disp_stream) st.play_icon = HQI_STOP;
+    else if (disp_state == PS_PLAYING || disp_state == PS_CONNECTING || disp_state == PS_BUFFERING) st.play_icon = HQI_PAUSE;
+    else st.play_icon = HQI_PLAY;
+    st.fav = current_is_fav();
+    st.mode_icon = app.mode;
+
+    if (!hq_render(&st, hq_fb)) { hq_active = FALSE; return; }
+    WritePixelArray(hq_fb, 0, 0, lay.w * 4, app.win->RPort, CX0, CY0, lay.w, lay.h, RECTFMT_ARGB);
+}
+
 static void render(void)
 {
+    if (hq_active) {
+        render_hq();
+        if (hq_active) return;
+    }
     if (!offbm || !pens_ok) return;
     draw_background();
     draw_leds();
     draw_text();
     draw_transport();
     draw_side();
-    BltBitMapRastPort(offbm, 0, 0, app.win->RPort, 0, 0, lay.w, lay.h, 0xC0);
+    BltBitMapRastPort(offbm, 0, 0, app.win->RPort, CX0, CY0, lay.w, lay.h, 0xC0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -863,6 +1014,13 @@ static void status_changed(void)
     ps->title[0] = 0;          /* only take new titles */
     ReleaseSemaphore(&ps->lock);
 
+    if (app.winstyle == WS_STANDARD && app.win) {
+        const char *t = disp_title[0] ? disp_title : NULL;
+        strcpy(wintitle, "AmiWave");
+        if (t) { strcat(wintitle, " - "); strncat(wintitle, t, AW_STR - 1); }
+        SetWindowTitles(app.win, (UBYTE *)wintitle, (UBYTE *)~0);
+    }
+
     if (finished && app.pl.count > 0) app_play(app.cur + 1);
 }
 
@@ -914,6 +1072,18 @@ static void set_dspvis(int on)
     sync_menus();
 }
 
+static void set_hq(int on)
+{
+    app.hq = on;
+    hq_active = on && hq_possible();
+    if (!hq_active) hq_free();
+    aw_strlcpy(dsp_note, !on ? "Smooth graphics: off" :
+               hq_active ? "Smooth graphics: on" : "Smooth graphics need a 15/16/24-bit RTG screen",
+               sizeof(dsp_note));
+    decoder_note = 75;
+    sync_menus();
+}
+
 static void set_theme(int t)
 {
     app.theme = t % NTHEMES;
@@ -937,7 +1107,8 @@ enum {
     MI_DEC_AUTO, MI_DEC_68K, MI_DEC_PPC,
     MI_DSPVIS,
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
-    MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3
+    MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
+    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ
 };
 
 #define MX(n, i) (~(1L << (i)) & ((1L << (n)) - 1))
@@ -978,6 +1149,11 @@ static struct NewMenu newmenu[] = {
     {   NM_SUB, (STRPTR)"Ocean",                0, CHECKIT, MX(4, 1), (APTR)MI_THEME_1 },
     {   NM_SUB, (STRPTR)"Fire",                 0, CHECKIT, MX(4, 2), (APTR)MI_THEME_2 },
     {   NM_SUB, (STRPTR)"Amiga",                0, CHECKIT, MX(4, 3), (APTR)MI_THEME_3 },
+    {  NM_ITEM, NM_BARLABEL,                      0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Window",               0, 0, 0, 0 },
+    {   NM_SUB, (STRPTR)"AmiWave style",        0, CHECKIT, MX(2, 0), (APTR)MI_WS_BORDERLESS },
+    {   NM_SUB, (STRPTR)"Standard window",      0, CHECKIT, MX(2, 1), (APTR)MI_WS_STANDARD },
+    {  NM_ITEM, (STRPTR)"Smooth graphics (RTG)", (STRPTR)"G", CHECKIT | MENUTOGGLE, 0, (APTR)MI_HQ },
 
     {   NM_END, 0, 0, 0, 0, 0 }
 };
@@ -1012,6 +1188,9 @@ static void sync_menus(void)
     check_item(menustrip, MI_DSPVIS, app.dspvis != 0);
     for (i = 0; i < NMODES; i++) check_item(menustrip, MI_MODE_SPECTRUM + i, app.mode == i);
     for (i = 0; i < NTHEMES; i++) check_item(menustrip, MI_THEME_0 + i, app.theme == i);
+    check_item(menustrip, MI_WS_BORDERLESS, app.winstyle == WS_BORDERLESS);
+    check_item(menustrip, MI_WS_STANDARD, app.winstyle == WS_STANDARD);
+    check_item(menustrip, MI_HQ, app.hq != 0);
     ResetMenuStrip(app.win, menustrip);
 }
 
@@ -1095,7 +1274,21 @@ static void menu_pick(UWORD code)
             set_mode((ULONG)GTMENUITEM_USERDATA(it) - MI_MODE_SPECTRUM); break;
         case MI_THEME_0: case MI_THEME_1: case MI_THEME_2: case MI_THEME_3:
             set_theme((ULONG)GTMENUITEM_USERDATA(it) - MI_THEME_0); break;
+        case MI_WS_BORDERLESS:
+        case MI_WS_STANDARD:
+            {
+                int ws = (ULONG)GTMENUITEM_USERDATA(it) == MI_WS_STANDARD ? WS_STANDARD : WS_BORDERLESS;
+                if (ws != app.winstyle) {
+                    app.winstyle = ws;
+                    reopen_pending = TRUE;     /* done once the messages are handled */
+                }
+            }
+            break;
+        case MI_HQ:
+            set_hq((it->Flags & CHECKED) ? 1 : 0);
+            break;
         }
+        if (reopen_pending) break;
         if (quit || !menustrip) break;
         code = it->NextSelect;
     }
@@ -1124,10 +1317,10 @@ static void handle_window(void)
     BOOL moved = FALSE, sized = FALSE;
     WORD mx = 0, my = 0;
 
-    while ((im = (struct IntuiMessage *)GetMsg(app.win->UserPort)) != NULL) {
+    while (!reopen_pending && (im = (struct IntuiMessage *)GetMsg(app.win->UserPort)) != NULL) {
         ULONG cls = im->Class;
         UWORD code = im->Code;
-        WORD x = im->MouseX, y = im->MouseY;
+        WORD x = im->MouseX - CX0, y = im->MouseY - CY0;
         ReplyMsg((struct Message *)im);
 
         switch (cls) {
@@ -1155,7 +1348,7 @@ static void handle_window(void)
                     pressed = hover_press = b;
                 } else if (x >= lay.size_x && y >= lay.size_y) {
                     resizing = 1;
-                } else {
+                } else if (app.winstyle == WS_BORDERLESS) {
                     dragging = 1;
                 }
                 drag_mx = app.scr->MouseX;
@@ -1189,6 +1382,7 @@ static void handle_window(void)
             case 't': case 'T': press(B_THEME); break;
             case 'f': case 'F': toggle_fav(); break;
             case 'v': case 'V': set_dspvis(!app.dspvis); break;
+            case 'g': case 'G': set_hq(!app.hq); break;
             case 'd': case 'D': set_decoder((app.decoder + 1) % NDECODERS); break;
             case '+': case '=': set_volume(app.volume + 4); break;
             case '-': set_volume(app.volume - 4); break;
@@ -1236,9 +1430,11 @@ static void load_prefs(void)
     char line[128];
     if (!fh) return;
     if (FGets(fh, (STRPTR)line, sizeof(line))) {
-        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 220, dec = 0, dv = 1;
-        if (sscanf(line, "%d %d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec, &dv) >= 3) {
+        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 220, dec = 0, dv = 1, ws = 0, hq = 1;
+        if (sscanf(line, "%d %d %d %d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec, &dv, &ws, &hq) >= 3) {
             app.dspvis = dv ? 1 : 0;
+            app.winstyle = ws ? WS_STANDARD : WS_BORDERLESS;
+            app.hq = hq ? 1 : 0;
             if (dec >= 0 && dec < NDECODERS) app.decoder = dec;
             if (t >= 0 && t < NTHEMES) app.theme = t;
             if (m >= 0 && m < NMODES) app.mode = m;
@@ -1255,9 +1451,9 @@ static void save_prefs(void)
     BPTR fh = Open((STRPTR)PREFS_FILE, MODE_NEWFILE);
     char line[128];
     if (!fh) return;
-    sprintf(line, "%d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
+    sprintf(line, "%d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
             app.win ? app.win->LeftEdge : -1, app.win ? app.win->TopEdge : -1,
-            app.win ? app.win->Width : 480, app.win ? app.win->Height : 220, app.decoder, app.dspvis);
+            app.win ? CW : 480, app.win ? CH : 220, app.decoder, app.dspvis, app.winstyle, app.hq);
     FPuts(fh, (STRPTR)line);
     Close(fh);
 }
@@ -1303,6 +1499,98 @@ static int add_args(int argc, char **argv)
 
 /* ------------------------------------------------------------------ */
 
+/* ------------------------------------------------------------------ */
+/* the main window: borderless "widget" or a standard Workbench window  */
+/* ------------------------------------------------------------------ */
+
+static const ULONG main_idcmp = IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_NEWSIZE | IDCMP_REFRESHWINDOW |
+                                IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_CLOSEWINDOW | IDCMP_MENUPICK;
+
+/* left/top of the window, cw/ch the size of its content */
+static BOOL open_main_window(WORD left, WORD top, WORD cw, WORD ch)
+{
+    if (cw < 280) cw = 280;
+    if (ch < 130) ch = 130;
+    if (app.winstyle == WS_STANDARD) {
+        app.win = OpenWindowTags(NULL,
+            WA_Left, left, WA_Top, top,
+            WA_InnerWidth, cw, WA_InnerHeight, ch,
+            WA_MaxWidth, ~0, WA_MaxHeight, ~0,
+            WA_DragBar, TRUE,
+            WA_DepthGadget, TRUE,
+            WA_CloseGadget, TRUE,
+            WA_SizeGadget, TRUE,
+            WA_SizeBBottom, TRUE,
+            WA_Activate, TRUE,
+            WA_NewLookMenus, TRUE,
+            WA_ReportMouse, TRUE,
+            WA_SimpleRefresh, TRUE,
+            WA_AutoAdjust, TRUE,
+            WA_Title, (ULONG)"AmiWave",
+            WA_ScreenTitle, (ULONG)"AmiWave " AW_VERSION,
+            WA_PubScreen, (ULONG)app.scr,
+            WA_IDCMP, main_idcmp,
+            TAG_DONE);
+        if (app.win)
+            WindowLimits(app.win, 280 + app.win->BorderLeft + app.win->BorderRight,
+                         130 + app.win->BorderTop + app.win->BorderBottom, ~0, ~0);
+    } else {
+        app.win = OpenWindowTags(NULL,
+            WA_Left, left, WA_Top, top,
+            WA_Width, cw, WA_Height, ch,
+            WA_MinWidth, 280, WA_MinHeight, 130,
+            WA_MaxWidth, ~0, WA_MaxHeight, ~0,
+            WA_Borderless, TRUE,
+            WA_Activate, TRUE,
+            WA_NewLookMenus, TRUE,
+            WA_ReportMouse, TRUE,
+            WA_SimpleRefresh, TRUE,
+            WA_AutoAdjust, TRUE,
+            WA_Title, (ULONG)"AmiWave",
+            WA_PubScreen, (ULONG)app.scr,
+            WA_IDCMP, main_idcmp,
+            TAG_DONE);
+    }
+    if (!app.win) return FALSE;
+
+    hq_active = app.hq && hq_possible();
+    setup_menus();
+    if (!alloc_offscreen()) return FALSE;
+    do_layout();
+    render();
+    if (app.winstyle == WS_STANDARD && disp_title[0]) {
+        strcpy(wintitle, "AmiWave - ");
+        strncat(wintitle, disp_title, AW_STR - 1);
+        SetWindowTitles(app.win, (UBYTE *)wintitle, (UBYTE *)~0);
+    }
+    return TRUE;
+}
+
+static void close_main_window(void)
+{
+    if (!app.win) return;
+    free_menus();
+    free_offscreen();
+    hq_free();
+    CloseWindow(app.win);
+    app.win = NULL;
+}
+
+/* switch between the window styles, keeping the place and size */
+static void reopen_main_window(void)
+{
+    WORD left = app.win->LeftEdge, top = app.win->TopEdge, cw = CW, ch = CH;
+    reopen_pending = FALSE;
+    pressed = hover_press = -1;
+    dragging = resizing = 0;
+    close_main_window();
+    if (!open_main_window(left, top, cw, ch)) {
+        /* fall back to the other style rather than vanish */
+        app.winstyle = app.winstyle == WS_STANDARD ? WS_BORDERLESS : WS_STANDARD;
+        if (!open_main_window(left, top, cw, ch)) quit = TRUE;
+    }
+}
+
 int main(int argc, char **argv)
 {
     BYTE sigbit = -1;
@@ -1313,6 +1601,7 @@ int main(int argc, char **argv)
     app.cur = -1;
     app.volume = 64;
     app.dspvis = 1;
+    app.hq = 1;
     pl_init(&app.pl);
     pl_init(&app.favs);
     InitSemaphore(&app.ps.lock);
@@ -1345,23 +1634,12 @@ int main(int argc, char **argv)
     if (pref_w > app.scr->Width) pref_w = app.scr->Width;
     if (pref_h > app.scr->Height) pref_h = app.scr->Height;
 
-    app.win = OpenWindowTags(NULL,
-        WA_Left, pref_x, WA_Top, pref_y,
-        WA_Width, pref_w, WA_Height, pref_h,
-        WA_MinWidth, 280, WA_MinHeight, 130,
-        WA_MaxWidth, ~0, WA_MaxHeight, ~0,
-        WA_Borderless, TRUE,
-        WA_Activate, TRUE,
-        WA_NewLookMenus, TRUE,
-        WA_ReportMouse, TRUE,
-        WA_SimpleRefresh, TRUE,
-        WA_Title, (ULONG)"AmiWave",
-        WA_PubScreen, (ULONG)app.scr,
-        WA_IDCMP, IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_NEWSIZE | IDCMP_REFRESHWINDOW |
-                  IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_CLOSEWINDOW | IDCMP_MENUPICK,
-        TAG_DONE);
+    CyberGfxBase = OpenLibrary((STRPTR)"cybergraphics.library", 40);   /* RTG, optional */
+    if (!open_main_window(pref_x, pref_y, pref_w, pref_h)) {
+        UnlockPubScreen(NULL, app.scr);
+        goto out;
+    }
     UnlockPubScreen(NULL, app.scr);
-    if (!app.win) goto out;
 
     timerport = CreateMsgPort();
     if (timerport) timereq = (struct timerequest *)CreateIORequest(timerport, sizeof(struct timerequest));
@@ -1376,10 +1654,7 @@ int main(int argc, char **argv)
         dspvis_open(err);         /* quietly falls back to the CPU */
     }
 
-    setup_menus();
     obtain_pens();
-    if (!alloc_offscreen()) goto out;
-    do_layout();
     render();
 
     if (newargs > 0) app_play(first_new);
@@ -1396,6 +1671,8 @@ int main(int argc, char **argv)
         if (sigs & SIGBREAKF_CTRL_C) quit = TRUE;
         if (sigs & app.ps.gui_sigmask) status_changed();
         if (sigs & winsig) handle_window();
+        if (reopen_pending) reopen_main_window();
+        if (quit) break;
         if (plsig && (sigs & plsig)) plwin_handle();
         if (sigs & timsig) {
             if (CheckIO((struct IORequest *)timereq)) {
@@ -1425,13 +1702,13 @@ out:
     if (timerport) DeleteMsgPort(timerport);
     if (app.win) {
         save_prefs();
-        free_offscreen();
         release_pens();
+        close_main_window();
         close_fonts();
-        free_menus();
-        CloseWindow(app.win);
         pl_save(&app.pl, PLAYLIST_FILE);
     }
+    if (hq_fb) FreeVec(hq_fb);
+    if (CyberGfxBase) CloseLibrary(CyberGfxBase);
     pl_clear(&app.pl);
     pl_clear(&app.favs);
     if (sigbit >= 0) FreeSignal(sigbit);

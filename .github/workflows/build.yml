@@ -72,6 +72,16 @@ jobs:
           m68k-amigaos-gcc --version | head -1
           which lha zip || (apt-get update -qq && apt-get install -y -qq zip >/dev/null) || true
 
+      - name: Check CyberGraphX offsets
+        run: |
+          mkdir -p /tmp/cgx && cd /tmp/cgx
+          if curl -sfL -o cgx.lha https://aminet.net/dev/misc/CGraphX-DevKit.lha; then
+            lha xq cgx.lha >/dev/null 2>&1 || true
+            python3 "$GITHUB_WORKSPACE/tools/checkcgx.py" /tmp/cgx
+          else
+            echo "could not download the CyberGraphX devkit - skipping"
+          fi
+
       - name: Build
         run: make -j2 all
 

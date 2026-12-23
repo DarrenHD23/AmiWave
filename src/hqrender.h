@@ -1,0 +1,44 @@
+/*
+ * AmiWave - high-quality (32-bit, antialiased) main window picture for
+ * RTG screens. Portable C: the GUI fills in an HQState and gets ARGB
+ * pixels back; the static parts are cached between frames.
+ */
+#ifndef AW_HQRENDER_H
+#define AW_HQRENDER_H
+
+#include <stdint.h>
+
+enum { HQB_CLOSE, HQB_PREV, HQB_PLAY, HQB_NEXT, HQB_STAR, HQB_MODE, HQB_THEME, HQB_LIST, HQB_N };
+enum { HQI_PLAY, HQI_PAUSE, HQI_STOP };
+
+struct HQState {
+    int w, h;
+    int borderless;                 /* rounded corners, own close and grip */
+    uint32_t corner_rgb;            /* screen colour behind the corners    */
+
+    const unsigned char (*grad)[3]; /* 5 colours, top to bottom            */
+    const unsigned char *peak;
+    const unsigned char (*bg)[3];   /* left, middle, right                 */
+
+    int gx0, gy0, cols, rows, pitch, cell;
+    int mode;                       /* 0 spectrum, 1 mirror, 2 scope       */
+    const int *lit;                 /* rows lit per column                 */
+    const int *peakrow;
+    const short *scope;             /* 256 samples                         */
+
+    const char *title, *artist, *status;
+    int artist_is_error;
+    int text_x, title_y, artist_y, status_y, text_maxw, artist_maxw, status_maxw;
+    int title_px, artist_px, status_px;
+
+    struct { int cx, cy, r, pressed; } btn[HQB_N];
+    int play_icon;
+    int fav;
+    int mode_icon;
+};
+
+/* Renders into px (w*h, 0xAARRGGBB). Returns 0 if out of memory. */
+int  hq_render(const struct HQState *st, uint32_t *px);
+void hq_free(void);
+
+#endif
