@@ -1,22 +1,49 @@
 # AmiWave
 
 A streaming radio and MP3 player for **AmigaOS 3.2** (works on 3.0/3.1 too),
-with a big LED-wall spectrum analyser in the style of the Battery Buddy music
-widget.
+with a big LED-wall spectrum analyser and all 18 visualisers of the Battery
+Buddy music widget. There are builds for classic 68k Amigas, the Vampire,
+Emu68 (PiStorm), AmigaOS 4, MorphOS and AROS.
+
+## Which archive?
+
+| Archive | For |
+| --- | --- |
+| `AmiWave-classic` | AmigaOS 3.x, 68020-68060. Includes the WarpOS PowerPC decoder (CyberStorm / Blizzard PPC) and the DSP3210 visualiser (AA3000+) |
+| `AmiWave-vampire` | Apollo Vampire (68080). 64-bit multiply MP3 decoder, 060-tuned code |
+| `AmiWave-emu68` | Emu68 on a Raspberry Pi (PiStorm etc.). 68040 code with the 64-bit multiply decoder, which Emu68's JIT turns into single ARM instructions |
+| `AmiWave-os4` | AmigaOS 4.1 (native PowerPC) |
+| `AmiWave-morphos` | MorphOS 3.x (native PowerPC) |
+| `AmiWave-aros` | AROS x86-64 (ABIv11) |
+
+Only the classic build has the PPC and DSP options; elsewhere those menu items
+are greyed out. Emu68 runs all Amiga programs as translated 68k code; there is
+no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
+68k code chosen to translate well.
 
 ![AmiWave main window (mock-up)](docs/preview.png)
+
+![All the visualisers](docs/visualisers.png)
 
 ## Features
 
 - **Internet radio**: Shoutcast / Icecast `http://` MP3 streams, with live
   "Artist - Title" from the stream's metadata, redirects, and `.pls` / `.m3u`
   stream links.
-- **Local MP3 files**: MPEG 1/2 layer I, II and III, read with ID3v1/v2 titles.
+- **Local MP3 files**: MPEG 1/2 layer II and III, read with ID3v1/v2 titles.
+- **Seek bar** above the status line: click or drag to jump in a local file
+  (VBR files use their Xing / VBRI tables, so the time is right). Live radio
+  shows the bar greyed out, since a stream can't be skipped.
 - **Playlist**: add files (multi-select) and stream URLs, reorder, remove,
   load and save `.m3u` / `.pls`. Saved automatically between runs.
 - **Favourites**: tap the star to keep the current station or track.
-- **Visualiser**: LED spectrum with falling peak caps, mirror mode and
-  oscilloscope mode, four colour themes (Sunset, Ocean, Fire, Amiga).
+- **Visualisers**: the LED wall (spectrum with falling peak caps, mirror,
+  scope) plus the 18 Battery Buddy styles: Spectrum bars, Mirror, Glass tubes,
+  LED blocks, Mountain, Oscilloscope, Radial burst, Pulse rings, Moving
+  circles, Fine analyzer, Classic (peak drop), Bars + reflection, Dot matrix,
+  Waterfall, Stereo L / R, VU meters, Ring spectrum and Particles. Four colour
+  themes (Sunset, Ocean, Fire, Amiga).
+- Transport buttons drawn like Battery Buddy's media card.
 - **DSP3210 visualiser** on the AA3000+: with Thomas Winischhofer's DSP3210
   drivers installed and `AmiWave.dsp` next to AmiWave, the spectrum analyser's
   FFT runs on the DSP (in its on-chip RAM, exchanging data through Chip RAM as
@@ -26,7 +53,8 @@ widget.
   screen everything is drawn in true colour with antialiased text, glassy
   see-through buttons and soft gradients (Settings ▸ Smooth graphics, key `G`).
   8-bit and AGA screens use the classic pen-based look.
-- **Two window styles** (Settings ▸ Window): the borderless AmiWave widget, or a
+- **Two window styles** (Settings ▸ Window): the borderless AmiWave widget
+  (square, with a raised 3D bevel), or a
   standard Workbench window with title bar, depth, close and size gadgets.
 - Borderless window: drag it anywhere, resize it from the bottom-right grip.
 - MP3 decoding runs in its own process and uses fixed-point maths
@@ -57,7 +85,7 @@ Hold the right mouse button over the AmiWave window:
 - **Project**: About AmiWave, Playlist, Add files, Quit
 - **Playback**: Play/Pause, Stop, Next, Previous, Favourite, Volume up/down
 - **Settings**: MP3 decoder (Auto / 68k / PowerPC), DSP3210 visualiser,
-  Visualiser (Spectrum / Mirror / Scope), Colours (Sunset / Ocean / Fire / Amiga),
+  Visualiser (3 LED wall modes and the 18 Battery Buddy styles), Colours (Sunset / Ocean / Fire / Amiga),
   Window (AmiWave style / Standard window), Smooth graphics (RTG)
 
 ## Controls
@@ -68,7 +96,8 @@ Hold the right mouse button over the AmiWave window:
 | ⏯ / Space | Play / pause (stop for live radio) |
 | ⏭ / `N` / → | Next |
 | ★ / `F` | Add or remove the current item from favourites |
-| Bars / `M` | Visualiser mode: spectrum, mirror, scope |
+| Bars / `M` | Next visualiser (21 in all) |
+| Seek bar | Click or drag to jump within a local file |
 | Dots / `T` | Colour theme |
 | ♪ / `P` | Open the playlist window |
 | ↑ ↓ / `+` `-` | Volume |
@@ -91,14 +120,15 @@ or select MP3 icons and double-click AmiWave.
 **Download:** the newest build is always at
 [Releases → latest-build](https://github.com/DarrenHD23/AmiWave/releases/tag/latest-build).
 
-GitHub Actions builds every push with the
-[`amigadev/crosstools:m68k-amigaos`](https://hub.docker.com/r/amigadev/crosstools)
-image; download `AmiWave.lha` from the run's artifacts, or from Releases for
-tags starting with `v`. Locally, with the m68k-amigaos GCC in your path:
+GitHub Actions builds all six versions on every push with the
+[`amigadev/crosstools`](https://hub.docker.com/r/amigadev/crosstools) images
+(`m68k-amigaos`, `ppc-amigaos`, `ppc-morphos`, `x86_64-aros`). Locally, with
+the right cross compiler in your path:
 
-    make        # AmiWave
-    make ppc    # AmiWave.ppc (needs powerpc-linux-gnu-gcc)
-    make dist   # AmiWave.lha and AmiWave.zip
+    make                      # classic: build/classic/AmiWave
+    make TARGET=vampire       # also emu68, os4, morphos, aros
+    make ppc                  # AmiWave.ppc (needs powerpc-linux-gnu-gcc)
+    make TARGET=classic dist  # AmiWave-classic.lha and .zip
 
 The PowerPC module is a position-independent blob built with an ordinary
 PowerPC GCC (`ppc/`), loaded and relocated by AmiWave itself and called with
