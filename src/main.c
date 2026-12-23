@@ -233,6 +233,7 @@ static BOOL disp_seekable;
 static ULONG disp_elapsed, disp_bitrate, disp_rate;
 static BOOL disp_stream;
 static char disp_decoder[24];
+static char disp_mhi_note[64];
 
 static int pressed = -1, hover_press = -1;
 static int dragging, resizing;
@@ -1008,6 +1009,7 @@ static void build_texts(const char **title, const char **artist, char *status)
             sprintf(status + strlen(status), "   %s %s  copy %s  fft %s ms  %lu fps  %lu%%",
                     (ppc_gfx && app.ppcgfx && hq_active) ? "PPC wait" : "draw",
                     a, b, c, (unsigned long)t_fps, (unsigned long)t_load);
+            if (strcmp(disp_decoder, "DSP decoding") == 0) strcat(status, "  DSP dec");
         } else {
         if (disp_bitrate) sprintf(status + strlen(status), "   %lu kbps", (unsigned long)disp_bitrate);
         if (disp_rate) sprintf(status + strlen(status), "   %lu.%lu kHz",
@@ -1018,6 +1020,11 @@ static void build_texts(const char **title, const char **artist, char *status)
 #ifndef AW_NO_PPC
             if (app.decoder == DEC_PPC && strcmp(disp_decoder, "PPC")) strcat(status, " (no PPC)");
 #endif
+            /* the MHI driver chosen but not playing: say why, for as long as it lasts */
+            if (app.decoder == DEC_MHI && strncmp(disp_decoder, "MHI", 3) && strcmp(disp_decoder, "DSP decoding")) {
+                strcat(status, " - ");
+                strncat(status, disp_mhi_note[0] ? disp_mhi_note : "MHI not used", 60);
+            }
         }
         }
         if (disp_state == PS_PAUSED) strcat(status, "   PAUSED");
@@ -1537,7 +1544,7 @@ static void update_vis_levels(void)
     struct PlayerShared *ps = &app.ps;
     int i;
 
-    if (disp_state == PS_PLAYING && strncmp(disp_decoder, "MHI", 3) == 0 && mhi_spectrum_fresh()) {
+    if (disp_state == PS_PLAYING && (strncmp(disp_decoder, "MHI", 3) == 0 || strcmp(disp_decoder, "DSP decoding") == 0) && mhi_spectrum_fresh()) {
         /* the spectrum read straight from the MP3 data the MHI card plays */
         unsigned char lgb[128];
         ObtainSemaphore(&ps->lock);
@@ -1552,7 +1559,7 @@ static void update_vis_levels(void)
             for (i = 0; i < VIS_SAMPLES; i++)
                 vis_window[i] = (WORD)(aw_sin_q15[(i * bb) & 255] * (long)(lgb[bb] > 40 ? lgb[bb] - 40 : 0) / 64);
         }
-    } else if (disp_state == PS_PLAYING && strncmp(disp_decoder, "MHI", 3) == 0) {
+    } else if (disp_state == PS_PLAYING && (strncmp(disp_decoder, "MHI", 3) == 0 || strcmp(disp_decoder, "DSP decoding") == 0)) {
         /* An MHI decoder plays on its own hardware and gives us no samples:
            make up a lively spectrum instead (the README says so). A smooth
            random shape over the whole width, so every bar moves, with a
@@ -1743,6 +1750,7 @@ static void status_changed(void)
     disp_rate = ps->samplerate;
     disp_stream = ps->is_stream;
     aw_strlcpy(disp_decoder, ps->decoder, sizeof(disp_decoder));
+    aw_strlcpy(disp_mhi_note, ps->mhi_note, sizeof(disp_mhi_note));
     finished = ps->finished;
     ps->finished = 0;
     ps->title[0] = 0;          /* only take new titles */

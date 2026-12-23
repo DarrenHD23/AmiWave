@@ -76,6 +76,7 @@ struct PlayerShared {
     ULONG duration;             /* seconds, 0 if unknown (streams)        */
     int   seekable;
     char  decoder[24];          /* "68k", "PPC" or "MHI <driver>"          */
+    char  mhi_note[64];         /* why the MHI driver isn't playing, or "" */
 
     /* visualisation: mono copy of the buffer that is audible right now.
        Two halves; vis_idx is the one the GUI may read. */

@@ -347,6 +347,27 @@ static int do_seek(struct Player *pl)
 #define MHI_NBUF   8
 #define MHI_BUFSZ  16384
 
+/* the driver's file name without the path and ".library" */
+static void mhi_short(const char *path, char *d, int n)
+{
+    const char *f = path, *p;
+    char *e;
+    for (p = f; *p; p++) if (*p == '/' || *p == ':') f = p + 1;
+    aw_strlcpy(d, *f ? f : "MHI driver", n);
+    e = strstr(d, ".library");
+    if (e) *e = 0;
+}
+
+static void mhi_failed(struct Player *pl, const char *what)
+{
+    char nm[40];
+    mhi_short(pl->ps->mhi_driver, nm, sizeof(nm));
+    ObtainSemaphore(&pl->ps->lock);
+    aw_strlcpy(pl->ps->mhi_note, nm, sizeof(pl->ps->mhi_note));
+    strncat(pl->ps->mhi_note, what, sizeof(pl->ps->mhi_note) - strlen(pl->ps->mhi_note) - 1);
+    ReleaseSemaphore(&pl->ps->lock);
+}
+
 /* opens the MHI driver chosen in the settings (kept open between tracks) */
 static BOOL want_mhi(struct Player *pl)
 {
@@ -366,6 +387,7 @@ static BOOL want_mhi(struct Player *pl)
         pl->mhi_base = OpenLibrary((STRPTR)full, 0);
     }
     aw_strlcpy(pl->mhi_path, path, sizeof(pl->mhi_path));
+    if (!pl->mhi_base) mhi_failed(pl, " won't open");
     return pl->mhi_base != NULL;
 #else
     (void)pl;
@@ -428,6 +450,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     for (i = 0; i < MHI_NBUF; i++) if (!bufs[i]) break;
     if (sig >= 0 && i == MHI_NBUF) h = mhi_alloc_decoder(b, FindTask(NULL), 1UL << sig);
     if (!h) {
+        mhi_failed(pl, " refused to start (DSP busy?)");
         if (sig >= 0) FreeSignal(sig);
         for (i = 0; i < MHI_NBUF; i++) if (bufs[i]) FreeVec(bufs[i]);
         *failed = 1;
@@ -435,16 +458,21 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     }
 
     ObtainSemaphore(&ps->lock);
-    {   /* "MHI" and the driver's file name, so you can see which one plays */
-        const char *f = ps->mhi_driver, *p;
-        char *d;
-        for (p = f; *p; p++) if (*p == '/' || *p == ':') f = p + 1;
-        if (!*f) f = "mhi";
-        if (strncmp(f, "mhi", 3) == 0 && f[3] && f[3] != '.') f += 3;   /* mhimdev -> mdev */
-        aw_strlcpy(ps->decoder, "MHI ", sizeof(ps->decoder));
-        aw_strlcpy(ps->decoder + 4, f, sizeof(ps->decoder) - 4);
-        d = strstr(ps->decoder, ".library");
-        if (d) *d = 0;
+    {   /* say which driver plays: "DSP decoding" for dsp3210mpeg's
+           mhimdev, otherwise "MHI" and the driver's name */
+        char nm[40];
+        const char *f;
+        int k;
+        mhi_short(ps->mhi_driver, nm, sizeof(nm));
+        for (k = 0; nm[k]; k++) if (nm[k] >= 'A' && nm[k] <= 'Z') nm[k] += 32;
+        f = nm;
+        if (strncmp(f, "mhi", 3) == 0 && f[3]) f += 3;     /* mhiz3660 -> z3660 */
+        if (strstr(nm, "mdev") || strstr(nm, "dsp")) aw_strlcpy(ps->decoder, "DSP decoding", sizeof(ps->decoder));
+        else {
+            aw_strlcpy(ps->decoder, "MHI ", sizeof(ps->decoder));
+            aw_strlcpy(ps->decoder + 4, f, sizeof(ps->decoder) - 4);
+        }
+        ps->mhi_note[0] = 0;
     }
     ReleaseSemaphore(&ps->lock);
 
