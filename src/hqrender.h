@@ -37,6 +37,7 @@ struct HQState {
     int dyn_x, dyn_y, dyn_w, dyn_h, force_full;
     /* out: the rectangle that was redrawn (w = 0: nothing changed)        */
     int dirty_x, dirty_y, dirty_w, dirty_h;
+    int dirty2_x, dirty2_y, dirty2_w, dirty2_h;   /* the status band, when only it changed */
 
     const char *title, *artist, *status;
     int artist_is_error;

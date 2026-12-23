@@ -14,7 +14,7 @@ static struct RBuf bg, ov;
 static short *ov_x0, *ov_x1;
 static int bg_key_w, bg_key_h, bg_key_bl;
 static const void *bg_key_theme;
-static unsigned long ov_key;
+static unsigned long ov_key, ov_status_key;
 static int ov_valid;
 static struct RFont *f_title, *f_artist, *f_status;
 static int fpx_title, fpx_artist, fpx_status;
@@ -265,7 +265,6 @@ static unsigned long overlay_key(const struct HQState *st)
     int i;
     h = hash_str(h, st->title);
     h = hash_str(h, st->artist);
-    h = hash_str(h, st->status);
     h = h * 31 + st->w; h = h * 31 + st->h;
     h = h * 31 + st->play_icon; h = h * 31 + st->fav; h = h * 31 + st->mode_icon;
     h = h * 31 + st->artist_is_error; h = h * 31 + st->borderless;
@@ -418,7 +417,8 @@ int hq_render(struct HQState *st, uint32_t *px)
 {
     struct RBuf out;
     unsigned long key;
-    int bl = st->borderless, full = st->force_full, x0, y0, x1, y1, y;
+    int bl = st->borderless, full = st->force_full, band = 0, x0, y0, x1, y1, y;
+    unsigned long skey;
 
     if (!alloc_buf(&bg, st->w, st->h) || !alloc_buf(&ov, st->w, st->h)) { hq_free(); return 0; }
     if (bg_key_w != st->w || bg_key_h != st->h || bg_key_theme != (const void *)st->bg ||
@@ -434,16 +434,24 @@ int hq_render(struct HQState *st, uint32_t *px)
     }
     if (cell_key != st->cell) build_cellmask(st->cell);
     key = overlay_key(st);
+    skey = hash_str(5381, st->status) * 31 + (unsigned long)(st->pb_pos + 10);
     if (!ov_valid || key != ov_key) {
         build_overlay(st);
         ov_key = key;
+        ov_status_key = skey;
         ov_valid = 1;
         full = 1;
+    } else if (skey != ov_status_key) {
+        /* only the status line or the seek bar changed: redraw that band too */
+        build_overlay(st);
+        ov_status_key = skey;
+        band = 1;
     }
-    if (st->pb_pos != last_pb_pos) { last_pb_pos = st->pb_pos; full = 1; }
+    last_pb_pos = st->pb_pos;
+    st->dirty2_w = st->dirty2_h = 0;
 
     if (full) { x0 = 0; y0 = 0; x1 = st->w; y1 = st->h; }
-    else if (st->vis_off) { st->dirty_w = st->dirty_h = 0; return 1; }
+    else if (st->vis_off) { x0 = y0 = x1 = y1 = 0; }
     else {
         x0 = st->dyn_x; y0 = st->dyn_y; x1 = st->dyn_x + st->dyn_w; y1 = st->dyn_y + st->dyn_h;
         if (x0 < 0) x0 = 0;
@@ -451,8 +459,6 @@ int hq_render(struct HQState *st, uint32_t *px)
         if (x1 > st->w) x1 = st->w;
         if (y1 > st->h) y1 = st->h;
     }
-    if (x1 <= x0 || y1 <= y0) { st->dirty_w = st->dirty_h = 0; return 1; }
-
     out.px = px; out.w = st->w; out.h = st->h;
     for (y = y0; y < y1; y++)
         memcpy(px + y * st->w + x0, bg.px + y * st->w + x0, (size_t)(x1 - x0) * 4);
@@ -465,5 +471,22 @@ int hq_render(struct HQState *st, uint32_t *px)
     if (full) draw_progress(&out, st);
     rg_over_rect(&out, &ov, ov_x0, ov_x1, x0, y0, x1, y1);
     st->dirty_x = x0; st->dirty_y = y0; st->dirty_w = x1 - x0; st->dirty_h = y1 - y0;
+
+    if (band && !full) {
+        int bx0 = (st->status_x && st->status_x < st->pb_x0 ? st->status_x : st->pb_x0) - 2;
+        int by0 = st->pb_y - st->pb_t * 2 - 2, bx1 = st->w, by1 = st->status_y + st->status_px * 13 / 10 + 2;
+        if (st->status_x == 0 && st->text_x < bx0) bx0 = st->text_x - 2;
+        if (bx0 < 0) bx0 = 0;
+        if (by0 < 0) by0 = 0;
+        if (by1 > st->h) by1 = st->h;
+        if (by0 < y1 && by1 > y0) by0 = y1 > by0 ? y1 : by0;     /* don't overlap the first rect */
+        if (bx1 > bx0 && by1 > by0) {
+            for (y = by0; y < by1; y++)
+                memcpy(px + y * st->w + bx0, bg.px + y * st->w + bx0, (size_t)(bx1 - bx0) * 4);
+            draw_progress(&out, st);
+            rg_over_rect(&out, &ov, ov_x0, ov_x1, bx0, by0, bx1, by1);
+            st->dirty2_x = bx0; st->dirty2_y = by0; st->dirty2_w = bx1 - bx0; st->dirty2_h = by1 - by0;
+        }
+    }
     return 1;
 }

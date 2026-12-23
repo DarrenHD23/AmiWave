@@ -21,7 +21,10 @@ STRIP   = -s
 
 ifeq ($(TARGET),classic)
   CC      = m68k-amigaos-gcc
-  CPU     = -m68020-60 -mtune=68030
+  # NB: no -mtune=68030 here. Tuning for anything but the 060 lets gcc use
+  # the 32x32->64 multiply for divisions by constants, which the 68060
+  # doesn't have: every one traps into 68060.library and costs ~100x.
+  CPU     = -m68020-60
   MADCPU  = $(CPU)
   SYS     = -noixemul
   FPM     = -DFPM_DEFAULT

@@ -1058,6 +1058,29 @@ static BOOL hq_possible(void)
 }
 
 
+/* sends one rectangle of hq_fb to the window */
+static void hq_blit(WORD rx, WORD ry, WORD rw, WORD rh)
+{
+    if (rw <= 0 || rh <= 0) return;
+    {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#  ifdef RECTFMT_ARGB32
+        WritePixelArray(hq_fb, rx, ry, lay.w * 4, app.win->RPort, CX0 + rx, CY0 + ry, rw, rh, RECTFMT_ARGB32);
+#  else
+        /* the pixels are 0xAARRGGBB values; RECTFMT_ARGB wants A,R,G,B bytes */
+        LONG x, y;
+        for (y = ry; y < ry + rh; y++)
+            for (x = rx; x < rx + rw; x++) hq_fb[y * lay.w + x] = __builtin_bswap32(hq_fb[y * lay.w + x]);
+        WritePixelArray(hq_fb, rx, ry, lay.w * 4, app.win->RPort, CX0 + rx, CY0 + ry, rw, rh, RECTFMT_ARGB);
+        for (y = ry; y < ry + rh; y++)
+            for (x = rx; x < rx + rw; x++) hq_fb[y * lay.w + x] = __builtin_bswap32(hq_fb[y * lay.w + x]);
+#  endif
+#else
+        WritePixelArray(hq_fb, rx, ry, lay.w * 4, app.win->RPort, CX0 + rx, CY0 + ry, rw, rh, RECTFMT_ARGB);
+#endif
+    }
+}
+
 static void render_hq(void)
 {
     ULONG t0, t1;
@@ -1126,25 +1149,8 @@ static void render_hq(void)
     t1 = eclock();
     t_acc_draw += t1 - t0;
     t_frames++;
-    if (st.dirty_w <= 0 || st.dirty_h <= 0) return;
-    {
-        WORD rx = st.dirty_x, ry = st.dirty_y, rw = st.dirty_w, rh = st.dirty_h;
-#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-#  ifdef RECTFMT_ARGB32
-        WritePixelArray(hq_fb, rx, ry, lay.w * 4, app.win->RPort, CX0 + rx, CY0 + ry, rw, rh, RECTFMT_ARGB32);
-#  else
-        /* the pixels are 0xAARRGGBB values; RECTFMT_ARGB wants A,R,G,B bytes */
-        LONG x, y;
-        for (y = ry; y < ry + rh; y++)
-            for (x = rx; x < rx + rw; x++) hq_fb[y * lay.w + x] = __builtin_bswap32(hq_fb[y * lay.w + x]);
-        WritePixelArray(hq_fb, rx, ry, lay.w * 4, app.win->RPort, CX0 + rx, CY0 + ry, rw, rh, RECTFMT_ARGB);
-        for (y = ry; y < ry + rh; y++)
-            for (x = rx; x < rx + rw; x++) hq_fb[y * lay.w + x] = __builtin_bswap32(hq_fb[y * lay.w + x]);
-#  endif
-#else
-        WritePixelArray(hq_fb, rx, ry, lay.w * 4, app.win->RPort, CX0 + rx, CY0 + ry, rw, rh, RECTFMT_ARGB);
-#endif
-    }
+    hq_blit(st.dirty_x, st.dirty_y, st.dirty_w, st.dirty_h);
+    hq_blit(st.dirty2_x, st.dirty2_y, st.dirty2_w, st.dirty2_h);
     t_acc_copy += eclock() - t1;
 }
 

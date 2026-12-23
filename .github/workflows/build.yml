@@ -86,6 +86,15 @@ jobs:
       - name: Build and package
         run: |
           make -j2 TARGET=classic dist
+          # The 68060 traps on 64-bit MULx.L / DIVx.L (Dh:Dl operand pairs).
+          # The classic build must not contain any outside libmad's own code.
+          m68k-amigaos-objdump -d build/classic/*.o > /tmp/dis.txt
+          grep -E "\s(mul[su]l|div[su]l)\s" /tmp/dis.txt | grep ":" | head -20 || true
+          n=$(grep -E "\s(mul[su]l|div[su]l)\s" /tmp/dis.txt | grep -c ":%d" || true)
+          echo "64-bit multiply/divide instructions: $n"
+          # for comparison: the same file tuned for the 68030, as before
+          m68k-amigaos-gcc -O2 -fomit-frame-pointer -m68020-60 -mtune=68030 -Isrc -c -o /tmp/old.o src/rgbgfx.c
+          echo "rgbgfx.c with -mtune=68030: $(m68k-amigaos-objdump -d /tmp/old.o | grep -E "\s(mul[su]l|div[su]l)\s" | grep -c ":%d" || true)"
           ls -la build/classic/AmiWave AmiWave-classic.*
 
       - uses: actions/upload-artifact@v4
