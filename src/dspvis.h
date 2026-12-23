@@ -12,6 +12,8 @@
 BOOL dspvis_open(char *err);
 void dspvis_close(void);
 BOOL dspvis_active(void);
+/* 1: the DSP is free, 0: something has it open, -1: no DSP driver */
+int dsp_probe(void);
 
 /* Once per visualiser frame. Collects the DSP's answer to the previous
    frame into lg8[] (log2 of band magnitude * 8, same scale as vis.c) and

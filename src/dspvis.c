@@ -160,6 +160,27 @@ BOOL dspvis_active(void)
     return running;
 }
 
+/* is the DSP free? 1 free, 0 someone has it, -1 no dsp3210.device */
+int dsp_probe(void)
+{
+    struct MsgPort *mp = CreateMsgPort();
+    struct IOStdReq *r = mp ? (struct IOStdReq *)CreateIORequest(mp, sizeof(struct IOStdReq)) : NULL;
+    int res = -1;
+    BPTR l;
+    if (r) {
+        if (OpenDevice((STRPTR)"dsp3210.device", 0xffff, (struct IORequest *)r, DSPF_EXCLUSIVE) == 0) {
+            CloseDevice((struct IORequest *)r);
+            res = 1;
+        } else {
+            l = Lock((STRPTR)"DEVS:dsp3210.device", ACCESS_READ);
+            if (l) { UnLock(l); res = 0; }
+        }
+        DeleteIORequest((struct IORequest *)r);
+    }
+    if (mp) DeleteMsgPort(mp);
+    return res;
+}
+
 void dspvis_close(void)
 {
     if (dev_open) {
@@ -335,6 +356,7 @@ BOOL dspvis_open(char *err)
 }
 void dspvis_close(void) {}
 BOOL dspvis_active(void) { return FALSE; }
+int dsp_probe(void) { return -1; }
 int dspvis_frame(const short *samples, const int *edges, int nbands, long *lg8)
 {
     (void)samples; (void)edges; (void)nbands; (void)lg8;

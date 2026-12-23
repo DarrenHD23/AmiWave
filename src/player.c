@@ -21,6 +21,7 @@
 #include "mad.h"
 #include "ppcdecoder.h"
 #include "mhi.h"
+#include "dspvis.h"
 #include "mp3spec.h"
 
 /* ---- minimal ahi.device definitions (from AHI's devices/ahi.h) ---- */
@@ -448,9 +449,25 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     for (i = 0; i < MHI_NBUF; i++) { bufs[i] = AllocVec(MHI_BUFSZ, MEMF_PUBLIC); seq[i] = 0; sizes[i] = 0; }
     sig = AllocSignal(-1);
     for (i = 0; i < MHI_NBUF; i++) if (!bufs[i]) break;
-    if (sig >= 0 && i == MHI_NBUF) h = mhi_alloc_decoder(b, FindTask(NULL), 1UL << sig);
+    if (sig >= 0 && i == MHI_NBUF) {
+        int tries;
+        /* a driver may need a moment to get its hardware back (the DSP was
+           just let go of, or the last track's decoder is still closing) */
+        for (tries = 0; tries < 6 && !(h = mhi_alloc_decoder(b, FindTask(NULL), 1UL << sig)); tries++)
+            Delay(10);
+    }
     if (!h) {
-        mhi_failed(pl, " refused to start");
+        /* say as much as we can find out about why */
+        const char *why = " refused to start";
+        if (strstr(ps->mhi_driver, "mdev") || strstr(ps->mhi_driver, "MDEV")) {
+            BPTR l = Lock((STRPTR)"DEVS:dsp3210mpeg.device", ACCESS_READ);
+            int p = dsp_probe();
+            if (!l) why = " refused: no DEVS:dsp3210mpeg.device";
+            else if (p == 0) why = " refused: the DSP is in use";
+            else if (p == 1) why = " refused (the DSP is free)";
+            if (l) UnLock(l);
+        }
+        mhi_failed(pl, why);
         if (sig >= 0) FreeSignal(sig);
         for (i = 0; i < MHI_NBUF; i++) if (bufs[i]) FreeVec(bufs[i]);
         *failed = 1;
