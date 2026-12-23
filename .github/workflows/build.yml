@@ -86,16 +86,14 @@ jobs:
       - name: Build and package
         run: |
           make -j2 TARGET=classic dist
-          # The 68060 traps on 64-bit MULx.L / DIVx.L (Dh:Dl operand pairs).
-          # The classic build must not contain any outside libmad's own code.
-          m68k-amigaos-objdump -d build/classic/*.o > /tmp/dis.txt
-          grep -E "\s(mul[su]l|div[su]l)\s" /tmp/dis.txt | grep ":" | head -20 || true
-          n=$(grep -E "\s(mul[su]l|div[su]l)\s" /tmp/dis.txt | grep -c ":%d" || true)
-          echo "64-bit multiply/divide instructions: $n"
-          # for comparison: the same file tuned for the 68030, as before
-          m68k-amigaos-gcc -O2 -fomit-frame-pointer -m68020-60 -mtune=68030 -Isrc -c -o /tmp/old.o src/rgbgfx.c
-          echo "rgbgfx.c with -mtune=68030: $(m68k-amigaos-objdump -d /tmp/old.o | grep -E "\s(mul[su]l|div[su]l)\s" | grep -c ":%d" || true)"
-          ls -la build/classic/AmiWave AmiWave-classic.*
+          # The 68060 traps on 64-bit MULx.L / DIVx.L (register pair operands).
+          # Show which multiply / divide forms each build of the renderer uses.
+          for t in "" "-mtune=68030"; do
+            m68k-amigaos-gcc -O2 -fomit-frame-pointer -m68020-60 $t -Isrc -c -o /tmp/r.o src/rgbgfx.c
+            echo "== rgbgfx.c -m68020-60 $t"
+            m68k-amigaos-objdump -d /tmp/r.o | grep -Eio "\s(mul|div)[a-z.]*\s+[^ ]+" | sort | uniq -c | sort -rn | head -12
+          done
+          m68k-amigaos-objdump -d build/classic/*.o | grep -Eio "\s(mul|div)[a-z.]*\s+[^ ]+" | grep -E "%d[0-7][-:]%d|d[0-7]:d" | sort | uniq -c | head || true
 
       - uses: actions/upload-artifact@v4
         with:
