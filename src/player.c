@@ -435,7 +435,17 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     }
 
     ObtainSemaphore(&ps->lock);
-    aw_strlcpy(ps->decoder, "MHI", sizeof(ps->decoder));
+    {   /* "MHI" and the driver's file name, so you can see which one plays */
+        const char *f = ps->mhi_driver, *p;
+        char *d;
+        for (p = f; *p; p++) if (*p == '/' || *p == ':') f = p + 1;
+        if (!*f) f = "mhi";
+        if (strncmp(f, "mhi", 3) == 0 && f[3] && f[3] != '.') f += 3;   /* mhimdev -> mdev */
+        aw_strlcpy(ps->decoder, "MHI ", sizeof(ps->decoder));
+        aw_strlcpy(ps->decoder + 4, f, sizeof(ps->decoder) - 4);
+        d = strstr(ps->decoder, ".library");
+        if (d) *d = 0;
+    }
     ReleaseSemaphore(&ps->lock);
 
     /* MHI says volume 100 is 0 dB, but the Z3660/ZZ9000 drivers take 50 as

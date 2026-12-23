@@ -232,7 +232,7 @@ static ULONG disp_duration;
 static BOOL disp_seekable;
 static ULONG disp_elapsed, disp_bitrate, disp_rate;
 static BOOL disp_stream;
-static char disp_decoder[8];
+static char disp_decoder[24];
 
 static int pressed = -1, hover_press = -1;
 static int dragging, resizing;
@@ -1537,7 +1537,7 @@ static void update_vis_levels(void)
     struct PlayerShared *ps = &app.ps;
     int i;
 
-    if (disp_state == PS_PLAYING && strcmp(disp_decoder, "MHI") == 0 && mhi_spectrum_fresh()) {
+    if (disp_state == PS_PLAYING && strncmp(disp_decoder, "MHI", 3) == 0 && mhi_spectrum_fresh()) {
         /* the spectrum read straight from the MP3 data the MHI card plays */
         unsigned char lgb[128];
         ObtainSemaphore(&ps->lock);
@@ -1552,7 +1552,7 @@ static void update_vis_levels(void)
             for (i = 0; i < VIS_SAMPLES; i++)
                 vis_window[i] = (WORD)(aw_sin_q15[(i * bb) & 255] * (long)(lgb[bb] > 40 ? lgb[bb] - 40 : 0) / 64);
         }
-    } else if (disp_state == PS_PLAYING && strcmp(disp_decoder, "MHI") == 0) {
+    } else if (disp_state == PS_PLAYING && strncmp(disp_decoder, "MHI", 3) == 0) {
         /* An MHI decoder plays on its own hardware and gives us no samples:
            make up a lively spectrum instead (the README says so). A smooth
            random shape over the whole width, so every bar moves, with a

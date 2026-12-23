@@ -75,7 +75,7 @@ struct PlayerShared {
     ULONG elapsed;              /* seconds played                         */
     ULONG duration;             /* seconds, 0 if unknown (streams)        */
     int   seekable;
-    char  decoder[8];           /* "68k" or "PPC" for the current track   */
+    char  decoder[24];          /* "68k", "PPC" or "MHI <driver>"          */
 
     /* visualisation: mono copy of the buffer that is audible right now.
        Two halves; vis_idx is the one the GUI may read. */
