@@ -77,6 +77,10 @@ Megamix's driver.
   one; a file carries on from the same place.
 - Files and radio both work; seeking works in files. Volume is passed on to
   the driver.
+- While MHI plays, AmiWave closes AHI: on cards like the Z3660 the MHI and
+  AHI drivers share the same audio hardware, and using both at once gives
+  static or a lock-up. AHI is opened again when you go back to software
+  decoding.
 - The status line says `MHI`. If the driver can't be opened, AmiWave says so
   and decodes in software instead.
 - An MHI decoder plays straight out of its own hardware and gives programs no

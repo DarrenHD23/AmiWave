@@ -179,6 +179,21 @@ static void ahi_close(struct Player *pl)
     if (pl->bufmem[0]) FreeVec(pl->bufmem[0]);
     if (pl->bufmem[1]) FreeVec(pl->bufmem[1]);
     if (pl->port) DeleteMsgPort(pl->port);
+    pl->req[0] = NULL; pl->req[1] = NULL;
+    pl->bufmem[0] = pl->bufmem[1] = NULL;
+    pl->buf[0] = pl->buf[1] = NULL;
+    pl->port = NULL;
+    pl->pending[0] = pl->pending[1] = 0;
+    pl->ahi_open = FALSE;
+}
+
+/* AHI open for software decoding; a failed attempt leaves nothing behind */
+static BOOL ahi_ensure(struct Player *pl)
+{
+    if (pl->ahi_open) return TRUE;
+    if (ahi_open(pl)) return TRUE;
+    ahi_close(pl);
+    return FALSE;
 }
 
 /* publish the buffer that is now audible for the visualiser */
@@ -390,7 +405,8 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     UBYTE *bufs[MHI_NBUF];
     LONG sizes[MHI_NBUF];
     ULONG seq[MHI_NBUF], next_seq = 1;  /* 0: not queued */
-    int i, queued = 0, eof = 0, result = PC_NONE, last_vol = -1, started = 0, dry = 0;
+    int i, queued = 0, eof = 0, result = PC_NONE, last_vol = -1, started = 0, dry = 0, vol_full = 100;
+    ULONG tail = 0;                     /* polls since the last buffer went to the driver */
     unsigned long long done = 0;        /* audio bytes played (returned by the driver) */
     ULONG base_ms = 0;
     BYTE sig;
@@ -412,6 +428,15 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     ObtainSemaphore(&ps->lock);
     aw_strlcpy(ps->decoder, "MHI", sizeof(ps->decoder));
     ReleaseSemaphore(&ps->lock);
+
+    /* MHI says volume 100 is 0 dB, but the Z3660/ZZ9000 drivers take 50 as
+       0 dB and 100 as +6 dB (which clips: static) */
+    {
+        const char *nm = (const char *)mhi_query(b, MHIQ_DECODER_NAME);
+        vol_full = 100;
+        if (nm && (strstr(nm, "Z3660") || strstr(nm, "ZZ9000") || strstr(nm, "ZZ9")))
+            vol_full = 50;
+    }
 
     for (;;) {
         int c, busy = 0;
@@ -501,7 +526,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         }
         if (ps->volume != last_vol) {
             last_vol = ps->volume;
-            mhi_set_param(b, h, MHIP_VOLUME, (ULONG)last_vol * 100 / 64);
+            mhi_set_param(b, h, MHIP_VOLUME, (ULONG)last_vol * vol_full / 64);
         }
 
         /* elapsed time from the bytes played */
@@ -519,12 +544,22 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             }
         }
 
-        if (started) {
+        if (started && eof && queued == 0) {
+            /* The driver has taken all the data; what it holds in its own
+               buffer still has to play out. Not every driver says when
+               (the Z3660's never reports "out of data"), so also give it
+               the time that much audio takes, at most 6 seconds. */
+            ULONG kbps = ps->bitrate ? ps->bitrate : 128;
+            ULONG polls = 50 + 36864UL * 8 / kbps / 40;     /* 2 s + a 36 KB buffer */
             ULONG st = mhi_get_status(b, h);
+            if (polls > 150) polls = 150;
+            if (st == MHIF_OUT_OF_DATA || st == MHIF_STOPPED || ++tail > polls) { *finished = 1; break; }
+        } else if (started) {
+            ULONG st = mhi_get_status(b, h);
+            tail = 0;
             if (st == MHIF_OUT_OF_DATA || st == MHIF_STOPPED) {
                 if (eof) {
-                    /* everything was queued and the driver has played it */
-                    if (queued == 0 || ++dry > 25) { *finished = 1; break; }
+                    if (++dry > 25) { *finished = 1; break; }
                 } else if (++dry > 2) {
                     /* ran dry mid-track (slow stream): start it again */
                     mhi_stop(b, h);
@@ -546,6 +581,9 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
 
 out:
     mhi_stop(b, h);
+    /* a software interrupt the driver already caused may still run: give
+       it a moment before the decoder's memory goes */
+    Delay(3);
     mhi_free_decoder(b, h);
     FreeSignal(sig);
     for (i = 0; i < MHI_NBUF; i++) if (bufs[i]) FreeVec(bufs[i]);
@@ -677,7 +715,7 @@ static int play(struct Player *pl)
     ps->is_stream = (strncmp(pl->url, "http", 4) == 0);
     ReleaseSemaphore(&ps->lock);
 
-    if (!pl->ahi_open && ps->decoder_pref != DEC_MHI) {
+    if (ps->decoder_pref != DEC_MHI && !ahi_ensure(pl)) {
         set_state(pl, PS_ERROR, "ahi.device not found - please install AHI");
         return PC_NONE;
     }
@@ -741,6 +779,11 @@ static int play(struct Player *pl)
     if (ps->decoder_pref == DEC_MHI) {
         if (want_mhi(pl)) {
             int failed = 0;
+            /* Let go of AHI first: a card's MHI driver and its AHI driver
+               share the same audio hardware and interrupt (the Z3660 does),
+               and both at once give static or lock up. */
+            ahi_stop(pl);
+            ahi_close(pl);
             result = run_mhi(pl, &finished, &failed);
             if (!failed) {
                 ObtainSemaphore(&ps->lock);
@@ -754,7 +797,7 @@ static int play(struct Player *pl)
             }
         }
         /* no driver (or it refused): software decoding, if AHI is there */
-        if (!pl->ahi_open) {
+        if (!ahi_ensure(pl)) {
             set_state(pl, PS_ERROR, "MHI driver didn't open, and no AHI");
             src_close(&pl->src);
             return PC_NONE;
@@ -900,11 +943,12 @@ static void player_entry(void)
 
     if (pl && pl->dec) {
         pl->ps = ps;
-        if (!ahi_open(pl)) pl->ahi_open = FALSE;
+        /* with an MHI decoder, AHI is only opened if software decoding is needed */
+        if (ps->decoder_pref != DEC_MHI) ahi_ensure(pl);
 
         ps->player_task = FindTask(NULL);
         notify(pl);
-        if (!pl->ahi_open)
+        if (!pl->ahi_open && ps->decoder_pref != DEC_MHI)
             set_state(pl, PS_ERROR, "ahi.device not found - please install AHI");
 
         for (;;) {
