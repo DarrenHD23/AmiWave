@@ -108,6 +108,11 @@ ppc:
 $(EXE): $(OBJ)
 	$(CC) $(LDFLAGS) -o $@ $(OBJ) $(LIBS)
 
+# MHITest: does an MHI driver start a decoder? (classic builds)
+$(B)/MHITest: tools/mhitest.c src/mhi.c src/mhi.h
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/mhitest.c src/mhi.c
+
 $(B)/%.o: src/%.c src/*.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -c -o $@ $<
@@ -127,6 +132,7 @@ dist: $(EXE)
 	rm -rf $(DIST) && mkdir -p $(DIST)/AmiWave
 	cp $(EXE) $(DIST)/AmiWave/AmiWave
 	if [ "$(TARGET)" = classic ]; then \
+	  $(MAKE) TARGET=$(TARGET) $(B)/MHITest && cp $(B)/MHITest $(DIST)/AmiWave/ || echo "note: MHITest not built"; \
 	  cp AmiWave.ppc $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.ppc not built (make ppc)"; \
 	  cp AmiWave.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.dsp not built (dsp/build.sh)"; \
 	fi
