@@ -59,6 +59,8 @@ struct PlayerShared {
     volatile int volume;        /* 0..64, read by the player directly     */
     volatile int decoder_pref;  /* DEC_..., used from the next track on   */
     char mhi_driver[256];       /* path of the MHI library, under lock    */
+    unsigned char mhi_lg[128];  /* MHI: spectrum read from the MP3 data   */
+    volatile ULONG mhi_seq;     /* changes when mhi_lg does               */
 
     /* player -> GUI (under lock) */
     int   state;

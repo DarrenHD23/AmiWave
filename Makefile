@@ -90,7 +90,7 @@ LDFLAGS  = $(CPU) $(SYS) $(STRIP)
 
 SRC = src/main.c src/player.c src/source.c src/playlist.c src/plwin.c src/vis.c \
       src/ppcdecoder.c src/dspvis.c src/rgbgfx.c src/hqrender.c src/fontdata.c \
-      src/viz.c src/mp3info.c src/mhi.c
+      src/viz.c src/mp3info.c src/mhi.c src/mp3spec.c src/l3spec.c
 MAD = libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huffman.c \
       libmad/layer12.c libmad/layer3.c libmad/stream.c libmad/synth.c \
       libmad/timer.c libmad/version.c
@@ -111,6 +111,11 @@ $(EXE): $(OBJ)
 $(B)/%.o: src/%.c src/*.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -c -o $@ $<
+
+# libmad's Layer III, stopped early (the MHI visualiser): libmad's own flags
+$(B)/l3spec.o: src/l3spec.c libmad/layer3.c
+	@mkdir -p $(B)
+	$(CC) $(MADFLAGS) -c -o $@ $<
 
 $(B)/mad_%.o: libmad/%.c
 	@mkdir -p $(B)

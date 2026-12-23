@@ -173,3 +173,16 @@ int vis_peak_row(const struct VisState *v, int bar)
 {
     return (int)((v->peak[bar] + 128) >> 8);
 }
+
+void vis_update_bins(struct VisState *v, const unsigned char *bins)
+{
+    int b, i;
+    v->frame++;
+    for (b = 0; b < v->nbars; b++) {
+        int best = 0, lg;
+        for (i = v->edge[b]; i < v->edge[b + 1] && i < 128; i++)
+            if (bins[i] > best) best = bins[i];
+        lg = best ? best + (b * 14) / v->nbars : 0;
+        apply(v, b, ((long)(lg - 10) * v->nrows << 8) / 78);
+    }
+}

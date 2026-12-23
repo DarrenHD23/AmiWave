@@ -2405,6 +2405,13 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
 	return error;
     }
 
+# if defined(AW_L3_SPECTRUM)
+    /* AmiWave: only the spectrum of the first granule is wanted (for the
+       visualiser while an MHI card plays); skip the rest of the decoding */
+    aw_l3_spectrum_hook(xr, nch, header->samplerate);
+    return MAD_ERROR_NONE;
+# endif
+
     /* joint stereo processing */
 
     if (header->mode == MAD_MODE_JOINT_STEREO && header->mode_extension) {

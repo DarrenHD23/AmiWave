@@ -174,7 +174,7 @@ static BOOL ppc_gfx_failed;     /* don't keep retrying */
 static LONG hq_fb_size;
 static BOOL reopen_pending;
 static char wintitle[AW_STR + 16];
-static ULONG last_vis_seq, ticks_since_vis, tick_count;
+static ULONG last_vis_seq, ticks_since_vis, tick_count, idle_ticks;
 
 /* ---- timing readout: where the GUI's time goes ---- */
 __typeof__(TimerBase) TimerBase;
@@ -895,66 +895,66 @@ static BOOL current_is_fav(void)
 
 static void draw_side(void)
 {
-    static const WORD star_x[10] = {0, 265, 951, 428, 588, 0, -588, -428, -951, -265};
-    static const WORD star_y[10] = {-1000, -364, -309, 139, 809, 450, 809, 139, -309, -364};
+    /* Battery Buddy's media card icons, without circles (as in hqrender.c) */
+    static const WORD ca[10] = {0, 588, 951, 951, 588, 0, -588, -951, -951, -588};
+    static const WORD sa[10] = {-1000, -809, -309, 309, 809, 1000, 809, 309, -309, -809};
     struct Btn *b;
-    WORD pts[20];
+    WORD pts[20], bs;
     int i;
-    WORD R;
 
-    for (i = B_STAR; i <= B_LIST; i++) {
-        b = &lay.btn[i];
-        ring((pressed == i && hover_press == i) ? pen_white : pen_frame, b->cx, b->cy, b->r, 1);
-    }
+    for (i = B_STAR; i <= B_LIST; i++)
+        if (pressed == i && hover_press == i) disc(pen_dim, lay.btn[i].cx, lay.btn[i].cy, lay.btn[i].r);
 
-    /* star: favourite */
+    /* star: favourite (yellow when it is one) */
     b = &lay.btn[B_STAR];
-    R = b->r * 8 / 10;
+    bs = b->r * 25 / 10;
     for (i = 0; i < 10; i++) {
-        pts[i * 2] = b->cx + star_x[i] * R / 1000;
-        pts[i * 2 + 1] = b->cy + star_y[i] * R / 1000 + R / 8;
+        WORD rr = (i % 2 == 0) ? bs * 31 / 100 : bs * 13 / 100;
+        pts[i * 2] = b->cx + ca[i] * rr / 1000;
+        pts[i * 2 + 1] = b->cy + bs / 50 + sa[i] * rr / 1000;
     }
-    if (current_is_fav()) poly(pen_star, pts, 10);
-    else {
-        SetAPen(rp, pen_star);
-        Move(rp, pts[18], pts[19]);
-        for (i = 0; i < 10; i++) Draw(rp, pts[i * 2], pts[i * 2 + 1]);
-    }
+    poly(current_is_fav() ? pen_star : pen_white, pts, 10);
 
     /* bars: visualiser mode */
     b = &lay.btn[B_MODE];
+    bs = b->r * 25 / 10;
     {
-        WORD bw = b->r / 5 + 1, gap = b->r * 4 / 10 + 1, hgt = b->r;
-        static const UBYTE hp[3] = {55, 100, 70};
+        static const UBYTE hs[3] = {34, 50, 26};
+        WORD bw = bs * 12 / 100 < 2 ? 2 : bs * 12 / 100, step = bw * 21 / 10;
+        WORD bx = b->cx - (step * 2 + bw) / 2, bb = b->cy + bs * 20 / 100;
         for (i = 0; i < 3; i++) {
-            WORD x = b->cx + (i - 1) * gap;
-            WORD hh = hgt * hp[i] / 100;
+            WORD x = bx + i * step, hh = bs * hs[i] / 100;
             if (mode_icon() == 1)
-                box(pen_white, x - bw / 2, b->cy - hh / 2, x + bw / 2, b->cy + hh / 2);
+                box(pen_white, x, b->cy - hh / 2, x + bw - 1, b->cy + hh / 2);
             else if (mode_icon() == 2)
-                box(pen_white, x - bw / 2, b->cy - (i == 1 ? hh / 2 : 0), x + bw / 2, b->cy + (i == 1 ? 0 : hh / 3));
+                box(pen_white, x, i == 1 ? b->cy : b->cy - hh / 2, x + bw - 1, i == 1 ? b->cy + hh / 2 : b->cy);
             else
-                box(pen_white, x - bw / 2, b->cy + hgt / 2 - hh, x + bw / 2, b->cy + hgt / 2);
+                box(pen_white, x, bb - hh, x + bw - 1, bb);
         }
     }
 
     /* dots: colour theme */
     b = &lay.btn[B_THEME];
+    bs = b->r * 25 / 10;
     {
-        WORD d = b->r / 4 + 1;
-        disc(pen_grad[GRAD_PENS - 1], b->cx - d * 2 - 1, b->cy, d * 6 / 10);
-        disc(pen_grad[GRAD_PENS / 2], b->cx, b->cy, d);
-        disc(pen_grad[1], b->cx + d * 2 + 1, b->cy, d);
+        WORD dr = bs / 10 < 1 ? 1 : bs / 10;
+        disc(pen_grad[GRAD_PENS - 1], b->cx - dr * 25 / 10, b->cy, dr);
+        disc(pen_grad[GRAD_PENS / 2], b->cx, b->cy, dr);
+        disc(pen_grad[0], b->cx + dr * 25 / 10, b->cy, dr);
     }
 
     /* note: playlist */
     b = &lay.btn[B_LIST];
+    bs = b->r * 25 / 10;
     {
-        WORD u = b->r / 6 + 1;
-        WORD hx = b->cx - u, hy = b->cy + u * 2;
-        disc(pen_white, hx, hy, u + u / 2);
-        box(pen_white, hx + u, b->cy - u * 3, hx + u + (u / 2 > 0 ? u / 2 : 1), hy);
-        thick_line(pen_white, hx + u, b->cy - u * 3, hx + u * 3, b->cy - u, u / 2 + 1);
+        WORD nx = b->cx, ny = b->cy, flag[8];
+        disc(pen_white, nx - bs * 12 / 100, ny + bs * 14 / 100, bs * 9 / 100 + 1);
+        box(pen_white, nx - bs * 6 / 100, ny - bs * 24 / 100, nx - bs * 2 / 100, ny + bs * 14 / 100);
+        flag[0] = nx - bs * 2 / 100; flag[1] = ny - bs * 24 / 100;
+        flag[2] = nx + bs * 20 / 100; flag[3] = ny - bs * 10 / 100;
+        flag[4] = nx + bs * 20 / 100; flag[5] = ny - bs * 2 / 100;
+        flag[6] = nx - bs * 2 / 100; flag[7] = ny - bs * 14 / 100;
+        poly(pen_white, flag, 4);
     }
 
     if (app.winstyle != WS_BORDERLESS) return;
@@ -1296,12 +1296,37 @@ static void update_vis(void)
     feed_viz();
 }
 
+/* has the MHI spectrum moved in the last half second? (Layer II files and
+   drivers that take everything at once don't give one: then the made-up
+   animation stands in) */
+static BOOL mhi_spectrum_fresh(void)
+{
+    static ULONG last_seq, last_tick;
+    if (app.ps.mhi_seq != last_seq) { last_seq = app.ps.mhi_seq; last_tick = tick_count; }
+    return tick_count - last_tick < 13 && last_seq != 0;
+}
+
 static void update_vis_levels(void)
 {
     struct PlayerShared *ps = &app.ps;
     int i;
 
-    if (disp_state == PS_PLAYING && strcmp(disp_decoder, "MHI") == 0) {
+    if (disp_state == PS_PLAYING && strcmp(disp_decoder, "MHI") == 0 && mhi_spectrum_fresh()) {
+        /* the spectrum read straight from the MP3 data the MHI card plays */
+        unsigned char lgb[128];
+        ObtainSemaphore(&ps->lock);
+        memcpy(lgb, ps->mhi_lg, sizeof(lgb));
+        ReleaseSemaphore(&ps->lock);
+        vis_update_bins(&vis, lgb);
+        for (i = 0; i < VIS_SAMPLES; i++)     /* the scope: a tone at the loudest bin's pitch */
+            vis_window[i] = 0;
+        {
+            int bb = 1, k;
+            for (k = 1; k < 100; k++) if (lgb[k] > lgb[bb]) bb = k;
+            for (i = 0; i < VIS_SAMPLES; i++)
+                vis_window[i] = (WORD)(aw_sin_q15[(i * bb) & 255] * (long)(lgb[bb] > 40 ? lgb[bb] - 40 : 0) / 64);
+        }
+    } else if (disp_state == PS_PLAYING && strcmp(disp_decoder, "MHI") == 0) {
         /* An MHI decoder plays on its own hardware and gives us no samples:
            make up a lively spectrum instead (the README says so). A smooth
            random shape over the whole width, so every bar moves, with a
@@ -1367,10 +1392,9 @@ static void update_vis_levels(void)
         for (i = 0; i < VIS_SAMPLES; i++) vis_window[i] = 0;
         vis_update_fall(&vis);
     } else {
-        /* idle: gentle wave, and a soft sine for the scope */
-        for (i = 0; i < VIS_SAMPLES; i++)
-            vis_window[i] = aw_sin_q15[(i * 2 + vis.frame * 4) & 255] / 6;
-        vis_update_idle(&vis);
+        /* nothing playing: let everything fall and stay still */
+        for (i = 0; i < VIS_SAMPLES; i++) vis_window[i] = 0;
+        vis_update_fall(&vis);
     }
 }
 
@@ -2377,7 +2401,11 @@ int main(int argc, char **argv)
                 timer_pending = FALSE;
                 tick_count++;
                 timing_roll();
-                if (!app.visoff) {
+                /* nothing playing: after 3 seconds (everything has fallen)
+                   the visualiser stands still and costs nothing */
+                if (disp_state == PS_PLAYING) idle_ticks = 0;
+                else if (idle_ticks < 1000) idle_ticks++;
+                if (!app.visoff && idle_ticks < 75) {
                     ULONG f0 = eclock();
                     update_vis();
                     t_acc_fft += eclock() - f0;
@@ -2385,7 +2413,7 @@ int main(int argc, char **argv)
                 else { viz_ms += 40; if (seek_show > 0) seek_show--; }
                 if (decoder_note > 0) decoder_note--;
                 /* 12 fps: draw every other tick; no visualiser: twice a second */
-                if (app.visoff ? (tick_count % 12) == 0 || seeking
+                if ((app.visoff || idle_ticks >= 75) ? (tick_count % 12) == 0 || seeking
                                : !app.slowfps || (tick_count & 1) == 0 || seeking)
                     render();
                 start_timer();

@@ -21,6 +21,7 @@
 #include "mad.h"
 #include "ppcdecoder.h"
 #include "mhi.h"
+#include "mp3spec.h"
 
 /* ---- minimal ahi.device definitions (from AHI's devices/ahi.h) ---- */
 #define AHI_DEVNAME      "ahi.device"
@@ -411,6 +412,13 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     ULONG base_ms = 0;
     BYTE sig;
     APTR h = NULL;
+    /* the visualiser: spectra read from the data on its way to the driver,
+       shown when that part of the stream is playing (estimated from the
+       bytes the driver has taken and the time since) */
+    struct Mp3Spec *spec = mp3spec_new();
+    ULONG clock_ticks = 0, clock_pos = 0, shown_pos = ~0UL;
+    int clock_run = 0;
+    unsigned char lgb[MSPEC_BINS];
 
     *finished = 0;
     *failed = 0;
@@ -453,6 +461,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                     c = take_cmd(pl);
                 } while (c == PC_NONE);
                 if (c == PC_RESUME || c == PC_PAUSE) {
+                    clock_run = 0;
                     mhi_play(b, h);
                     set_state(pl, PS_PLAYING, NULL);
                     c = PC_NONE;
@@ -467,6 +476,8 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                     done = 0;
                     base_ms = (ULONG)((unsigned long long)pl->src.mi.duration_ms * pl->seek_pm / 1000);
                     started = 0;
+                    if (spec) mp3spec_reset(spec, 0);
+                    clock_run = 0;
                 }
                 c = PC_NONE;
             }
@@ -512,6 +523,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 }
             }
             sizes[i] = n;
+            if (spec) mp3spec_feed(spec, bufs[i], n);
             if (!mhi_queue_buffer(b, h, bufs[i], n)) break;
             seq[i] = next_seq++;
             queued++;
@@ -519,6 +531,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         }
 
         if (!started && queued > 0 && (queued >= MHI_NBUF / 2 || eof)) {
+            clock_run = 0;
             mhi_play(b, h);
             set_state(pl, PS_PLAYING, NULL);
             started = 1;
@@ -572,6 +585,40 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 dry = 0;
         }
 
+        /* visualiser: which part of the stream is playing now? The driver
+           has taken `done` bytes; about LAG of them are still in its own
+           buffer. Between those steps, run a clock at the stream's rate. */
+        if (spec && started) {
+            #define LAG 16384UL
+            struct DateStamp ds;
+            ULONG now, rate, est, lo, hi;
+            DateStamp(&ds);
+            now = (ULONG)ds.ds_Minute * 3000 + ds.ds_Tick;    /* 1/50 s, wraps daily */
+            rate = (pl->src.seekable && pl->src.mi.duration_ms)
+                 ? (ULONG)((unsigned long long)pl->src.mi.bytes * 1000 / pl->src.mi.duration_ms)
+                 : (ps->bitrate ? ps->bitrate * 125 : 16000);
+            if (!clock_run || now < clock_ticks) {
+                clock_ticks = now;
+                clock_pos = done > LAG ? (ULONG)done - LAG : 0;
+                clock_run = 1;
+            }
+            est = clock_pos + (now - clock_ticks) * rate / 50;
+            hi = (ULONG)done;
+            lo = done > 2 * LAG ? (ULONG)done - 2 * LAG : 0;
+            if (est > hi || est < lo) {                     /* drifted: start again from here */
+                clock_ticks = now;
+                clock_pos = est = est > hi ? hi : lo;
+            }
+            if (est != shown_pos && mp3spec_get(spec, est, lgb)) {
+                shown_pos = est;
+                ObtainSemaphore(&ps->lock);
+                memcpy(ps->mhi_lg, lgb, MSPEC_BINS);
+                ps->mhi_seq++;
+                ReleaseSemaphore(&ps->lock);
+            }
+            #undef LAG
+        }
+
         if (!busy) {
             /* nothing to do: sleep until a command, the driver, or 1/25 s */
             SetSignal(0, 1UL << sig);
@@ -586,6 +633,7 @@ out:
     Delay(3);
     mhi_free_decoder(b, h);
     FreeSignal(sig);
+    mp3spec_free(spec);
     for (i = 0; i < MHI_NBUF; i++) if (bufs[i]) FreeVec(bufs[i]);
     return result;
 }

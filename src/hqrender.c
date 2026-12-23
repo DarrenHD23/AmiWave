@@ -392,48 +392,72 @@ static void build_overlay(const struct HQState *st)
         }
     }
 
-    /* side buttons: dark glass */
-    for (i = HQB_STAR; i <= HQB_LIST; i++) {
-        int cx = TOFX(st->btn[i].cx), cy = TOFX(st->btn[i].cy), r = TOFX(st->btn[i].r);
-        rg_disc(&ov, cx, cy, r, st->btn[i].pressed ? RGB(255, 255, 255) : BLACK, st->btn[i].pressed ? 70 : 60);
-        rg_ring(&ov, cx, cy, r - FX / 2, FX, RGB(255, 255, 255), 50);
-    }
-    {   /* star */
-        static const short sx[10] = {0, 265, 951, 428, 588, 0, -588, -428, -951, -265};
-        static const short sy[10] = {-1000, -364, -309, 139, 809, 450, 809, 139, -309, -364};
-        int cx = TOFX(st->btn[HQB_STAR].cx), cy = TOFX(st->btn[HQB_STAR].cy), R = TOFX(st->btn[HQB_STAR].r) * 7 / 10;
-        int p[20];
-        rgb_t orange = RGB(255, 158, 30);
-        for (i = 0; i < 10; i++) { p[i * 2] = cx + sx[i] * R / 1000; p[i * 2 + 1] = cy + sy[i] * R / 1000 + R / 10; }
-        if (st->fav) rg_poly(&ov, p, 10, orange, 255);
-        else for (i = 0; i < 10; i++)
-            rg_capsule(&ov, p[i * 2], p[i * 2 + 1], p[((i + 1) % 10) * 2], p[((i + 1) % 10) * 2 + 1], FX * 6 / 10 + R / 60, orange, 255);
-    }
-    {   /* bars: visualiser mode */
-        int cx = TOFX(st->btn[HQB_MODE].cx), cy = TOFX(st->btn[HQB_MODE].cy), r = TOFX(st->btn[HQB_MODE].r);
-        static const unsigned char hp[3] = {55, 100, 70};
-        int bw = r / 9 + FX / 2, gap = r * 4 / 10, hgt = r;
-        for (i = 0; i < 3; i++) {
-            int x = cx + (i - 1) * gap, hh = hgt * hp[i] / 100;
-            if (st->mode_icon == 1) rg_rrect(&ov, x - bw, cy - hh / 2, x + bw, cy + hh / 2, bw, WHITE, 255);
-            else if (st->mode_icon == 2) rg_rrect(&ov, x - bw, cy - (i == 1 ? hh / 2 : hh / 6), x + bw, cy + (i == 1 ? hh / 6 : hh / 3), bw, WHITE, 255);
-            else rg_rrect(&ov, x - bw, cy + hgt / 2 - hh, x + bw, cy + hgt / 2, bw, WHITE, 255);
+    /* side buttons: Battery Buddy's media card icons, without the circles.
+       bs is the icon's box (BB's button size); drawn twice, a soft shadow
+       first and then the icon. */
+    for (i = HQB_STAR; i <= HQB_LIST; i++)
+        if (st->btn[i].pressed)
+            rg_disc(&ov, TOFX(st->btn[i].cx), TOFX(st->btn[i].cy), TOFX(st->btn[i].r) * 12 / 10, WHITE, 45);
+    {
+        int pass;
+        for (pass = 0; pass < 2; pass++) {
+            int dy = pass ? 0 : TOFX(st->h) / 180 + FX / 2;
+            int sh = !pass;                            /* shadow pass */
+            rgb_t white = sh ? BLACK : WHITE;
+            int al = sh ? 110 : 255;
+            int k;
+            {   /* favourites: a five-pointed star, yellow when the item is a favourite */
+                int bs = TOFX(st->btn[HQB_STAR].r) * 25 / 10;
+                int cx = TOFX(st->btn[HQB_STAR].cx), cy = TOFX(st->btn[HQB_STAR].cy) + bs / 50 + dy, p[20];
+                static const short ca[10] = {0, 588, 951, 951, 588, 0, -588, -951, -951, -588};
+                static const short sa[10] = {-1000, -809, -309, 309, 809, 1000, 809, 309, -309, -809};
+                for (k = 0; k < 10; k++) {
+                    int rr = (k % 2 == 0) ? bs * 31 / 100 : bs * 13 / 100;
+                    p[k * 2] = cx + ca[k] * rr / 1000;
+                    p[k * 2 + 1] = cy + sa[k] * rr / 1000;
+                }
+                rg_poly(&ov, p, 10, sh ? BLACK : (st->fav ? RGB(255, 200, 61) : WHITE),
+                        sh ? al : (st->fav ? 255 : 150));
+            }
+            {   /* visualiser: three equalizer bars (or its mirror / wave form) */
+                int bs = TOFX(st->btn[HQB_MODE].r) * 25 / 10;
+                int cx = TOFX(st->btn[HQB_MODE].cx), cy = TOFX(st->btn[HQB_MODE].cy) + dy;
+                int bw = bs * 12 / 100, bx = cx - bw * 21 / 10 - bw / 2 + bw / 2, bb = cy + bs * 20 / 100;
+                static const unsigned char hs[3] = {34, 50, 26};
+                bx = cx - (bw * 21 / 10 * 2 + bw) / 2;
+                for (k = 0; k < 3; k++) {
+                    int x = bx + k * bw * 21 / 10, hh = bs * hs[k] / 100;
+                    if (st->mode_icon == 1)       /* mirror: centred */
+                        rg_rrect(&ov, x, cy - hh / 2 - bs / 20, x + bw, cy + hh / 2 - bs / 20, bw / 2, white, al);
+                    else if (st->mode_icon == 2)  /* wave: up, down, up */
+                        rg_rrect(&ov, x, k == 1 ? cy - bs / 20 : cy - hh / 2 - bs / 20, x + bw,
+                                 k == 1 ? cy + hh / 2 : cy, bw / 2, white, al);
+                    else
+                        rg_rrect(&ov, x, bb - hh, x + bw, bb, bw / 2, white, al);
+                }
+            }
+            {   /* colours: three dots in the colours of the current set */
+                int bs = TOFX(st->btn[HQB_THEME].r) * 25 / 10;
+                int cx = TOFX(st->btn[HQB_THEME].cx), cy = TOFX(st->btn[HQB_THEME].cy) + dy;
+                int dr = bs / 10;
+                for (k = 0; k < 3; k++)
+                    rg_disc(&ov, cx + (k - 1) * dr * 25 / 10, cy, dr,
+                            sh ? BLACK : mixc(st->grad[k == 0 ? 4 : k == 1 ? 2 : 0], st->grad[0], 0, 1), al);
+            }
+            {   /* playlist: a music note */
+                int bs = TOFX(st->btn[HQB_LIST].r) * 25 / 10;
+                int nx = TOFX(st->btn[HQB_LIST].cx), ny = TOFX(st->btn[HQB_LIST].cy) + dy, p[8];
+                /* head: an oval, drawn as a wide rounded box */
+                rg_rrect(&ov, nx - bs * 22 / 100, ny + bs * 6 / 100, nx - bs * 2 / 100, ny + bs * 22 / 100, bs * 8 / 100, white, al);
+                rg_rect(&ov, (nx - bs * 6 / 100) / FX, (ny - bs * 24 / 100) / FX, (nx - bs * 2 / 100) / FX - 1 > (nx - bs * 6 / 100) / FX
+                        ? (nx - bs * 2 / 100) / FX - 1 : (nx - bs * 6 / 100) / FX, (ny + bs * 14 / 100) / FX, white, al);
+                p[0] = nx - bs * 2 / 100; p[1] = ny - bs * 24 / 100;
+                p[2] = nx + bs * 20 / 100; p[3] = ny - bs * 10 / 100;
+                p[4] = nx + bs * 20 / 100; p[5] = ny - bs * 2 / 100;
+                p[6] = nx - bs * 2 / 100; p[7] = ny - bs * 14 / 100;
+                rg_poly(&ov, p, 4, white, al);
+            }
         }
-    }
-    {   /* dots: theme */
-        int cx = TOFX(st->btn[HQB_THEME].cx), cy = TOFX(st->btn[HQB_THEME].cy), r = TOFX(st->btn[HQB_THEME].r);
-        int d = r / 4;
-        rg_disc(&ov, cx - d * 2 - FX, cy, d * 6 / 10, mixc(st->grad[4], st->grad[4], 0, 1), 255);
-        rg_disc(&ov, cx, cy, d, mixc(st->grad[2], st->grad[2], 0, 1), 255);
-        rg_disc(&ov, cx + d * 2 + FX, cy, d, mixc(st->grad[0], st->grad[0], 0, 1), 255);
-    }
-    {   /* note: playlist */
-        int cx = TOFX(st->btn[HQB_LIST].cx), cy = TOFX(st->btn[HQB_LIST].cy), r = TOFX(st->btn[HQB_LIST].r);
-        int u = r / 6;
-        int hx = cx - u, hy = cy + u * 2;
-        rg_disc(&ov, hx, hy, u + u / 2, WHITE, 255);
-        rg_rrect(&ov, hx + u, cy - u * 3, hx + u + u / 2 + FX / 2, hy, FX / 2, WHITE, 255);
-        rg_capsule(&ov, hx + u + u / 4, cy - u * 3, hx + u * 3, cy - u, u / 4 + FX / 3, WHITE, 255);
     }
     if (st->borderless) {
         int cx = TOFX(st->btn[HQB_CLOSE].cx), cy = TOFX(st->btn[HQB_CLOSE].cy), r = TOFX(st->btn[HQB_CLOSE].r);

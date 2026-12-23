@@ -27,6 +27,9 @@ void vis_update_spectrum(struct VisState *v, const short *samples);
    same scale vis_update_spectrum uses internally */
 void vis_update_levels(struct VisState *v, const long *lg8);
 
+/* the same from 128 ready-made bins of log magnitudes (mp3spec.c) */
+void vis_update_bins(struct VisState *v, const unsigned char *lg8bins);
+
 /* Gentle idle wave, used while nothing is playing */
 void vis_update_idle(struct VisState *v);
 

@@ -37,6 +37,8 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
 - **Playlist**: add files (multi-select) and stream URLs, reorder, remove,
   load and save `.m3u` / `.pls`. Saved automatically between runs.
 - **Favourites**: tap the star to keep the current station or track.
+- **Idle when quiet**: with nothing playing the visualiser falls still and
+  stops drawing.
 - **Visualisers**: the LED wall (spectrum with falling peak caps, mirror,
   scope) plus the 18 Battery Buddy styles: Spectrum bars, Mirror, Glass tubes,
   LED blocks, Mountain, Oscilloscope, Radial burst, Pulse rings, Moving
@@ -84,9 +86,11 @@ Megamix's driver.
 - The status line says `MHI`. If the driver can't be opened, AmiWave says so
   and decodes in software instead.
 - An MHI decoder plays straight out of its own hardware and gives programs no
-  audio back, so the visualiser can't follow the music: while MHI is playing
-  it shows a made-up, music-like animation instead (every bar moves, with a
-  beat, but it doesn't follow the music).
+  audio back. So AmiWave reads the spectrum straight from the MP3 data on its
+  way to the driver: Layer III stores the music as frequency lines, and
+  reading them needs only the first steps of decoding (no inverse transform,
+  no synthesis), which is cheap. The visualiser follows the music with MHI
+  too. (For Layer II files it shows a made-up animation instead.)
 
 ## Requirements
 
