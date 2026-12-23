@@ -61,6 +61,7 @@ struct PlayerShared {
     char mhi_driver[256];       /* path of the MHI library, under lock    */
     unsigned char mhi_lg[128];  /* MHI: spectrum read from the MP3 data   */
     volatile ULONG mhi_seq;     /* changes when mhi_lg does               */
+    volatile int mhi_eq;        /* EQ_... preset for the MHI driver       */
 
     /* player -> GUI (under lock) */
     int   state;

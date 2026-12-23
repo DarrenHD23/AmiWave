@@ -18,6 +18,25 @@
 #define MHIQ_DECODER_NAME 1000
 #define MHIQ_IS_HARDWARE  1010
 #define MHIP_VOLUME       0          /* 0 muted .. 100 0 dB */
+#define MHIP_BASS         3          /* 0 max cut .. 50 flat .. 100 max boost */
+#define MHIP_MID          4
+#define MHIP_TREBLE       5
+#define MHIP_PREFACTOR    6
+#define MHIP_MIDBASS      7
+#define MHIP_MIDHIGH      8
+#define MHIP_BAND1        9          /* 10-band: 32 Hz ... 16 kHz, see mhi_eq_band */
+#define MHIQ_BASS_CONTROL 30
+#define MHIQ_PREFACTOR_CONTROL 33
+#define MHIQ_10_BAND_EQ   35
+
+/* the parameter for band 0..9 of the 10-band equaliser (MHI SDK) */
+#define MHI_EQ_BANDS 10
+extern const unsigned char mhi_eq_band[MHI_EQ_BANDS];
+
+/* equaliser presets: gains in dB for 32 Hz ... 16 kHz */
+enum { EQ_FLAT, EQ_BASS, EQ_TREBLE, EQ_LOUDNESS, EQ_VOCAL, EQ_ROCK, NEQ };
+extern const signed char mhi_eq_preset[NEQ][MHI_EQ_BANDS];
+extern const char *const mhi_eq_name[NEQ];
 
 #if defined(__mc68000__)
 #define AW_HAVE_MHI 1

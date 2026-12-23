@@ -407,6 +407,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     LONG sizes[MHI_NBUF];
     ULONG seq[MHI_NBUF], next_seq = 1;  /* 0: not queued */
     int i, queued = 0, eof = 0, result = PC_NONE, last_vol = -1, started = 0, dry = 0, vol_full = 100;
+    int last_eq = -1, eq10 = 0, eq3 = 0, has_pre = 0;
     ULONG tail = 0;                     /* polls since the last buffer went to the driver */
     unsigned long long done = 0;        /* audio bytes played (returned by the driver) */
     ULONG base_ms = 0;
@@ -446,8 +447,30 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             vol_full = 50;
     }
 
+    eq10 = mhi_query(b, MHIQ_10_BAND_EQ) == 1;
+    eq3 = mhi_query(b, MHIQ_BASS_CONTROL) == 1;
+    has_pre = mhi_query(b, MHIQ_PREFACTOR_CONTROL) == 1;
+
     for (;;) {
         int c, busy = 0;
+
+        /* the equaliser preset (0 .. 50 flat .. 100 is taken as -12 .. +12 dB) */
+        if (ps->mhi_eq != last_eq && ps->mhi_eq >= 0 && ps->mhi_eq < NEQ) {
+            const signed char *g = mhi_eq_preset[ps->mhi_eq];
+            int k, boost = 0;
+            last_eq = ps->mhi_eq;
+            for (k = 0; k < MHI_EQ_BANDS; k++) if (g[k] > boost) boost = g[k];
+            if (eq10)
+                for (k = 0; k < MHI_EQ_BANDS; k++)
+                    mhi_set_param(b, h, mhi_eq_band[k], (ULONG)(50 + g[k] * 50 / 12));
+            else if (eq3) {
+                mhi_set_param(b, h, MHIP_BASS, (ULONG)(50 + (g[0] + g[1] + g[2]) * 50 / 36));
+                mhi_set_param(b, h, MHIP_MID, (ULONG)(50 + (g[4] + g[5]) * 50 / 24));
+                mhi_set_param(b, h, MHIP_TREBLE, (ULONG)(50 + (g[7] + g[8] + g[9]) * 50 / 36));
+            }
+            /* turn the input down by the largest boost, so it can't clip */
+            if (has_pre && (eq10 || eq3)) mhi_set_param(b, h, MHIP_PREFACTOR, (ULONG)(50 - boost * 50 / 12));
+        }
 
         /* commands first */
         if (SetSignal(0, 0) & CMD_SIGS) {

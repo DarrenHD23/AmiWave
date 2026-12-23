@@ -375,26 +375,49 @@ int rf_height(struct RFont *f)
     return ((f->fd->ascent + f->fd->descent) * f->px + f->fd->size / 2) / f->fd->size;
 }
 
-/* box-filter resample of one line: n source values to m, 8-bit */
-static void resample(const unsigned char *src, int n, int sstep, unsigned char *dst, int m, int dstep)
+/* Area-weighted resample of one line. Destination sample i covers the
+   source span [start + i*step, start + (i+1)*step) (16.16 source pixels);
+   whatever falls outside the n source samples counts as empty. Every glyph
+   is scaled by exactly the same factor, so stems and heights stay even. */
+static void resample(const unsigned char *src, int n, int sstep, unsigned char *dst, int m, int dstep,
+                     long start, long step)
 {
-    /* each destination sample covers n/m source samples (16.16) */
-    long scale = ((long)n << 16) / m, pos = 0;
     int i;
+    long lim = (long)n << 16;
     for (i = 0; i < m; i++) {
-        long a = pos, e = pos + scale, sum = 0, w = 0;
+        long a = start + (long)i * step, e = a + step, sum = 0;
+        if (a < 0) a = 0;
+        if (e > lim) e = lim;
         while (a < e) {
             long idx = a >> 16, next = (idx + 1) << 16, seg;
             if (next > e) next = e;
             seg = next - a;
-            if (idx >= n) idx = n - 1;
-            sum += src[idx * sstep] * seg;
-            w += seg;
+            sum += (long)src[idx * sstep] * (seg >> 4);
             a = next;
         }
-        dst[i * dstep] = w ? (unsigned char)(sum / w) : 0;
-        pos = e;
+        sum = (sum + (step >> 5)) / (step >> 4);
+        dst[i * dstep] = (unsigned char)(sum > 255 ? 255 : sum);
     }
+}
+
+/* light text on a dark background looks thin and patchy with straight
+   coverage; lift the middle tones a little (about gamma 1/1.3) */
+static const unsigned char *text_gamma(void)
+{
+    static unsigned char t[256];
+    static int ready;
+    if (!ready) {
+        int i;
+        for (i = 0; i < 256; i++) {
+            /* x^(1/1.3) without floats: interpolate a 17-point table */
+            static const unsigned char k[17] = {0, 30, 52, 70, 88, 104, 120, 135, 150, 164, 178, 191, 204, 217, 230, 243, 255};
+            int seg = i >> 4, f = i & 15;
+            int v = k[seg] + (k[seg + 1] - k[seg]) * f / 16;
+            t[i] = (unsigned char)(i >= 252 ? 255 : v);
+        }
+        ready = 1;
+    }
+    return t;
 }
 
 static struct RGlyph *glyph(struct RFont *f, int idx)
@@ -402,14 +425,25 @@ static struct RGlyph *glyph(struct RFont *f, int idx)
     struct RGlyph *g = &f->g[idx];
     const struct FontGlyph *fg = &f->fd->glyphs[idx];
     unsigned char *full, *tmp;
-    const unsigned char *p;
-    int i, n, w, h, size = f->fd->size;
+    const unsigned char *p, *gam = text_gamma();
+    int i, n, w, h, size = f->fd->size, x0, y0;
+    long step, sx, sy;
     if (g->a || !fg->w) return g;
 
-    w = (fg->w * f->px + size - 1) / size;
-    h = (fg->h * f->px + size - 1) / size;
+    /* the glyph's box in destination pixels, from the exact scaled edges */
+    step = ((long)size << 16) / f->px;                     /* source px per dest px */
+    x0 = (int)(((long)fg->xoff * f->px) >> 0) / size;
+    if ((long)fg->xoff * f->px < (long)x0 * size) x0--;    /* floor for negatives */
+    y0 = (int)(((long)fg->yoff * f->px) / size);
+    if ((long)fg->yoff * f->px < (long)y0 * size) y0--;
+    w = (int)((((long)(fg->xoff + fg->w) * f->px) + size - 1) / size) - x0;
+    h = (int)((((long)(fg->yoff + fg->h) * f->px) + size - 1) / size) - y0;
     if (w < 1) w = 1;
     if (h < 1) h = 1;
+    /* where destination pixel 0 starts, in the glyph's source pixels */
+    sx = (((long)x0 * size) << 16) / f->px - ((long)fg->xoff << 16);
+    sy = (((long)y0 * size) << 16) / f->px - ((long)fg->yoff << 16);
+
     full = malloc(fg->w * fg->h);
     tmp = malloc(w * fg->h);
     g->a = malloc(w * h);
@@ -428,14 +462,15 @@ static struct RGlyph *glyph(struct RFont *f, int idx)
         } else
             full[i++] = b * 17;
     }
-    for (i = 0; i < fg->h; i++) resample(full + i * fg->w, fg->w, 1, tmp + i * w, w, 1);
-    for (i = 0; i < w; i++) resample(tmp + i, fg->h, w, g->a + i, h, w);
+    for (i = 0; i < fg->h; i++) resample(full + i * fg->w, fg->w, 1, tmp + i * w, w, 1, sx, step);
+    for (i = 0; i < w; i++) resample(tmp + i, fg->h, w, g->a + i, h, w, sy, step);
+    for (i = 0; i < w * h; i++) g->a[i] = gam[g->a[i]];
     free(full);
     free(tmp);
     g->w = w;
     g->h = h;
-    g->x = (fg->xoff * f->px) / size;
-    g->y = (fg->yoff * f->px) / size;
+    g->x = x0;
+    g->y = y0;
     return g;
 }
 

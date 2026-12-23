@@ -15,6 +15,22 @@
 #include <exec/types.h>
 #include "mhi.h"
 
+const unsigned char mhi_eq_band[MHI_EQ_BANDS] = {
+    MHIP_BAND1, MHIP_BASS, 10, MHIP_MIDBASS, 11, MHIP_MID, 12, MHIP_MIDHIGH, 13, MHIP_TREBLE
+};
+
+const signed char mhi_eq_preset[NEQ][MHI_EQ_BANDS] = {
+    /*  32   64  125  250  500   1k   2k   4k   8k  16k   (dB) */
+    {   0,   0,   0,   0,   0,   0,   0,   0,   0,   0 },   /* flat         */
+    {   6,   5,   4,   2,   0,   0,   0,   0,   0,   0 },   /* bass boost   */
+    {   0,   0,   0,   0,   0,   0,   2,   4,   5,   6 },   /* treble boost */
+    {   6,   4,   2,   0,  -1,  -1,   0,   2,   4,   5 },   /* loudness     */
+    {  -2,  -2,  -1,   0,   2,   3,   3,   2,   0,  -1 },   /* vocal        */
+    {   4,   3,   1,  -1,  -2,  -1,   1,   3,   4,   4 },   /* rock         */
+};
+
+const char *const mhi_eq_name[NEQ] = { "Flat", "Bass boost", "Treble boost", "Loudness", "Vocal", "Rock" };
+
 #ifdef AW_HAVE_MHI
 
 #define CLOB "d1", "a0", "a1", "cc", "memory"

@@ -43,6 +43,7 @@
 #include "tables.h"
 #include "dspvis.h"
 #include "ppcdecoder.h"
+#include "mhi.h"
 #include "hqrender.h"
 #include "viz.h"
 
@@ -1716,7 +1717,8 @@ enum {
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
-    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_PPCGFX
+    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_PPCGFX,
+    MI_EQ0, MI_EQ_LAST = MI_EQ0 + NEQ - 1
 };
 
 #define MX(n, i) (~(1L << (i)) & ((1L << (n)) - 1))
@@ -1748,6 +1750,13 @@ static struct NewMenu newmenu[] = {
     {   NM_SUB, (STRPTR)"PowerPC (WarpOS)",     0, CHECKIT | ONLY_PPC, MX(4, 2), (APTR)MI_DEC_PPC },
     {   NM_SUB, (STRPTR)"MHI hardware decoder", 0, CHECKIT, MX(4, 3), (APTR)MI_DEC_MHI },
     {  NM_ITEM, (STRPTR)"MHI driver...",        0, ONLY_68K, 0, (APTR)MI_MHI_DRIVER },
+    {  NM_ITEM, (STRPTR)"MHI equaliser",        0, ONLY_68K, 0, 0 },
+    {   NM_SUB, (STRPTR)"Flat",                 0, CHECKIT, MX(6, 0), (APTR)(MI_EQ0 + 0) },
+    {   NM_SUB, (STRPTR)"Bass boost",           0, CHECKIT, MX(6, 1), (APTR)(MI_EQ0 + 1) },
+    {   NM_SUB, (STRPTR)"Treble boost",         0, CHECKIT, MX(6, 2), (APTR)(MI_EQ0 + 2) },
+    {   NM_SUB, (STRPTR)"Loudness",             0, CHECKIT, MX(6, 3), (APTR)(MI_EQ0 + 3) },
+    {   NM_SUB, (STRPTR)"Vocal",                0, CHECKIT, MX(6, 4), (APTR)(MI_EQ0 + 4) },
+    {   NM_SUB, (STRPTR)"Rock",                 0, CHECKIT, MX(6, 5), (APTR)(MI_EQ0 + 5) },
     {  NM_ITEM, (STRPTR)"DSP3210 visualiser", (STRPTR)"V", CHECKIT | MENUTOGGLE | ONLY_DSP, 0, (APTR)MI_DSPVIS },
     {  NM_ITEM, NM_BARLABEL,                      0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Visualiser",           0, 0, 0, 0 },
@@ -1829,6 +1838,7 @@ static void sync_menus(void)
     check_item(menustrip, MI_HQ_OFF, app.hq == 0);
     check_item(menustrip, MI_TIMINGS, app.timings != 0);
     check_item(menustrip, MI_PPCGFX, app.ppcgfx != 0);
+    for (i = 0; i < NEQ; i++) check_item(menustrip, MI_EQ0 + i, app.ps.mhi_eq == i);
     for (i = 0; i < NTHEMES; i++) check_item(menustrip, MI_THEME_0 + i, app.theme == i);
     check_item(menustrip, MI_WS_BORDERLESS, app.winstyle == WS_BORDERLESS);
     check_item(menustrip, MI_WS_STANDARD, app.winstyle == WS_STANDARD);
@@ -1945,6 +1955,13 @@ static void menu_pick(UWORD code)
         case MI_VIS_OFF: set_visoff(); break;
         case MI_FPS_25: set_slowfps(0); break;
         case MI_PPCGFX: set_ppcgfx((it->Flags & CHECKED) ? 1 : 0); break;
+        case MI_EQ0 ... MI_EQ_LAST:
+            app.ps.mhi_eq = (int)((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_EQ0);
+            aw_strlcpy(dsp_note, "MHI equaliser: ", sizeof(dsp_note));
+            strncat(dsp_note, mhi_eq_name[app.ps.mhi_eq], sizeof(dsp_note) - 17);
+            decoder_note = 60;
+            sync_menus();
+            break;
         case MI_TIMINGS: app.timings = (it->Flags & CHECKED) ? 1 : 0; render(); break;
         case MI_FPS_12: set_slowfps(1);
             break;
@@ -2122,8 +2139,9 @@ static void load_prefs(void)
     char line[320];
     if (!fh) return;
     if (FGets(fh, (STRPTR)line, sizeof(line))) {
-        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 250, dec = 0, dv = 1, ws = 0, hq = 1, vo = 0, sf = 0, ti = 0, pg = 1;
-        if (sscanf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec, &dv, &ws, &hq, &vo, &sf, &ti, &pg) >= 3) {
+        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 250, dec = 0, dv = 1, ws = 0, hq = 1, vo = 0, sf = 0, ti = 0, pg = 1, eq = 0;
+        if (sscanf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec, &dv, &ws, &hq, &vo, &sf, &ti, &pg, &eq) >= 3) {
+            app.ps.mhi_eq = (eq >= 0 && eq < NEQ) ? eq : 0;
             app.ppcgfx = pg ? 1 : 0;
             app.timings = ti ? 1 : 0;
             app.visoff = vo ? 1 : 0;
@@ -2150,11 +2168,11 @@ static void load_prefs(void)
 static void save_prefs(void)
 {
     BPTR fh = Open((STRPTR)PREFS_FILE, MODE_NEWFILE);
-    char line[128];
+    char line[200];
     if (!fh) return;
-    sprintf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
+    sprintf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
             app.win ? app.win->LeftEdge : -1, app.win ? app.win->TopEdge : -1,
-            app.win ? CW : 480, app.win ? CH : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps, app.timings, app.ppcgfx);
+            app.win ? CW : 480, app.win ? CH : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps, app.timings, app.ppcgfx, app.ps.mhi_eq);
     FPuts(fh, (STRPTR)line);
     FPuts(fh, (STRPTR)"mhi=");
     FPuts(fh, (STRPTR)app.ps.mhi_driver);

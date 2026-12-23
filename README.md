@@ -83,6 +83,9 @@ Megamix's driver.
   AHI drivers share the same audio hardware, and using both at once gives
   static or a lock-up. AHI is opened again when you go back to software
   decoding.
+- **Settings ▸ MHI equaliser**: Flat, Bass boost, Treble boost, Loudness,
+  Vocal or Rock, for drivers with a 10-band or 3-band equaliser (the Z3660's
+  has both). The input is turned down by the largest boost so it can't clip.
 - The status line says `MHI`. If the driver can't be opened, AmiWave says so
   and decodes in software instead.
 - An MHI decoder plays straight out of its own hardware and gives programs no
