@@ -416,7 +416,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
        shown when that part of the stream is playing (estimated from the
        bytes the driver has taken and the time since) */
     struct Mp3Spec *spec = mp3spec_new();
-    ULONG clock_ticks = 0, clock_pos = 0, shown_pos = ~0UL;
+    ULONG clock_ticks = 0, clock_pos = 0, shown_pos = (ULONG)~0;
     int clock_run = 0;
     unsigned char lgb[MSPEC_BINS];
 
@@ -440,7 +440,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     /* MHI says volume 100 is 0 dB, but the Z3660/ZZ9000 drivers take 50 as
        0 dB and 100 as +6 dB (which clips: static) */
     {
-        const char *nm = (const char *)mhi_query(b, MHIQ_DECODER_NAME);
+        const char *nm = (const char *)(aw_uptr)mhi_query(b, MHIQ_DECODER_NAME);
         vol_full = 100;
         if (nm && (strstr(nm, "Z3660") || strstr(nm, "ZZ9000") || strstr(nm, "ZZ9")))
             vol_full = 50;
