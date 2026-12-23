@@ -31,6 +31,8 @@ struct HQState {
     /* progress bar: pos 0..1000, -1 none, -2 live stream */
     int pb_x0, pb_x1, pb_y, pb_t, pb_pos;
     int status_x;                   /* 0: same as text_x                   */
+    /* volume slider (vol_x1 == 0: none); vol 0..64 */
+    int vol_x0, vol_x1, vol_y, vol_icon_x, vol_r, vol;
 
     int vis_off;                    /* draw no visualiser                  */
     /* in: the part that changes every frame; force_full redraws everything */

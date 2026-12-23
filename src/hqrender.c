@@ -268,6 +268,36 @@ static void draw_progress(struct RBuf *b, const struct HQState *st)
     }
 }
 
+static void draw_volume(struct RBuf *b, const struct HQState *st)
+{
+    int x0 = TOFX(st->vol_x0), x1 = TOFX(st->vol_x1), y = TOFX(st->vol_y), t = TOFX(st->pb_t);
+    int ix = TOFX(st->vol_icon_x), r = TOFX(st->vol_r), xp, k;
+    if (st->vol_x1 <= st->vol_x0) return;
+    /* speaker: a box and a cone, then three bars that light with the volume */
+    {
+        int p[8];
+        rgb_t c = st->vol ? WHITE : RGB(150, 150, 160);
+        rg_rrect(b, ix - r, y - r * 4 / 10, ix - r * 4 / 10, y + r * 4 / 10, r / 8, c, 235);
+        p[0] = ix - r * 5 / 10; p[1] = y - r * 4 / 10;
+        p[2] = ix + r * 2 / 10; p[3] = y - r;
+        p[4] = ix + r * 2 / 10; p[5] = y + r;
+        p[6] = ix - r * 5 / 10; p[7] = y + r * 4 / 10;
+        rg_poly(b, p, 4, c, 235);
+        for (k = 0; k < 3; k++) {
+            int bx = ix + r * (45 + k * 30) / 100, bh = r * (3 + k * 3) / 10;
+            int lit = st->vol > k * 21;
+            rg_rrect(b, bx, y - bh, bx + r / 6 + FX / 2, y + bh, r / 12, lit ? WHITE : RGB(120, 120, 130), lit ? 220 : 90);
+        }
+        if (!st->vol) rg_capsule(b, ix - r, y + r, ix + r, y - r, r / 10 + FX / 2, RGB(255, 90, 80), 255);
+    }
+    rg_rrect(b, x0, y - t / 2 + FX, x1, y + t / 2 + FX, t / 2, BLACK, 80);
+    rg_rrect(b, x0, y - t / 2, x1, y + t / 2, t / 2, RGB(255, 255, 255), 45);
+    xp = x0 + (int)((long)(x1 - x0) * st->vol / 64);
+    if (xp > x0) rg_rrect(b, x0, y - t / 2, xp, y + t / 2, t / 2, mixc(st->grad[3], st->grad[1], st->vol, 64), 255);
+    rg_disc(b, xp, y + FX, t * 17 / 10, BLACK, 90);
+    rg_disc(b, xp, y, t * 17 / 10, WHITE, 255);
+}
+
 /* ---- overlay: text and buttons ------------------------------------------ */
 
 static unsigned long hash_str(unsigned long h, const char *s)
@@ -451,7 +481,7 @@ int hq_render(struct HQState *st, uint32_t *px)
     }
     if (cell_key != st->cell) build_cellmask(st->cell);
     key = overlay_key(st);
-    skey = hash_str(5381, st->status) * 31 + (unsigned long)(st->pb_pos + 10);
+    skey = (hash_str(5381, st->status) * 31 + (unsigned long)(st->pb_pos + 10)) * 67 + (unsigned long)st->vol;
     if (!ov_valid || key != ov_key) {
         build_overlay(st);
         ov_key = key;
@@ -488,13 +518,14 @@ int hq_render(struct HQState *st, uint32_t *px)
         if (st->mode >= 3 && st->viz) draw_viz(&out, st);
         else draw_leds(&out, st);
     }
-    if (full) draw_progress(&out, st);
+    if (full) { draw_progress(&out, st); draw_volume(&out, st); }
     rg_over_rect(&out, &ov, ov_x0, ov_x1, x0, y0, x1, y1);
     st->dirty_x = x0; st->dirty_y = y0; st->dirty_w = x1 - x0; st->dirty_h = y1 - y0;
 
     if (band && !full) {
         int bx0 = (st->status_x && st->status_x < st->pb_x0 ? st->status_x : st->pb_x0) - 2;
         int by0 = st->pb_y - st->pb_t * 2 - 2, bx1 = st->w, by1 = st->status_y + st->status_px * 13 / 10 + 2;
+        if (st->vol_x1 > st->vol_x0 && st->vol_y - st->vol_r - 2 < by0) by0 = st->vol_y - st->vol_r - 2;
         if (st->status_x == 0 && st->text_x < bx0) bx0 = st->text_x - 2;
         if (bx0 < 0) bx0 = 0;
         if (by0 < 0) by0 = 0;
@@ -504,6 +535,7 @@ int hq_render(struct HQState *st, uint32_t *px)
             for (y = by0; y < by1; y++)
                 memcpy(px + y * st->w + bx0, bg.px + y * st->w + bx0, (size_t)(bx1 - bx0) * 4);
             draw_progress(&out, st);
+            draw_volume(&out, st);
             rg_over_rect(&out, &ov, ov_x0, ov_x1, bx0, by0, bx1, by1);
             st->dirty2_x = bx0; st->dirty2_y = by0; st->dirty2_w = bx1 - bx0; st->dirty2_h = by1 - by0;
         }

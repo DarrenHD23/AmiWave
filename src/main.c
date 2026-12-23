@@ -116,12 +116,14 @@ static struct {
     WORD vx, vy, vw, vh;     /* Battery Buddy visualiser area */
     WORD pb_x0, pb_x1, pb_y, pb_t;   /* progress bar */
     WORD status_x, status_y, status_w, status_px;   /* the status line */
+    WORD vol_x0, vol_x1, vol_icon_x, vol_r;          /* volume slider, on the seek bar's line */
     WORD text_x, title_y, title_px, artist_y, artist_px;
 } lay;
 
 static struct Viz viz;
 static ULONG viz_ms;
 static int seeking = 0, seek_pm, seek_show;
+static int vol_drag = 0, vol_before_mute = 48;
 
 static struct BitMap *offbm;
 static struct RastPort offrp;
@@ -445,8 +447,13 @@ static void do_layout(void)
     lay.btn[B_NEXT].cx = m + r + r * 46 / 10; lay.btn[B_NEXT].cy = cy; lay.btn[B_NEXT].r = r;
     bx = m + r * 66 / 10 + h * 6 / 100;
     right = bl ? w - m - h * 10 / 100 : w - m;      /* the resize grip has the corner */
+    /* the volume slider takes the right end of the seek bar's line */
+    lay.vol_r = h * 4 / 100 < 5 ? 5 : h * 4 / 100;
+    lay.vol_x1 = right;
+    lay.vol_x0 = right - (w * 13 / 100 > h * 30 / 100 ? h * 30 / 100 : w * 13 / 100);
+    lay.vol_icon_x = lay.vol_x0 - lay.vol_r * 2 - h * 2 / 100;
     lay.pb_x0 = bx;
-    lay.pb_x1 = right;
+    lay.pb_x1 = lay.vol_icon_x - lay.vol_r - h * 5 / 100;
     lay.pb_y = h * 81 / 100;
     lay.pb_t = h / 70 < 3 ? 3 : h / 70;
     lay.status_x = bx;
@@ -775,6 +782,44 @@ static void draw_progress(void)
             disc(pen_grad[GRAD_PENS / 2], xp, y, t / 2);
         }
     }
+}
+
+static void draw_volume_pens(void)
+{
+    WORD y = lay.pb_y, t = lay.pb_t, r = lay.vol_r, ix = lay.vol_icon_x, k;
+    WORD xp = lay.vol_x0 + (LONG)(lay.vol_x1 - lay.vol_x0) * app.volume / 64;
+    WORD cone[8];
+    LONG pen = app.volume ? pen_white : pen_frame;
+    box(pen, ix - r, y - r * 4 / 10, ix - r * 4 / 10, y + r * 4 / 10);
+    cone[0] = ix - r * 5 / 10; cone[1] = y - r * 4 / 10;
+    cone[2] = ix + r * 2 / 10; cone[3] = y - r;
+    cone[4] = ix + r * 2 / 10; cone[5] = y + r;
+    cone[6] = ix - r * 5 / 10; cone[7] = y + r * 4 / 10;
+    poly(pen, cone, 4);
+    for (k = 0; k < 3; k++) {
+        WORD bx = ix + r * (45 + k * 30) / 100, bh = r * (3 + k * 3) / 10;
+        box(app.volume > k * 21 ? pen_white : pen_frame, bx, y - bh, bx + r / 6, y + bh);
+    }
+    box(pen_black, lay.vol_x0, y - t / 2 + 1, lay.vol_x1, y + t / 2 + 1);
+    box(pen_frame, lay.vol_x0, y - t / 2, lay.vol_x1, y + t / 2);
+    if (xp > lay.vol_x0) box(pen_grad[GRAD_PENS / 2], lay.vol_x0, y - t / 2, xp, y + t / 2);
+    if (inside(xp - t * 2, y - t * 2, xp + t * 2, y + t * 2)) disc(pen_white, xp, y, t * 17 / 10 / 2 + t / 2);
+}
+
+/* 1: on the slider, 2: on the speaker (mute) */
+static int volume_hit(WORD x, WORD y)
+{
+    WORD band = lay.h / 22;
+    if (y < lay.pb_y - band || y > lay.pb_y + band) return 0;
+    if (x >= lay.vol_x0 - lay.pb_t * 2 && x <= lay.vol_x1 + lay.pb_t * 2) return 1;
+    if (x >= lay.vol_icon_x - lay.vol_r - 2 && x <= lay.vol_icon_x + lay.vol_r + 2) return 2;
+    return 0;
+}
+
+static int volume_at(WORD x)
+{
+    LONG v = (LONG)(x - lay.vol_x0) * 64 / (lay.vol_x1 - lay.vol_x0 ? lay.vol_x1 - lay.vol_x0 : 1);
+    return v < 0 ? 0 : v > 64 ? 64 : (int)v;
 }
 
 static int progress_hit(WORD x, WORD y)
@@ -1131,6 +1176,8 @@ static void render_hq(void)
     st.vx = lay.vx; st.vy = lay.vy; st.vw = lay.vw; st.vh = lay.vh;
     st.pb_x0 = lay.pb_x0; st.pb_x1 = lay.pb_x1; st.pb_y = lay.pb_y; st.pb_t = lay.pb_t;
     st.pb_pos = progress_pos();
+    st.vol_x0 = lay.vol_x0; st.vol_x1 = lay.vol_x1; st.vol_y = lay.pb_y;
+    st.vol_icon_x = lay.vol_icon_x; st.vol_r = lay.vol_r; st.vol = app.volume;
     st.vis_off = app.visoff;
     /* only the visualiser changes between frames; the rest is redrawn when it changes */
     st.dyn_x = lay.vx; st.dyn_y = lay.vy; st.dyn_w = lay.vw; st.dyn_h = lay.vh;
@@ -1210,6 +1257,7 @@ static void render(void)
     else if (IS_BB(app.mode)) draw_viz_pens();
     else draw_leds();
     draw_progress();
+    draw_volume_pens();
     draw_text();
     draw_transport();
     draw_side();
@@ -1421,8 +1469,10 @@ static void set_volume(int v)
 {
     if (v < 0) v = 0;
     if (v > 64) v = 64;
+    if (v == app.volume) return;
     app.volume = v;
     app.ps.volume = v;
+    render();
 }
 
 static int pending_seek_pm = -1;   /* after a decoder switch: where to go back to */
@@ -1933,8 +1983,15 @@ static void handle_window(void)
             break;
         case IDCMP_MOUSEBUTTONS:
             if (code == SELECTDOWN) {
-                int b = hit(x, y);
-                if (b < 0 && progress_hit(x, y)) {
+                int b = hit(x, y), vh = b < 0 ? volume_hit(x, y) : 0;
+                if (vh == 1) {
+                    vol_drag = 1;
+                    set_volume(volume_at(x));
+                } else if (vh == 2) {
+                    /* the speaker mutes, and a second click brings the volume back */
+                    if (app.volume) { vol_before_mute = app.volume; set_volume(0); }
+                    else set_volume(vol_before_mute ? vol_before_mute : 48);
+                } else if (b < 0 && progress_hit(x, y)) {
                     seeking = 1;
                     seek_pm = progress_at(x);
                     render();
@@ -1955,6 +2012,7 @@ static void handle_window(void)
                 drag_ww = app.win->Width;
                 drag_wh = app.win->Height;
             } else if (code == SELECTUP) {
+                vol_drag = 0;
                 if (seeking) {
                     seeking = 0;
                     seek_pm = progress_at(x);
@@ -1975,6 +2033,7 @@ static void handle_window(void)
             if (resizing) sized = TRUE;
             if (pressed >= 0) hover_press = hit(x, y);
             if (seeking) { seek_pm = progress_at(x); render(); }
+            if (vol_drag) set_volume(volume_at(x));
             break;
         case IDCMP_VANILLAKEY:
             switch (code) {
@@ -2001,6 +2060,8 @@ static void handle_window(void)
             case 0x4D: set_volume(app.volume - 4); break;   /* down */
             case 0x4E: next_track(1); break;                /* right */
             case 0x4F: next_track(-1); break;               /* left */
+            case 0x7A: set_volume(app.volume + 2); break;   /* mouse wheel (NewMouse) */
+            case 0x7B: set_volume(app.volume - 2); break;
             }
             break;
         }

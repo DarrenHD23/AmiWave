@@ -148,7 +148,7 @@ change. If it still takes too much CPU:
 | Click the visualiser | Next visualiser (Shift-click: previous) |
 | Dots / `T` | Colour theme |
 | ♪ / `P` | Open the playlist window |
-| ↑ ↓ / `+` `-` | Volume |
+| Volume slider / ↑ ↓ / `+` `-` / mouse wheel | Volume (click the speaker to mute) |
 | `V` | Visualiser on the DSP3210 on/off |
 | `G` | Graphics: smooth true colour / classic |
 | `I` | Show timings in the status line |
