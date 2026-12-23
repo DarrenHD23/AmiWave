@@ -170,7 +170,12 @@ void rg_capsule(struct RBuf *b, int ax, int ay, int bx, int by, int rad, rgb_t c
     for (y = y0; y <= y1; y++) {
         for (x = x0; x <= x1; x++) {
             long px = x * FX + FX / 2 - ax, py = y * FX + FX / 2 - ay, qx, qy;
-            long long t = len2 ? ((long long)px * vx + (long long)py * vy) * 4096 / len2 : 0;
+            /* projection onto the segment, 0..4096, in 32-bit maths (64-bit
+               divides are library calls on the 68k, and slow) */
+            long dot = px * vx + py * vy, t;
+            if (!len2) t = 0;
+            else if (len2 >= 4096) t = dot / (len2 >> 12);
+            else t = (dot << 12) / len2;
             if (t < 0) t = 0;
             if (t > 4096) t = 4096;
             qx = px - (long)(vx * t >> 12);

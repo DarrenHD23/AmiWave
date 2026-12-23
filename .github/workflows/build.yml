@@ -92,14 +92,14 @@ jobs:
             m68k-amigaos-gcc -O2 -fomit-frame-pointer $t -Isrc -c -o /tmp/r.o src/rgbgfx.c
             echo "== rgbgfx.c $t"
             echo "libgcc calls: $(m68k-amigaos-objdump -m m68k:68040 -dr /tmp/r.o | grep -cE '__(mul|div|udiv|mod|umod)[sd]i3' || true)"
-            echo "64-bit forms: $(m68k-amigaos-objdump -m m68k:68040 -d /tmp/r.o | grep -Ec '(mul|div)[su]l[[:space:]]+[^[:space:]]+,d[0-7]:d[0-7]' || true)"
+            echo "64-bit forms: $(m68k-amigaos-objdump -m m68k:68040 -d /tmp/r.o | grep -Ec '(mul[su]l|div[su]l)[[:space:]]+[^[:space:]]+,%?d[0-7],%?d[0-7]' || true)"
             m68k-amigaos-objdump -m m68k:68040 -d /tmp/r.o | awk -F'\t' '{print $3}' | grep -iE '^(mul|div)' | awk '{print $1}' | sort | uniq -c
             m68k-amigaos-objdump -m m68k:68040 -d /tmp/r.o | grep -iE '(mul|div)[a-z]*l[[:space:]]' | head -6
           done
-          m68k-amigaos-objdump -m m68k:68040 -dr /tmp/r.o | grep -E '__(mul|div|udiv|mod|umod)[sd]i3' | head -3
-          n=$(m68k-amigaos-objdump -m m68k:68040 -d build/classic/*.o | grep -Ec '(mul|div)[su]l[[:space:]]+[^[:space:]]+,d[0-7]:d[0-7]' || true)
+          n=$(m68k-amigaos-objdump -m m68k:68040 -d build/classic/*.o | grep -Ec '(mul[su]l|div[su]l)[[:space:]]+[^[:space:]]+,%?d[0-7],%?d[0-7]' || true)
           echo "classic build, 64-bit multiply/divide instructions: $n"
-          echo "(not failing the build yet)"
+          m68k-amigaos-objdump -m m68k:68040 -d build/classic/*.o | grep -E '(mul[su]l|div[su]l)[[:space:]]+[^[:space:]]+,%?d[0-7],%?d[0-7]' | head
+          test "$n" = 0
 
       - uses: actions/upload-artifact@v4
         with:
