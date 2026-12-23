@@ -7,6 +7,8 @@
 #define AW_MHI_H
 
 #include <exec/types.h>
+#include <exec/libraries.h>
+#include <exec/tasks.h>
 
 /* from libraries/mhi.h (MHI SDK) */
 #define MHIF_PLAYING      0
