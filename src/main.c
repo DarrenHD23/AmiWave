@@ -1473,6 +1473,7 @@ static void set_mode(int m)
     if (app.visoff) { app.visoff = 0; m = app.mode; hq_force_full = 1; }
     app.mode = (m % NMODES + NMODES) % NMODES;
     if (was_bb != IS_BB(app.mode)) setup_vis();
+    hq_force_full = 1;
     aw_strlcpy(dsp_note, "Visualiser: ", sizeof(dsp_note));
     strncat(dsp_note, IS_BB(app.mode) ? viz_style_names[BB_STYLE(app.mode)] : led[app.mode], sizeof(dsp_note) - 13);
     decoder_note = 60;
@@ -1744,6 +1745,7 @@ static void handle_window(void)
     while (!reopen_pending && (im = (struct IntuiMessage *)GetMsg(app.win->UserPort)) != NULL) {
         ULONG cls = im->Class;
         UWORD code = im->Code;
+        UWORD imsg_qual = im->Qualifier;
         WORD x = im->MouseX - CX0, y = im->MouseY - CY0;
         ReplyMsg((struct Message *)im);
 
@@ -1776,6 +1778,9 @@ static void handle_window(void)
                     render();
                 } else if (b >= 0) {
                     pressed = hover_press = b;
+                } else if (x >= lay.vx && x < lay.vx + lay.vw && y >= lay.vy && y < lay.vy + lay.vh) {
+                    /* click the visualiser: next style (with Shift: the previous one) */
+                    set_mode(app.mode + ((imsg_qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) ? -1 : 1));
                 } else if (x >= lay.size_x && y >= lay.size_y) {
                     resizing = 1;
                 } else if (app.winstyle == WS_BORDERLESS) {

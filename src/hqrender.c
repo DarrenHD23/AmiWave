@@ -126,28 +126,45 @@ static void build_cellmask(int cell)
     cell_key = cell;
 }
 
+/* draws one LED, writing every pixel of its box: the corners are blended
+   with the background buffer, not with what is there now, so the wall can
+   be redrawn without first restoring the whole area. c == NO_LED restores
+   the box to the background. */
+#define NO_LED 0xffffffffUL
+
 static void led(struct RBuf *b, const struct HQState *st, int col, int row, rgb_t c)
 {
     int x0 = st->gx0 + col * st->pitch, y0 = st->gy0 + row * st->pitch, i, j, cell = st->cell;
+    int xa = 0, xb = cell;
+    unsigned cr = (c >> 16) & 255, cg = (c >> 8) & 255, cb = c & 255;
+    uint32_t solid = 0xff000000UL | c;
     if (!cellmask) return;
+    if (x0 < 0) xa = -x0;
+    if (x0 + xb > b->w) xb = b->w - x0;
     for (j = 0; j < cell; j++) {
         int y = y0 + j;
         uint32_t *p;
+        const uint32_t *g;
+        const unsigned char *m = cellmask + j * cell;
         if ((unsigned)y >= (unsigned)b->h) continue;
-        p = b->px + y * b->w;
-        for (i = 0; i < cell; i++) {
-            int x = x0 + i, a = cellmask[j * cell + i];
+        p = b->px + y * b->w + x0;
+        g = bg.px + y * bg.w + x0;
+        if (c == NO_LED) {
+            memcpy(p + xa, g + xa, (size_t)(xb - xa) * 4);
+            continue;
+        }
+        for (i = xa; i < xb; i++) {
+            unsigned a = m[i], ia;
             uint32_t d;
-            unsigned ia;
-            if ((unsigned)x >= (unsigned)b->w || !a) continue;
-            if (a == 255) { p[x] = 0xff000000UL | c; continue; }
-            d = p[x];
-            a += a >> 7;                       /* 0..256: shifts instead of divides */
+            if (a == 255) { p[i] = solid; continue; }
+            d = g[i];
+            if (!a) { p[i] = d; continue; }
+            a += a >> 7;
             ia = 256 - a;
-            p[x] = 0xff000000UL
-                 | (((((d >> 16) & 255) * ia + ((c >> 16) & 255) * a) >> 8) << 16)
-                 | (((((d >> 8) & 255) * ia + ((c >> 8) & 255) * a) >> 8) << 8)
-                 | ((((d & 255) * ia + (c & 255) * a) >> 8));
+            p[i] = 0xff000000UL
+                 | (((((d >> 16) & 255) * ia + cr * a) >> 8) << 16)
+                 | (((((d >> 8) & 255) * ia + cg * a) >> 8) << 8)
+                 | ((((d & 255) * ia + cb * a) >> 8));
         }
     }
 }
@@ -176,7 +193,7 @@ static void draw_leds(struct RBuf *b, const struct HQState *st)
             int a = h < 0 ? mid : mid - h, e = h < 0 ? mid - h : mid;
             if (a < 0) a = 0;
             if (e > rows - 1) e = rows - 1;
-            for (r = a; r <= e; r++) led(b, st, c, r, row_colour(st, r, c));
+            for (r = 0; r < rows; r++) led(b, st, c, r, r >= a && r <= e ? row_colour(st, r, c) : NO_LED);
         }
         return;
     }
@@ -185,10 +202,10 @@ static void draw_leds(struct RBuf *b, const struct HQState *st)
         if (lit > rows) lit = rows;
         if (st->mode == 1) {
             int mid = rows / 2, half = (lit + 1) / 2;
-            for (r = mid - half; r < mid + half; r++)
-                if (r >= 0 && r < rows) led(b, st, c, r, row_colour(st, r, c));
+            for (r = 0; r < rows; r++)
+                led(b, st, c, r, r >= mid - half && r < mid + half ? row_colour(st, r, c) : NO_LED);
         } else {
-            for (r = rows - lit; r < rows; r++) led(b, st, c, r, row_colour(st, r, c));
+            for (r = 0; r < rows; r++) led(b, st, c, r, r >= rows - lit ? row_colour(st, r, c) : NO_LED);
             if (pk > lit && pk <= rows) {
                 int x = st->gx0 + c * st->pitch, y = st->gy0 + (rows - pk) * st->pitch;
                 int t = st->cell / 3 < 2 ? 2 : st->cell / 3;
@@ -460,8 +477,11 @@ int hq_render(struct HQState *st, uint32_t *px)
         if (y1 > st->h) y1 = st->h;
     }
     out.px = px; out.w = st->w; out.h = st->h;
-    for (y = y0; y < y1; y++)
-        memcpy(px + y * st->w + x0, bg.px + y * st->w + x0, (size_t)(x1 - x0) * 4);
+    /* the LED wall redraws every one of its cells, and nothing else in the
+       area changes, so a partial frame needs no background copy */
+    if (full || st->vis_off || st->mode >= 3)
+        for (y = y0; y < y1; y++)
+            memcpy(px + y * st->w + x0, bg.px + y * st->w + x0, (size_t)(x1 - x0) * 4);
     if (!st->vis_off) {
         /* shapes are clipped to the buffer, not to the region: anything that
            lands outside it is never sent and is wiped by the next full frame */

@@ -116,6 +116,7 @@ change. If it still takes too much CPU:
 | ★ / `F` | Add or remove the current item from favourites |
 | Bars / `M` | Next visualiser (21 in all) |
 | Seek bar | Click or drag to jump within a local file |
+| Click the visualiser | Next visualiser (Shift-click: previous) |
 | Dots / `T` | Colour theme |
 | ♪ / `P` | Open the playlist window |
 | ↑ ↓ / `+` `-` | Volume |
