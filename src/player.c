@@ -20,6 +20,7 @@
 #include "source.h"
 #include "mad.h"
 #include "ppcdecoder.h"
+#include "mhi.h"
 
 /* ---- minimal ahi.device definitions (from AHI's devices/ahi.h) ---- */
 #define AHI_DEVNAME      "ahi.device"
@@ -75,6 +76,8 @@ struct Player {
     char                 url[AW_URL];
     int                  next_cmd;
     int                  seek_pm;
+    struct Library      *mhi_base;   /* the MHI driver, while open */
+    char                 mhi_path[256];
 };
 
 static struct PlayerShared *g_ps;
@@ -323,6 +326,203 @@ static int do_seek(struct Player *pl)
     return 1;
 }
 
+/* ---- MHI hardware decoding -------------------------------------------- */
+
+#define MHI_NBUF   8
+#define MHI_BUFSZ  16384
+
+/* opens the MHI driver chosen in the settings (kept open between tracks) */
+static BOOL want_mhi(struct Player *pl)
+{
+#ifdef AW_HAVE_MHI
+    char path[256];
+    ObtainSemaphore(&pl->ps->lock);
+    aw_strlcpy(path, pl->ps->mhi_driver, sizeof(path));
+    ReleaseSemaphore(&pl->ps->lock);
+    if (pl->ps->decoder_pref != DEC_MHI || !path[0]) return FALSE;
+    if (pl->mhi_base && strcmp(path, pl->mhi_path) == 0) return TRUE;
+    if (pl->mhi_base) { CloseLibrary(pl->mhi_base); pl->mhi_base = NULL; }
+    pl->mhi_base = OpenLibrary((STRPTR)path, 0);
+    if (!pl->mhi_base && !strchr(path, ':') && !strchr(path, '/')) {
+        /* a bare name: look in LIBS:MHI/ like the other MHI players */
+        char full[300] = "LIBS:MHI/";
+        strncat(full, path, sizeof(full) - 10);
+        pl->mhi_base = OpenLibrary((STRPTR)full, 0);
+    }
+    aw_strlcpy(pl->mhi_path, path, sizeof(pl->mhi_path));
+    return pl->mhi_base != NULL;
+#else
+    (void)pl;
+    return FALSE;
+#endif
+}
+
+/* reads up to MHI_BUFSZ bytes; 0 at the end, SRC_INTR / SRC_ERR as src_read */
+static LONG mhi_fill(struct Player *pl, UBYTE *buf)
+{
+    LONG got = 0;
+    while (got < MHI_BUFSZ) {
+        LONG n = src_read(&pl->src, buf + got, MHI_BUFSZ - got, CMD_SIGS);
+        if (n < 0) return got ? got : n;
+        if (n == 0) break;
+        got += n;
+        update_info(pl);
+        if (pl->src.is_net && got >= MHI_BUFSZ / 2) break;   /* don't sit on a slow stream */
+    }
+    return got;
+}
+
+/* Plays the open source through the MHI driver. The driver decodes and
+   plays on its own hardware, so no audio reaches AmiWave: the visualiser
+   shows an animation instead of the music's spectrum. */
+static int run_mhi(struct Player *pl, int *finished, int *failed)
+{
+    struct PlayerShared *ps = pl->ps;
+    struct Library *b = pl->mhi_base;
+    UBYTE *bufs[MHI_NBUF];
+    LONG sizes[MHI_NBUF];
+    int inq[MHI_NBUF];
+    int i, queued = 0, eof = 0, result = PC_NONE, last_vol = -1, started = 0;
+    unsigned long long done = 0;         /* audio bytes played (returned by the driver) */
+    ULONG base_ms = 0;
+    BYTE sig;
+    APTR h;
+
+    *finished = 0;
+    *failed = 0;
+    for (i = 0; i < MHI_NBUF; i++) { bufs[i] = AllocVec(MHI_BUFSZ, MEMF_PUBLIC); inq[i] = 0; sizes[i] = 0; }
+    sig = AllocSignal(-1);
+    h = (sig >= 0) ? mhi_alloc_decoder(b, FindTask(NULL), 1UL << sig) : NULL;
+    for (i = 0; i < MHI_NBUF; i++) if (!bufs[i]) break;
+    if (!h || i < MHI_NBUF) {
+        if (h) mhi_free_decoder(b, h);
+        if (sig >= 0) FreeSignal(sig);
+        for (i = 0; i < MHI_NBUF; i++) if (bufs[i]) FreeVec(bufs[i]);
+        *failed = 1;
+        return PC_NONE;
+    }
+
+    ObtainSemaphore(&ps->lock);
+    aw_strlcpy(ps->decoder, "MHI", sizeof(ps->decoder));
+    ReleaseSemaphore(&ps->lock);
+
+    for (;;) {
+        ULONG sigs;
+        int c;
+
+        /* keep every free buffer filled and queued */
+        for (i = 0; i < MHI_NBUF && !eof; i++) {
+            LONG n;
+            if (inq[i] || !bufs[i]) continue;
+            n = mhi_fill(pl, bufs[i]);
+            if (n == SRC_INTR) break;
+            if (n == SRC_ERR) {
+                set_state(pl, PS_ERROR, pl->src.error);
+                result = PC_NONE;
+                goto out;
+            }
+            if (n == 0) { eof = 1; break; }
+            if (!started && !ps->samplerate) {
+                /* the decoder tells us nothing about the stream: read its first frame */
+                struct Mp3Info mi;
+                if (mp3_info(&mi, bufs[i], n, n)) {
+                    ObtainSemaphore(&ps->lock);
+                    ps->samplerate = mi.samplerate;
+                    if (!ps->bitrate) ps->bitrate = mi.bitrate / 1000;
+                    ReleaseSemaphore(&ps->lock);
+                }
+            }
+            sizes[i] = n;
+            if (mhi_queue_buffer(b, h, bufs[i], n)) { inq[i] = 1; queued++; }
+        }
+        if (!started && (queued >= MHI_NBUF / 2 || eof)) {
+            mhi_play(b, h);
+            set_state(pl, PS_PLAYING, NULL);
+            started = 1;
+        }
+        if (ps->volume != last_vol) {
+            last_vol = ps->volume;
+            mhi_set_param(b, h, MHIP_VOLUME, (ULONG)last_vol * 100 / 64);
+        }
+
+        /* buffers the driver has finished with */
+        {
+            APTR e;
+            while ((e = mhi_get_empty(b, h)) != NULL)
+                for (i = 0; i < MHI_NBUF; i++)
+                    if (bufs[i] == e && inq[i]) { inq[i] = 0; queued--; done += sizes[i]; }
+        }
+        /* elapsed time from the bytes played */
+        {
+            ULONG ms;
+            if (pl->src.seekable && pl->src.mi.bytes)
+                ms = base_ms + (ULONG)(done * pl->src.mi.duration_ms / pl->src.mi.bytes);
+            else
+                ms = base_ms + (ULONG)(ps->bitrate ? done * 8 / ps->bitrate : 0);
+            if (ms / 1000 != ps->elapsed) {
+                ObtainSemaphore(&ps->lock);
+                ps->elapsed = ms / 1000;
+                ReleaseSemaphore(&ps->lock);
+                notify(pl);
+            }
+        }
+        if (started) {
+            ULONG st = mhi_get_status(b, h);
+            if (st == MHIF_OUT_OF_DATA || st == MHIF_STOPPED) {
+                if (eof && queued == 0) { *finished = 1; break; }
+                if (eof && st == MHIF_STOPPED) { *finished = 1; break; }
+                if (queued) mhi_play(b, h);          /* ran dry: carry on */
+            }
+        }
+
+        if (eof) {
+            /* the last buffers are playing: not every driver signals the end */
+            Delay(5);
+            sigs = SetSignal(0, 0) & CMD_SIGS;
+        } else
+            sigs = (SetSignal(0, 0) & CMD_SIGS) ? CMD_SIGS : Wait(CMD_SIGS | (1UL << sig));
+        if (!(sigs & CMD_SIGS)) continue;
+        c = take_cmd(pl);
+        if (c == PC_NONE || c == PC_RESUME) continue;
+        if (c == PC_PAUSE) {
+            if (pl->src.is_net) { result = PC_NONE; break; }   /* live: stop */
+            mhi_pause(b, h);
+            set_state(pl, PS_PAUSED, NULL);
+            do {
+                Wait(CMD_SIGS);
+                c = take_cmd(pl);
+            } while (c == PC_NONE);
+            if (c == PC_RESUME || c == PC_PAUSE) {
+                mhi_play(b, h);
+                set_state(pl, PS_PLAYING, NULL);
+                continue;
+            }
+            /* a seek or another command while paused: handled below */
+        }
+        if (c == PC_SEEK) {
+            if (pl->src.seekable && src_seek(&pl->src, pl->seek_pm) == 0) {
+                mhi_stop(b, h);                       /* the driver forgets every buffer */
+                for (i = 0; i < MHI_NBUF; i++) inq[i] = 0;
+                queued = 0;
+                eof = 0;
+                done = 0;
+                base_ms = (ULONG)((unsigned long long)pl->src.mi.duration_ms * pl->seek_pm / 1000);
+                started = 0;
+            }
+            continue;
+        }
+        result = (c == PC_STOP) ? PC_NONE : c;
+        break;
+    }
+
+out:
+    mhi_stop(b, h);
+    mhi_free_decoder(b, h);
+    FreeSignal(sig);
+    for (i = 0; i < MHI_NBUF; i++) if (bufs[i]) FreeVec(bufs[i]);
+    return result;
+}
+
 /* ---- PowerPC decoding ------------------------------------------------ */
 
 /* Should this track be decoded on the PPC? Loads the module on first use. */
@@ -448,7 +648,7 @@ static int play(struct Player *pl)
     ps->is_stream = (strncmp(pl->url, "http", 4) == 0);
     ReleaseSemaphore(&ps->lock);
 
-    if (!pl->ahi_open) {
+    if (!pl->ahi_open && ps->decoder_pref != DEC_MHI) {
         set_state(pl, PS_ERROR, "ahi.device not found - please install AHI");
         return PC_NONE;
     }
@@ -508,6 +708,32 @@ static int play(struct Player *pl)
     pl->played = 0;
     pl->played_rate = 0;
     pl->rate = 0;
+
+    if (ps->decoder_pref == DEC_MHI) {
+        if (want_mhi(pl)) {
+            int failed = 0;
+            result = run_mhi(pl, &finished, &failed);
+            if (!failed) {
+                ObtainSemaphore(&ps->lock);
+                ps->state = PS_STOPPED;
+                ps->message[0] = 0;
+                ps->finished = finished;
+                ReleaseSemaphore(&ps->lock);
+                notify(pl);
+                src_close(&pl->src);
+                return result;
+            }
+        }
+        /* no driver (or it refused): software decoding, if AHI is there */
+        if (!pl->ahi_open) {
+            set_state(pl, PS_ERROR, "MHI driver didn't open, and no AHI");
+            src_close(&pl->src);
+            return PC_NONE;
+        }
+        ObtainSemaphore(&ps->lock);
+        aw_strlcpy(ps->message, "MHI driver didn't open", AW_STR);
+        ReleaseSemaphore(&ps->lock);
+    }
 
     if (want_ppc(pl)) {
         int failed = 0;
@@ -666,6 +892,7 @@ static void player_entry(void)
         ahi_stop(pl);
         ahi_close(pl);
         if (pl->ppc) ppcdec_close(pl->ppc);
+        if (pl->mhi_base) CloseLibrary(pl->mhi_base);
         src_net_cleanup();
     }
     if (pl) {

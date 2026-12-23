@@ -23,6 +23,8 @@
 
 #include <proto/exec.h>
 #include <proto/dos.h>
+#include <libraries/asl.h>
+#include <proto/asl.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
 #include <proto/diskfont.h>
@@ -151,6 +153,11 @@ struct CyberGfxIFace *ICyberGfx = NULL;
 #define ONLY_PPC NM_ITEMDISABLED
 #else
 #define ONLY_PPC 0
+#endif
+#ifdef __mc68000__
+#define ONLY_68K 0               /* MHI drivers are 68k libraries */
+#else
+#define ONLY_68K NM_ITEMDISABLED
 #endif
 #ifdef AW_NO_DSP
 #define ONLY_DSP NM_ITEMDISABLED
@@ -970,10 +977,16 @@ static void build_texts(const char **title, const char **artist, char *status)
         if (disp_state == PS_PAUSED) strcat(status, "   PAUSED");
     }
     if (decoder_note > 0) {
-        static const char *names[] = { "Decoder: Auto", "Decoder: 68k", "Decoder: PowerPC" };
+        static const char *names[] = { "Decoder: Auto", "Decoder: 68k", "Decoder: PowerPC", "Decoder: MHI " };
         if (status[0]) strcat(status, "   ");
         if (dsp_note[0]) strcat(status, dsp_note);
-        else strcat(status, names[app.decoder]);
+        else {
+            strcat(status, names[app.decoder]);
+            if (app.decoder == DEC_MHI) {
+                const char *f = FilePart((STRPTR)app.ps.mhi_driver);
+                strncat(status, f, 60);
+            }
+        }
     } else
         dsp_note[0] = 0;
     if (dspvis_active() && (disp_state == PS_PLAYING || disp_state == PS_PAUSED)) {
@@ -1237,7 +1250,26 @@ static void update_vis_levels(void)
     struct PlayerShared *ps = &app.ps;
     int i;
 
-    if (disp_state == PS_PLAYING) {
+    if (disp_state == PS_PLAYING && strcmp(disp_decoder, "MHI") == 0) {
+        /* an MHI decoder plays on its own hardware and gives us no samples:
+           show a lively made-up spectrum instead (said so in the README) */
+        static ULONG seed = 1;
+        static int amp[12], drift;
+        int k;
+        drift++;
+        for (k = 0; k < 12; k++) {
+            seed = seed * 1103515245UL + 12345UL;
+            amp[k] += ((int)((seed >> 16) % 2001) - 1000) / 4 - amp[k] / 6;
+            if (amp[k] < 0) amp[k] = -amp[k] / 2;
+        }
+        for (i = 0; i < VIS_SAMPLES; i++) {
+            long v = 0;
+            for (k = 0; k < 12; k++)
+                v += (long)aw_sin_q15[(i * (2 + k * k * 7 / 10) + drift * (k + 1) * 7) & 255] * (amp[k] + 300 - k * 20) / 4000;
+            vis_window[i] = v > 32767 ? 32767 : v < -32767 ? -32767 : (WORD)v;
+        }
+        vis_update_spectrum(&vis, vis_window);
+    } else if (disp_state == PS_PLAYING) {
         int idx = ps->vis_idx;
         ULONG frames = ps->vis_frames[idx], off;
         ULONG step = (disp_rate ? disp_rate : 44100) / 25;
@@ -1436,6 +1468,51 @@ static void set_decoder(int dec)
     sync_menus();
 }
 
+/* ASL requester for the MHI driver, starting in LIBS:MHI/ */
+static BOOL choose_mhi_driver(void)
+{
+#ifdef __mc68000__
+    struct FileRequester *fr;
+    BOOL ok = FALSE;
+    char drawer[256] = "LIBS:MHI", file[108] = "";
+    if (app.ps.mhi_driver[0]) {
+        const char *f = FilePart((STRPTR)app.ps.mhi_driver);
+        LONG n = f - app.ps.mhi_driver;
+        aw_strlcpy(file, f, sizeof(file));
+        if (n > 0) {
+            if (n > (LONG)sizeof(drawer) - 1) n = sizeof(drawer) - 1;
+            memcpy(drawer, app.ps.mhi_driver, n);
+            drawer[n] = 0;
+        }
+    }
+    fr = AllocAslRequestTags(ASL_FileRequest,
+                             ASLFR_TitleText, AWT "Choose the MHI driver",
+                             ASLFR_InitialDrawer, AWT drawer,
+                             ASLFR_InitialFile, AWT file,
+                             ASLFR_InitialPattern, AWT "mhi#?.library",
+                             ASLFR_DoPatterns, TRUE,
+                             ASLFR_RejectIcons, TRUE,
+                             ASLFR_Window, AWT app.win,
+                             ASLFR_SleepWindow, TRUE,
+                             TAG_DONE);
+    if (!fr) return FALSE;
+    if (AslRequest(fr, NULL) && fr->fr_File && fr->fr_File[0]) {
+        char path[256];
+        aw_strlcpy(path, (char *)fr->fr_Drawer, sizeof(path));
+        if (AddPart((STRPTR)path, fr->fr_File, sizeof(path))) {
+            ObtainSemaphore(&app.ps.lock);
+            aw_strlcpy(app.ps.mhi_driver, path, sizeof(app.ps.mhi_driver));
+            ReleaseSemaphore(&app.ps.lock);
+            ok = TRUE;
+        }
+    }
+    FreeAslRequest(fr);
+    return ok;
+#else
+    return FALSE;
+#endif
+}
+
 static void set_dspvis(int on)
 {
     app.dspvis = on;
@@ -1525,7 +1602,7 @@ static void set_mode(int m)
 enum {
     MI_ABOUT = 1, MI_PLAYLIST, MI_ADDFILES, MI_QUIT,
     MI_PLAYPAUSE, MI_STOP, MI_NEXT, MI_PREV, MI_FAV, MI_VOLUP, MI_VOLDOWN,
-    MI_DEC_AUTO, MI_DEC_68K, MI_DEC_PPC,
+    MI_DEC_AUTO, MI_DEC_68K, MI_DEC_PPC, MI_DEC_MHI, MI_MHI_DRIVER,
     MI_DSPVIS,
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
@@ -1556,10 +1633,12 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Volume down",        (STRPTR)"-", 0, 0, (APTR)MI_VOLDOWN },
 
     { NM_TITLE, (STRPTR)"Settings",             0, 0, 0, 0 },
-    {  NM_ITEM, (STRPTR)"MP3 decoder",          0, ONLY_PPC, 0, 0 },
-    {   NM_SUB, (STRPTR)"Auto",                 0, CHECKIT, MX(3, 0), (APTR)MI_DEC_AUTO },
-    {   NM_SUB, (STRPTR)"68k",                  0, CHECKIT, MX(3, 1), (APTR)MI_DEC_68K },
-    {   NM_SUB, (STRPTR)"PowerPC (WarpOS)",     0, CHECKIT, MX(3, 2), (APTR)MI_DEC_PPC },
+    {  NM_ITEM, (STRPTR)"MP3 decoder",          0, ONLY_68K, 0, 0 },
+    {   NM_SUB, (STRPTR)"Auto",                 0, CHECKIT, MX(4, 0), (APTR)MI_DEC_AUTO },
+    {   NM_SUB, (STRPTR)"68k",                  0, CHECKIT, MX(4, 1), (APTR)MI_DEC_68K },
+    {   NM_SUB, (STRPTR)"PowerPC (WarpOS)",     0, CHECKIT | ONLY_PPC, MX(4, 2), (APTR)MI_DEC_PPC },
+    {   NM_SUB, (STRPTR)"MHI hardware decoder", 0, CHECKIT, MX(4, 3), (APTR)MI_DEC_MHI },
+    {  NM_ITEM, (STRPTR)"MHI driver...",        0, ONLY_68K, 0, (APTR)MI_MHI_DRIVER },
     {  NM_ITEM, (STRPTR)"DSP3210 visualiser", (STRPTR)"V", CHECKIT | MENUTOGGLE | ONLY_DSP, 0, (APTR)MI_DSPVIS },
     {  NM_ITEM, NM_BARLABEL,                      0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Visualiser",           0, 0, 0, 0 },
@@ -1728,6 +1807,13 @@ static void menu_pick(UWORD code)
         case MI_DEC_AUTO:   set_decoder(DEC_AUTO); break;
         case MI_DEC_68K:    set_decoder(DEC_68K); break;
         case MI_DEC_PPC:    set_decoder(DEC_PPC); break;
+        case MI_DEC_MHI:
+            if (!app.ps.mhi_driver[0]) choose_mhi_driver();
+            set_decoder(app.ps.mhi_driver[0] ? DEC_MHI : app.decoder);
+            break;
+        case MI_MHI_DRIVER:
+            if (choose_mhi_driver()) set_decoder(DEC_MHI);
+            break;
         case MI_DSPVIS:     set_dspvis((it->Flags & CHECKED) ? 1 : 0); break;
         case MI_MODE_SPECTRUM: case MI_MODE_MIRROR: case MI_MODE_SCOPE:
             set_mode((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_MODE_SPECTRUM); break;
@@ -1913,7 +1999,7 @@ static WORD pref_x = -1, pref_y = -1, pref_w = 480, pref_h = 250;
 static void load_prefs(void)
 {
     BPTR fh = Open((STRPTR)PREFS_FILE, MODE_OLDFILE);
-    char line[128];
+    char line[320];
     if (!fh) return;
     if (FGets(fh, (STRPTR)line, sizeof(line))) {
         int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 250, dec = 0, dv = 1, ws = 0, hq = 1, vo = 0, sf = 0, ti = 0, pg = 1;
@@ -1933,6 +2019,11 @@ static void load_prefs(void)
             if (w >= 280 && h >= 130) { pref_w = w; pref_h = h; }
         }
     }
+    if (FGets(fh, (STRPTR)line, sizeof(line))) {
+        LONG n = strlen(line);
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
+        if (strncmp(line, "mhi=", 4) == 0) aw_strlcpy(app.ps.mhi_driver, line + 4, sizeof(app.ps.mhi_driver));
+    }
     Close(fh);
 }
 
@@ -1945,6 +2036,9 @@ static void save_prefs(void)
             app.win ? app.win->LeftEdge : -1, app.win ? app.win->TopEdge : -1,
             app.win ? CW : 480, app.win ? CH : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps, app.timings, app.ppcgfx);
     FPuts(fh, (STRPTR)line);
+    FPuts(fh, (STRPTR)"mhi=");
+    FPuts(fh, (STRPTR)app.ps.mhi_driver);
+    FPuts(fh, (STRPTR)"\n");
     Close(fh);
 }
 

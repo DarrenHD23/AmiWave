@@ -20,6 +20,7 @@ enum {
     DEC_AUTO = 0,               /* PowerPC if WarpOS is there, else 68k  */
     DEC_68K,
     DEC_PPC,
+    DEC_MHI,                    /* an MHI hardware decoder (mhi_driver)  */
     NDECODERS
 };
 
@@ -57,6 +58,7 @@ struct PlayerShared {
     int  cmd_seek;              /* permille, with PC_SEEK                 */
     volatile int volume;        /* 0..64, read by the player directly     */
     volatile int decoder_pref;  /* DEC_..., used from the next track on   */
+    char mhi_driver[256];       /* path of the MHI library, under lock    */
 
     /* player -> GUI (under lock) */
     int   state;

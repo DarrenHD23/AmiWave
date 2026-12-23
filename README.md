@@ -63,6 +63,25 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
   keep `AmiWave.ppc` next to AmiWave and the MP3 decoding moves to the
   PowerPC automatically, leaving the 68k free for networking and the display.
 
+## MHI hardware decoders
+
+On 68k Amigas (classic, Vampire and Emu68 builds) AmiWave can hand the MP3
+data to an **MHI** driver, which decodes it in hardware and plays it on its
+own output: for example `mhiz3660.library` for the Z3660, or the Prisma
+Megamix's driver.
+
+- **Settings ▸ MHI driver...** opens a file requester in `LIBS:MHI/`; pick
+  the driver. AmiWave remembers it.
+- **Settings ▸ MP3 decoder ▸ MHI hardware decoder** switches to it (choosing a
+  driver also does). It takes effect from the next track.
+- Files and radio both work; seeking works in files. Volume is passed on to
+  the driver.
+- The status line says `MHI`. If the driver can't be opened, AmiWave says so
+  and decodes in software instead.
+- An MHI decoder plays straight out of its own hardware and gives programs no
+  audio back, so the visualiser can't follow the music: while MHI is playing
+  it shows a made-up, music-like animation instead.
+
 ## Requirements
 
 - AmigaOS 3.0 or later, 68020 or better. A 68040 / 68060, PiStorm or Vampire
@@ -84,7 +103,8 @@ Hold the right mouse button over the AmiWave window:
 
 - **Project**: About AmiWave, Playlist, Add files, Quit
 - **Playback**: Play/Pause, Stop, Next, Previous, Favourite, Volume up/down
-- **Settings**: MP3 decoder (Auto / 68k / PowerPC), DSP3210 visualiser,
+- **Settings**: MP3 decoder (Auto / 68k / PowerPC / MHI hardware decoder),
+  MHI driver..., DSP3210 visualiser,
   Visualiser (Off, 3 LED wall modes and the 18 Battery Buddy styles), Colours (Sunset / Ocean / Fire / Amiga),
   Window (AmiWave style / Standard window), Graphics (Smooth true colour /
   Classic, fewer colours), Frame rate (25 / 12 per second), Draw on the PowerPC, Show timings
