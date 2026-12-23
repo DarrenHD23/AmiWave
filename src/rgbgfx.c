@@ -69,21 +69,62 @@ static inline int cov(long d)
 
 /* ---- shapes -------------------------------------------------------- */
 
+/* fills x0..x1 of row y at full coverage: the fast path for shape interiors */
+static void span(struct RBuf *b, int y, int x0, int x1, rgb_t c, int a)
+{
+    uint32_t *p;
+    unsigned a1, ia, cr, cg, cb;
+    if ((unsigned)y >= (unsigned)b->h || a <= 0) return;
+    if (x0 < 0) x0 = 0;
+    if (x1 >= b->w) x1 = b->w - 1;
+    if (x1 < x0) return;
+    p = b->px + y * b->w;
+    if (a >= 255) {
+        uint32_t v = 0xff000000UL | c;
+        for (; x0 <= x1; x0++) p[x0] = v;
+        return;
+    }
+    a1 = a + (a >> 7);
+    ia = 256 - a1;
+    cr = ((c >> 16) & 255) * a1; cg = ((c >> 8) & 255) * a1; cb = (c & 255) * a1;
+    for (; x0 <= x1; x0++) {
+        uint32_t d = p[x0];
+        p[x0] = ((((d >> 24) * ia >> 8) + a) << 24)
+              | (((((d >> 16) & 255) * ia + cr) >> 8) << 16)
+              | (((((d >> 8) & 255) * ia + cg) >> 8) << 8)
+              | ((((d & 255) * ia + cb) >> 8));
+    }
+}
+
 void rg_disc(struct RBuf *b, int cx, int cy, int r, rgb_t c, int a)
 {
-    int x0 = (cx - r) / FX - 1, x1 = (cx + r) / FX + 1;
     int y0 = (cy - r) / FX - 1, y1 = (cy + r) / FX + 1;
     long rin = r > FX ? r - FX : 0, rout = r + FX;
     long rin2 = rin * rin, rout2 = rout * rout;
     int x, y;
     if (y0 < 0) y0 = 0;
-    if (x0 < 0) x0 = 0;
     if (y1 >= b->h) y1 = b->h - 1;
-    if (x1 >= b->w) x1 = b->w - 1;
     for (y = y0; y <= y1; y++) {
-        long dy = y * FX + FX / 2 - cy;
-        for (x = x0; x <= x1; x++) {
-            long dx = x * FX + FX / 2 - cx, d2 = dx * dx + dy * dy;
+        long dy = y * FX + FX / 2 - cy, dy2 = dy * dy, ho, hi;
+        int xa, xb, ia = 1, ib = 0;
+        if (dy2 >= rout2) continue;
+        ho = (long)isqrt(rout2 - dy2);
+        xa = (cx - ho) / FX - 1; xb = (cx + ho) / FX + 1;
+        if (xa < 0) xa = 0;
+        if (xb >= b->w) xb = b->w - 1;
+        if (dy2 < rin2) {
+            /* pixels whose centres are within rin: fully covered */
+            hi = (long)isqrt(rin2 - dy2);
+            ia = (int)((cx - hi - FX / 2 + FX - 1) / FX);
+            ib = (int)((cx + hi - FX / 2) / FX);
+            if (ia < xa) ia = xa;
+            if (ib > xb) ib = xb;
+            span(b, y, ia, ib, c, a);
+        }
+        for (x = xa; x <= xb; x++) {
+            long dx, d2;
+            if (x >= ia && x <= ib) { x = ib; continue; }
+            dx = x * FX + FX / 2 - cx; d2 = dx * dx + dy2;
             if (d2 >= rout2) continue;
             if (d2 <= rin2) plot(b, x, y, c, a);
             else plot(b, x, y, c, a * cov((long)isqrt(d2) - r) / 255);
@@ -152,11 +193,26 @@ void rg_rrect(struct RBuf *b, int x0f, int y0f, int x1f, int y1f, int rad, rgb_t
     if (y1 >= b->h) y1 = b->h - 1;
     if (x1 >= b->w) x1 = b->w - 1;
     for (y = y0; y <= y1; y++) {
-        long qy = y * FX + FX / 2 - cy;
+        long qy = y * FX + FX / 2 - cy, lim = -1;
+        int ia = 1, ib = 0;
         if (qy < 0) qy = -qy;
         qy -= hy;
+        /* lim: how far |qx| may go with the pixel still fully covered */
+        if (qy <= 0) { if (qy - rad <= -FX) lim = rad - FX; else lim = -FX - 1000000L; }
+        else if (qy <= rad - FX) lim = (long)isqrt((long)(rad - FX) * (rad - FX) - qy * qy);
+        else lim = -FX - 1000000L;
+        if (hx + lim >= 0) {
+            long e = hx + lim;
+            ia = (int)((cx - e - FX / 2 + FX - 1) / FX);
+            ib = (int)((cx + e - FX / 2) / FX);
+            if (ia < x0) ia = x0;
+            if (ib > x1) ib = x1;
+            span(b, y, ia, ib, c, a);
+        }
         for (x = x0; x <= x1; x++) {
-            long qx = x * FX + FX / 2 - cx, d;
+            long qx, d;
+            if (x >= ia && x <= ib) { x = ib; continue; }
+            qx = x * FX + FX / 2 - cx;
             if (qx < 0) qx = -qx;
             qx -= hx;
             if (qx <= 0 && qy <= 0) d = (qx > qy ? qx : qy) - rad;
@@ -225,6 +281,31 @@ void rg_over(struct RBuf *dst, const struct RBuf *src, const short *row_x0, cons
         int xa = row_x0 ? row_x0[y] : 0, xb = row_x1 ? row_x1[y] : src->w - 1;
         const uint32_t *s = src->px + y * src->w;
         uint32_t *d = dst->px + y * dst->w;
+        for (x = xa; x <= xb; x++) {
+            uint32_t sv = s[x], dv;
+            unsigned a = sv >> 24, ia;
+            if (!a) continue;
+            if (a == 255) { d[x] = sv; continue; }
+            ia = 256 - (a + (a >> 7));
+            dv = d[x];
+            d[x] = 0xff000000UL
+                 | ((((sv >> 16) & 255) + (((dv >> 16) & 255) * ia >> 8)) << 16)
+                 | ((((sv >> 8) & 255) + (((dv >> 8) & 255) * ia >> 8)) << 8)
+                 | (((sv & 255) + ((dv & 255) * ia >> 8)));
+        }
+    }
+}
+
+void rg_over_rect(struct RBuf *dst, const struct RBuf *src, const short *row_x0, const short *row_x1,
+                  int rx0, int ry0, int rx1, int ry1)
+{
+    int x, y;
+    for (y = ry0; y < ry1 && y < dst->h && y < src->h; y++) {
+        int xa = row_x0 ? row_x0[y] : 0, xb = row_x1 ? row_x1[y] : src->w - 1;
+        const uint32_t *s = src->px + y * src->w;
+        uint32_t *d = dst->px + y * dst->w;
+        if (xa < rx0) xa = rx0;
+        if (xb > rx1 - 1) xb = rx1 - 1;
         for (x = xa; x <= xb; x++) {
             uint32_t sv = s[x], dv;
             unsigned a = sv >> 24, ia;

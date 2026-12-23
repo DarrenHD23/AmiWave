@@ -31,6 +31,9 @@ void rg_rrect(struct RBuf *b, int x0, int y0, int x1, int y1, int rad, rgb_t c, 
 void rg_poly(struct RBuf *b, const int *pts, int n, rgb_t c, int a);
 
 /* the composite of a premultiplied overlay over an opaque buffer */
+/* the same, only inside the rectangle rx0..rx1-1, ry0..ry1-1 */
+void rg_over_rect(struct RBuf *dst, const struct RBuf *src, const short *row_x0, const short *row_x1,
+                  int rx0, int ry0, int rx1, int ry1);
 void rg_over(struct RBuf *dst, const struct RBuf *src, const short *row_x0, const short *row_x1);
 
 /* text: a font at a pixel size (the em height) */

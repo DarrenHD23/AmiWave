@@ -22,6 +22,7 @@ static unsigned char *cellmask;
 static int cell_key;
 static struct RFont *f_small_viz;
 static int fpx_viz;
+static int last_pb_pos = -100;
 
 static const rgb_t WHITE = RGB(255, 250, 246);
 static const rgb_t BLACK = RGB(6, 4, 14);
@@ -44,6 +45,7 @@ static int alloc_buf(struct RBuf *b, int w, int h)
 
 void hq_free(void)
 {
+    last_pb_pos = -100;
     free(bg.px); bg.px = NULL; bg.w = bg.h = 0;
     free(ov.px); ov.px = NULL; ov.w = ov.h = 0;
     free(ov_x0); free(ov_x1); ov_x0 = ov_x1 = NULL;
@@ -140,11 +142,12 @@ static void led(struct RBuf *b, const struct HQState *st, int col, int row, rgb_
             if ((unsigned)x >= (unsigned)b->w || !a) continue;
             if (a == 255) { p[x] = 0xff000000UL | c; continue; }
             d = p[x];
-            ia = 255 - a;
+            a += a >> 7;                       /* 0..256: shifts instead of divides */
+            ia = 256 - a;
             p[x] = 0xff000000UL
-                 | (((((d >> 16) & 255) * ia + ((c >> 16) & 255) * a) / 255) << 16)
-                 | (((((d >> 8) & 255) * ia + ((c >> 8) & 255) * a) / 255) << 8)
-                 | ((((d & 255) * ia + (c & 255) * a) / 255));
+                 | (((((d >> 16) & 255) * ia + ((c >> 16) & 255) * a) >> 8) << 16)
+                 | (((((d >> 8) & 255) * ia + ((c >> 8) & 255) * a) >> 8) << 8)
+                 | ((((d & 255) * ia + (c & 255) * a) >> 8));
         }
     }
 }
@@ -411,11 +414,11 @@ static void build_overlay(const struct HQState *st)
     }
 }
 
-int hq_render(const struct HQState *st, uint32_t *px)
+int hq_render(struct HQState *st, uint32_t *px)
 {
     struct RBuf out;
     unsigned long key;
-    int bl = st->borderless;
+    int bl = st->borderless, full = st->force_full, x0, y0, x1, y1, y;
 
     if (!alloc_buf(&bg, st->w, st->h) || !alloc_buf(&ov, st->w, st->h)) { hq_free(); return 0; }
     if (bg_key_w != st->w || bg_key_h != st->h || bg_key_theme != (const void *)st->bg ||
@@ -427,6 +430,7 @@ int hq_render(const struct HQState *st, uint32_t *px)
         ov_x0 = malloc(st->h * sizeof(short));
         ov_x1 = malloc(st->h * sizeof(short));
         if (!ov_x0 || !ov_x1) { hq_free(); return 0; }
+        full = 1;
     }
     if (cell_key != st->cell) build_cellmask(st->cell);
     key = overlay_key(st);
@@ -434,13 +438,32 @@ int hq_render(const struct HQState *st, uint32_t *px)
         build_overlay(st);
         ov_key = key;
         ov_valid = 1;
+        full = 1;
     }
+    if (st->pb_pos != last_pb_pos) { last_pb_pos = st->pb_pos; full = 1; }
+
+    if (full) { x0 = 0; y0 = 0; x1 = st->w; y1 = st->h; }
+    else if (st->vis_off) { st->dirty_w = st->dirty_h = 0; return 1; }
+    else {
+        x0 = st->dyn_x; y0 = st->dyn_y; x1 = st->dyn_x + st->dyn_w; y1 = st->dyn_y + st->dyn_h;
+        if (x0 < 0) x0 = 0;
+        if (y0 < 0) y0 = 0;
+        if (x1 > st->w) x1 = st->w;
+        if (y1 > st->h) y1 = st->h;
+    }
+    if (x1 <= x0 || y1 <= y0) { st->dirty_w = st->dirty_h = 0; return 1; }
 
     out.px = px; out.w = st->w; out.h = st->h;
-    memcpy(px, bg.px, (size_t)st->w * st->h * 4);
-    if (st->mode >= 3 && st->viz) draw_viz(&out, st);
-    else draw_leds(&out, st);
-    draw_progress(&out, st);
-    rg_over(&out, &ov, ov_x0, ov_x1);
+    for (y = y0; y < y1; y++)
+        memcpy(px + y * st->w + x0, bg.px + y * st->w + x0, (size_t)(x1 - x0) * 4);
+    if (!st->vis_off) {
+        /* shapes are clipped to the buffer, not to the region: anything that
+           lands outside it is never sent and is wiped by the next full frame */
+        if (st->mode >= 3 && st->viz) draw_viz(&out, st);
+        else draw_leds(&out, st);
+    }
+    if (full) draw_progress(&out, st);
+    rg_over_rect(&out, &ov, ov_x0, ov_x1, x0, y0, x1, y1);
+    st->dirty_x = x0; st->dirty_y = y0; st->dirty_w = x1 - x0; st->dirty_h = y1 - y0;
     return 1;
 }

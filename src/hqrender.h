@@ -31,6 +31,12 @@ struct HQState {
     /* progress bar: pos 0..1000, -1 none, -2 live stream */
     int pb_x0, pb_x1, pb_y, pb_t, pb_pos;
 
+    int vis_off;                    /* draw no visualiser                  */
+    /* in: the part that changes every frame; force_full redraws everything */
+    int dyn_x, dyn_y, dyn_w, dyn_h, force_full;
+    /* out: the rectangle that was redrawn (w = 0: nothing changed)        */
+    int dirty_x, dirty_y, dirty_w, dirty_h;
+
     const char *title, *artist, *status;
     int artist_is_error;
     int text_x, title_y, artist_y, status_y, text_maxw, artist_maxw, status_maxw;
@@ -43,7 +49,7 @@ struct HQState {
 };
 
 /* Renders into px (w*h, 0xAARRGGBB). Returns 0 if out of memory. */
-int  hq_render(const struct HQState *st, uint32_t *px);
+int  hq_render(struct HQState *st, uint32_t *px);
 void hq_free(void);
 
 #endif

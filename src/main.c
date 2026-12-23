@@ -111,6 +111,7 @@ static struct {
     WORD size_x, size_y;     /* resize handle area (from here to corner) */
     WORD vx, vy, vw, vh;     /* Battery Buddy visualiser area */
     WORD pb_x0, pb_x1, pb_y, pb_t;   /* progress bar */
+    WORD status_y;                   /* top of the status line */
 } lay;
 
 static struct Viz viz;
@@ -155,10 +156,11 @@ struct CyberGfxIFace *ICyberGfx = NULL;
 #endif
 static BOOL hq_active;
 static uint32_t *hq_fb;
+static int hq_force_full = 1;   /* next HQ frame: redraw the whole window */
 static LONG hq_fb_size;
 static BOOL reopen_pending;
 static char wintitle[AW_STR + 16];
-static ULONG last_vis_seq, ticks_since_vis;
+static ULONG last_vis_seq, ticks_since_vis, tick_count;
 static short vis_window[VIS_SAMPLES];
 
 static struct MsgPort *timerport;
@@ -329,10 +331,10 @@ static void do_layout(void)
     lay.gx0 = w * 5 / 100;
     lay.gx1 = w - w * 5 / 100;
     lay.gy0 = h * 16 / 100;
-    lay.gy1 = h * 83 / 100;
+    lay.gy1 = h * 62 / 100;
     gh = lay.gy1 - lay.gy0;
     gw = lay.gx1 - lay.gx0;
-    lay.pitch = gh / 13;
+    lay.pitch = gh / 11;
     if (lay.pitch < 4) lay.pitch = 4;
     lay.rows = gh / lay.pitch;
     lay.cols = gw / lay.pitch;
@@ -347,12 +349,13 @@ static void do_layout(void)
 
     s = h;
     lay.btn[B_CLOSE].cx = w - s * 12 / 100;  lay.btn[B_CLOSE].cy = s * 12 / 100;  lay.btn[B_CLOSE].r = s * 8 / 100;
-    lay.btn[B_PREV].cx = w * 29 / 100;       lay.btn[B_PREV].cy = s * 60 / 100;   lay.btn[B_PREV].r = s * 18 / 100;
-    lay.btn[B_PLAY].cx = w * 50 / 100;       lay.btn[B_PLAY].cy = s * 60 / 100;   lay.btn[B_PLAY].r = s * 18 / 100;
-    lay.btn[B_NEXT].cx = w * 71 / 100;       lay.btn[B_NEXT].cy = s * 60 / 100;   lay.btn[B_NEXT].r = s * 18 / 100;
+    /* transport row along the bottom, below the status line */
+    lay.btn[B_PREV].cx = w / 2 - s * 24 / 100; lay.btn[B_PREV].cy = s * 87 / 100; lay.btn[B_PREV].r = s * 9 / 100;
+    lay.btn[B_PLAY].cx = w / 2;                lay.btn[B_PLAY].cy = s * 87 / 100; lay.btn[B_PLAY].r = s * 9 / 100;
+    lay.btn[B_NEXT].cx = w / 2 + s * 24 / 100; lay.btn[B_NEXT].cy = s * 87 / 100; lay.btn[B_NEXT].r = s * 9 / 100;
     for (i = B_STAR; i <= B_LIST; i++) {
         lay.btn[i].cx = w - s * 12 / 100;
-        lay.btn[i].cy = s * (29 + (i - B_STAR) * 16) / 100;
+        lay.btn[i].cy = s * (26 + (i - B_STAR) * 12) / 100;
         lay.btn[i].r = s * 6 / 100;
     }
     lay.size_x = w - s * 12 / 100;
@@ -370,7 +373,8 @@ static void do_layout(void)
     lay.vh = lay.gy1 - lay.vy;
     lay.pb_x0 = w * 5 / 100;
     lay.pb_x1 = w - h / 5;
-    lay.pb_y = h * 87 / 100;
+    lay.pb_y = h * 66 / 100;
+    lay.status_y = h * 69 / 100;
     lay.pb_t = h / 70 < 3 ? 3 : h / 70;
 
     setup_vis();
@@ -921,8 +925,8 @@ static void draw_text(void)
     if (font_title) y += font_title->tf_YSize + lay.h / 40;
     text_shadow(font_artist, artist, x, y, maxw - lay.w / 10, disp_state == PS_ERROR ? pen_star : pen_white);
     if (font_small && status[0])
-        text_shadow(font_small, status, x, lay.h - font_small->tf_YSize - lay.h / 60 - 1,
-                    lay.w - x - lay.h / 5, pen_white);
+        text_shadow(font_small, status, x, lay.status_y,
+                    lay.w - x - lay.h / 25, pen_white);
 }
 
 /* ---- RTG ------------------------------------------------------------ */
@@ -1010,6 +1014,11 @@ static void render_hq(void)
     st.vx = lay.vx; st.vy = lay.vy; st.vw = lay.vw; st.vh = lay.vh;
     st.pb_x0 = lay.pb_x0; st.pb_x1 = lay.pb_x1; st.pb_y = lay.pb_y; st.pb_t = lay.pb_t;
     st.pb_pos = progress_pos();
+    st.vis_off = app.visoff;
+    /* only the visualiser changes between frames; the rest is redrawn when it changes */
+    st.dyn_x = lay.vx; st.dyn_y = lay.vy; st.dyn_w = lay.vw; st.dyn_h = lay.vh;
+    st.force_full = hq_force_full;
+    hq_force_full = 0;
 
     build_texts(&title, &artist, status);
     st.title = title; st.artist = artist; st.status = status;
@@ -1020,10 +1029,10 @@ static void render_hq(void)
     st.status_px = lay.h * 7 / 100;
     st.title_y = lay.h * 4 / 100;
     st.artist_y = st.title_y + st.title_px * 112 / 100;
-    st.status_y = lay.h - st.status_px * 125 / 100 - lay.h / 60;
+    st.status_y = lay.status_y;
     st.text_maxw = text_maxw(st.text_x);
     st.artist_maxw = st.text_maxw - lay.w / 10;
-    st.status_maxw = lay.w - st.text_x - lay.h / 5;
+    st.status_maxw = lay.w - st.text_x - lay.h / 25;
     for (i = 0; i < NBUTTONS && i < HQB_N; i++) {
         st.btn[i].cx = lay.btn[i].cx; st.btn[i].cy = lay.btn[i].cy; st.btn[i].r = lay.btn[i].r;
         st.btn[i].pressed = (pressed == i && hover_press == i);
@@ -1035,19 +1044,25 @@ static void render_hq(void)
     st.mode_icon = mode_icon();
 
     if (!hq_render(&st, hq_fb)) { hq_active = FALSE; return; }
+    if (st.dirty_w <= 0 || st.dirty_h <= 0) return;
+    {
+        WORD rx = st.dirty_x, ry = st.dirty_y, rw = st.dirty_w, rh = st.dirty_h;
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #  ifdef RECTFMT_ARGB32
-    WritePixelArray(hq_fb, 0, 0, lay.w * 4, app.win->RPort, CX0, CY0, lay.w, lay.h, RECTFMT_ARGB32);
+        WritePixelArray(hq_fb, rx, ry, lay.w * 4, app.win->RPort, CX0 + rx, CY0 + ry, rw, rh, RECTFMT_ARGB32);
 #  else
-    {   /* the pixels are 0xAARRGGBB values; RECTFMT_ARGB wants A,R,G,B bytes */
-        LONG i, n = (LONG)lay.w * lay.h;
-        for (i = 0; i < n; i++) hq_fb[i] = __builtin_bswap32(hq_fb[i]);
-        WritePixelArray(hq_fb, 0, 0, lay.w * 4, app.win->RPort, CX0, CY0, lay.w, lay.h, RECTFMT_ARGB);
-    }
+        /* the pixels are 0xAARRGGBB values; RECTFMT_ARGB wants A,R,G,B bytes */
+        LONG x, y;
+        for (y = ry; y < ry + rh; y++)
+            for (x = rx; x < rx + rw; x++) hq_fb[y * lay.w + x] = __builtin_bswap32(hq_fb[y * lay.w + x]);
+        WritePixelArray(hq_fb, rx, ry, lay.w * 4, app.win->RPort, CX0 + rx, CY0 + ry, rw, rh, RECTFMT_ARGB);
+        for (y = ry; y < ry + rh; y++)
+            for (x = rx; x < rx + rw; x++) hq_fb[y * lay.w + x] = __builtin_bswap32(hq_fb[y * lay.w + x]);
 #  endif
 #else
-    WritePixelArray(hq_fb, 0, 0, lay.w * 4, app.win->RPort, CX0, CY0, lay.w, lay.h, RECTFMT_ARGB);
+        WritePixelArray(hq_fb, rx, ry, lay.w * 4, app.win->RPort, CX0 + rx, CY0 + ry, rw, rh, RECTFMT_ARGB);
 #endif
+    }
 }
 
 static void render(void)
@@ -1058,7 +1073,8 @@ static void render(void)
     }
     if (!offbm || !pens_ok) return;
     draw_background();
-    if (IS_BB(app.mode)) draw_viz_pens();
+    if (app.visoff) ;
+    else if (IS_BB(app.mode)) draw_viz_pens();
     else draw_leds();
     draw_progress();
     draw_text();
@@ -1316,13 +1332,31 @@ static void set_dspvis(int on)
     sync_menus();
 }
 
+static void set_visoff(void)
+{
+    app.visoff = 1;
+    hq_force_full = 1;
+    aw_strlcpy(dsp_note, "Visualiser: off", sizeof(dsp_note));
+    decoder_note = 60;
+    sync_menus();
+}
+
+static void set_slowfps(int on)
+{
+    app.slowfps = on;
+    aw_strlcpy(dsp_note, on ? "Frame rate: 12 per second" : "Frame rate: 25 per second", sizeof(dsp_note));
+    decoder_note = 60;
+    sync_menus();
+}
+
 static void set_hq(int on)
 {
+    hq_force_full = 1;
     app.hq = on;
     hq_active = on && hq_possible();
     if (!hq_active) hq_free();
-    aw_strlcpy(dsp_note, !on ? "Smooth graphics: off" :
-               hq_active ? "Smooth graphics: on" : "Smooth graphics need a 15/16/24-bit RTG screen",
+    aw_strlcpy(dsp_note, !on ? "Graphics: classic (fewer colours)" :
+               hq_active ? "Graphics: smooth true colour" : "Smooth graphics need a 15/16/24-bit RTG screen",
                sizeof(dsp_note));
     decoder_note = 75;
     sync_menus();
@@ -1339,6 +1373,7 @@ static void set_mode(int m)
 {
     static const char *led[3] = { "LED spectrum", "LED mirror", "LED scope" };
     BOOL was_bb = IS_BB(app.mode);
+    if (app.visoff) { app.visoff = 0; m = app.mode; hq_force_full = 1; }
     app.mode = (m % NMODES + NMODES) % NMODES;
     if (was_bb != IS_BB(app.mode)) setup_vis();
     aw_strlcpy(dsp_note, "Visualiser: ", sizeof(dsp_note));
@@ -1359,7 +1394,7 @@ enum {
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
-    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ
+    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12
 };
 
 #define MX(n, i) (~(1L << (i)) & ((1L << (n)) - 1))
@@ -1392,27 +1427,28 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"DSP3210 visualiser", (STRPTR)"V", CHECKIT | MENUTOGGLE | ONLY_DSP, 0, (APTR)MI_DSPVIS },
     {  NM_ITEM, NM_BARLABEL,                      0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Visualiser",           0, 0, 0, 0 },
-    {   NM_SUB, (STRPTR)"LED spectrum",         0, CHECKIT, MX(21, 0), (APTR)MI_MODE_SPECTRUM },
-    {   NM_SUB, (STRPTR)"LED mirror",           0, CHECKIT, MX(21, 1), (APTR)MI_MODE_MIRROR },
-    {   NM_SUB, (STRPTR)"LED scope",            0, CHECKIT, MX(21, 2), (APTR)MI_MODE_SCOPE },
-    {   NM_SUB, (STRPTR)"Spectrum bars",         0, CHECKIT, MX(21, 3), (APTR)(MI_MODE_BB + 0) },
-    {   NM_SUB, (STRPTR)"Mirror",                0, CHECKIT, MX(21, 4), (APTR)(MI_MODE_BB + 1) },
-    {   NM_SUB, (STRPTR)"Glass tubes",           0, CHECKIT, MX(21, 5), (APTR)(MI_MODE_BB + 2) },
-    {   NM_SUB, (STRPTR)"LED blocks",            0, CHECKIT, MX(21, 6), (APTR)(MI_MODE_BB + 3) },
-    {   NM_SUB, (STRPTR)"Mountain",              0, CHECKIT, MX(21, 7), (APTR)(MI_MODE_BB + 4) },
-    {   NM_SUB, (STRPTR)"Oscilloscope",          0, CHECKIT, MX(21, 8), (APTR)(MI_MODE_BB + 5) },
-    {   NM_SUB, (STRPTR)"Radial burst",          0, CHECKIT, MX(21, 9), (APTR)(MI_MODE_BB + 6) },
-    {   NM_SUB, (STRPTR)"Pulse rings",           0, CHECKIT, MX(21, 10), (APTR)(MI_MODE_BB + 7) },
-    {   NM_SUB, (STRPTR)"Moving circles",        0, CHECKIT, MX(21, 11), (APTR)(MI_MODE_BB + 8) },
-    {   NM_SUB, (STRPTR)"Fine analyzer",         0, CHECKIT, MX(21, 12), (APTR)(MI_MODE_BB + 9) },
-    {   NM_SUB, (STRPTR)"Classic (peak drop)",   0, CHECKIT, MX(21, 13), (APTR)(MI_MODE_BB + 10) },
-    {   NM_SUB, (STRPTR)"Bars + reflection",     0, CHECKIT, MX(21, 14), (APTR)(MI_MODE_BB + 11) },
-    {   NM_SUB, (STRPTR)"Dot matrix",            0, CHECKIT, MX(21, 15), (APTR)(MI_MODE_BB + 12) },
-    {   NM_SUB, (STRPTR)"Waterfall",             0, CHECKIT, MX(21, 16), (APTR)(MI_MODE_BB + 13) },
-    {   NM_SUB, (STRPTR)"Stereo L / R",          0, CHECKIT, MX(21, 17), (APTR)(MI_MODE_BB + 14) },
-    {   NM_SUB, (STRPTR)"VU meters",             0, CHECKIT, MX(21, 18), (APTR)(MI_MODE_BB + 15) },
-    {   NM_SUB, (STRPTR)"Ring spectrum",         0, CHECKIT, MX(21, 19), (APTR)(MI_MODE_BB + 16) },
-    {   NM_SUB, (STRPTR)"Particles",             0, CHECKIT, MX(21, 20), (APTR)(MI_MODE_BB + 17) },
+    {   NM_SUB, (STRPTR)"Off (saves CPU)",      0, CHECKIT, MX(22, 0), (APTR)MI_VIS_OFF },
+    {   NM_SUB, (STRPTR)"LED spectrum",         0, CHECKIT, MX(22, 1), (APTR)MI_MODE_SPECTRUM },
+    {   NM_SUB, (STRPTR)"LED mirror",           0, CHECKIT, MX(22, 2), (APTR)MI_MODE_MIRROR },
+    {   NM_SUB, (STRPTR)"LED scope",            0, CHECKIT, MX(22, 3), (APTR)MI_MODE_SCOPE },
+    {   NM_SUB, (STRPTR)"Spectrum bars",         0, CHECKIT, MX(22, 4), (APTR)(MI_MODE_BB + 0) },
+    {   NM_SUB, (STRPTR)"Mirror",                0, CHECKIT, MX(22, 5), (APTR)(MI_MODE_BB + 1) },
+    {   NM_SUB, (STRPTR)"Glass tubes",           0, CHECKIT, MX(22, 6), (APTR)(MI_MODE_BB + 2) },
+    {   NM_SUB, (STRPTR)"LED blocks",            0, CHECKIT, MX(22, 7), (APTR)(MI_MODE_BB + 3) },
+    {   NM_SUB, (STRPTR)"Mountain",              0, CHECKIT, MX(22, 8), (APTR)(MI_MODE_BB + 4) },
+    {   NM_SUB, (STRPTR)"Oscilloscope",          0, CHECKIT, MX(22, 9), (APTR)(MI_MODE_BB + 5) },
+    {   NM_SUB, (STRPTR)"Radial burst",          0, CHECKIT, MX(22, 10), (APTR)(MI_MODE_BB + 6) },
+    {   NM_SUB, (STRPTR)"Pulse rings",           0, CHECKIT, MX(22, 11), (APTR)(MI_MODE_BB + 7) },
+    {   NM_SUB, (STRPTR)"Moving circles",        0, CHECKIT, MX(22, 12), (APTR)(MI_MODE_BB + 8) },
+    {   NM_SUB, (STRPTR)"Fine analyzer",         0, CHECKIT, MX(22, 13), (APTR)(MI_MODE_BB + 9) },
+    {   NM_SUB, (STRPTR)"Classic (peak drop)",   0, CHECKIT, MX(22, 14), (APTR)(MI_MODE_BB + 10) },
+    {   NM_SUB, (STRPTR)"Bars + reflection",     0, CHECKIT, MX(22, 15), (APTR)(MI_MODE_BB + 11) },
+    {   NM_SUB, (STRPTR)"Dot matrix",            0, CHECKIT, MX(22, 16), (APTR)(MI_MODE_BB + 12) },
+    {   NM_SUB, (STRPTR)"Waterfall",             0, CHECKIT, MX(22, 17), (APTR)(MI_MODE_BB + 13) },
+    {   NM_SUB, (STRPTR)"Stereo L / R",          0, CHECKIT, MX(22, 18), (APTR)(MI_MODE_BB + 14) },
+    {   NM_SUB, (STRPTR)"VU meters",             0, CHECKIT, MX(22, 19), (APTR)(MI_MODE_BB + 15) },
+    {   NM_SUB, (STRPTR)"Ring spectrum",         0, CHECKIT, MX(22, 20), (APTR)(MI_MODE_BB + 16) },
+    {   NM_SUB, (STRPTR)"Particles",             0, CHECKIT, MX(22, 21), (APTR)(MI_MODE_BB + 17) },
     {  NM_ITEM, (STRPTR)"Colours",              0, 0, 0, 0 },
     {   NM_SUB, (STRPTR)"Sunset",               0, CHECKIT, MX(4, 0), (APTR)MI_THEME_0 },
     {   NM_SUB, (STRPTR)"Ocean",                0, CHECKIT, MX(4, 1), (APTR)MI_THEME_1 },
@@ -1422,7 +1458,12 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Window",               0, 0, 0, 0 },
     {   NM_SUB, (STRPTR)"AmiWave style",        0, CHECKIT, MX(2, 0), (APTR)MI_WS_BORDERLESS },
     {   NM_SUB, (STRPTR)"Standard window",      0, CHECKIT, MX(2, 1), (APTR)MI_WS_STANDARD },
-    {  NM_ITEM, (STRPTR)"Smooth graphics (RTG)", (STRPTR)"G", CHECKIT | MENUTOGGLE, 0, (APTR)MI_HQ },
+    {  NM_ITEM, (STRPTR)"Graphics",             0, 0, 0, 0 },
+    {   NM_SUB, (STRPTR)"Smooth, true colour (RTG)", 0, CHECKIT, MX(2, 0), (APTR)MI_HQ },
+    {   NM_SUB, (STRPTR)"Classic, fewer colours",    0, CHECKIT, MX(2, 1), (APTR)MI_HQ_OFF },
+    {  NM_ITEM, (STRPTR)"Frame rate",           0, 0, 0, 0 },
+    {   NM_SUB, (STRPTR)"25 per second",        0, CHECKIT, MX(2, 0), (APTR)MI_FPS_25 },
+    {   NM_SUB, (STRPTR)"12 per second (saves CPU)", 0, CHECKIT, MX(2, 1), (APTR)MI_FPS_12 },
 
     {   NM_END, 0, 0, 0, 0, 0 }
 };
@@ -1455,7 +1496,11 @@ static void sync_menus(void)
     ClearMenuStrip(app.win);
     for (i = 0; i < NDECODERS; i++) check_item(menustrip, MI_DEC_AUTO + i, app.decoder == i);
     check_item(menustrip, MI_DSPVIS, app.dspvis != 0);
-    for (i = 0; i < NMODES; i++) check_item(menustrip, MI_MODE_SPECTRUM + i, app.mode == i);
+    for (i = 0; i < NMODES; i++) check_item(menustrip, MI_MODE_SPECTRUM + i, !app.visoff && app.mode == i);
+    check_item(menustrip, MI_VIS_OFF, app.visoff != 0);
+    check_item(menustrip, MI_FPS_25, !app.slowfps);
+    check_item(menustrip, MI_FPS_12, app.slowfps != 0);
+    check_item(menustrip, MI_HQ_OFF, app.hq == 0);
     for (i = 0; i < NTHEMES; i++) check_item(menustrip, MI_THEME_0 + i, app.theme == i);
     check_item(menustrip, MI_WS_BORDERLESS, app.winstyle == WS_BORDERLESS);
     check_item(menustrip, MI_WS_STANDARD, app.winstyle == WS_STANDARD);
@@ -1560,8 +1605,11 @@ static void menu_pick(UWORD code)
                 }
             }
             break;
-        case MI_HQ:
-            set_hq((it->Flags & CHECKED) ? 1 : 0);
+        case MI_HQ: set_hq(1); break;
+        case MI_HQ_OFF: set_hq(0); break;
+        case MI_VIS_OFF: set_visoff(); break;
+        case MI_FPS_25: set_slowfps(0); break;
+        case MI_FPS_12: set_slowfps(1);
             break;
         }
         if (reopen_pending) break;
@@ -1607,12 +1655,14 @@ static void handle_window(void)
             menu_pick(code);
             break;
         case IDCMP_NEWSIZE:
+            hq_force_full = 1;
             if (alloc_offscreen()) {
                 do_layout();
                 render();
             }
             break;
         case IDCMP_REFRESHWINDOW:
+            hq_force_full = 1;
             BeginRefresh(app.win);
             EndRefresh(app.win, TRUE);
             render();
@@ -1711,7 +1761,7 @@ static void handle_window(void)
 /* settings                                                             */
 /* ------------------------------------------------------------------ */
 
-static WORD pref_x = -1, pref_y = -1, pref_w = 480, pref_h = 220;
+static WORD pref_x = -1, pref_y = -1, pref_w = 480, pref_h = 250;
 
 static void load_prefs(void)
 {
@@ -1719,8 +1769,10 @@ static void load_prefs(void)
     char line[128];
     if (!fh) return;
     if (FGets(fh, (STRPTR)line, sizeof(line))) {
-        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 220, dec = 0, dv = 1, ws = 0, hq = 1;
-        if (sscanf(line, "%d %d %d %d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec, &dv, &ws, &hq) >= 3) {
+        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 250, dec = 0, dv = 1, ws = 0, hq = 1, vo = 0, sf = 0;
+        if (sscanf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec, &dv, &ws, &hq, &vo, &sf) >= 3) {
+            app.visoff = vo ? 1 : 0;
+            app.slowfps = sf ? 1 : 0;
             app.dspvis = dv ? 1 : 0;
             app.winstyle = ws ? WS_STANDARD : WS_BORDERLESS;
             app.hq = hq ? 1 : 0;
@@ -1740,9 +1792,9 @@ static void save_prefs(void)
     BPTR fh = Open((STRPTR)PREFS_FILE, MODE_NEWFILE);
     char line[128];
     if (!fh) return;
-    sprintf(line, "%d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
+    sprintf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
             app.win ? app.win->LeftEdge : -1, app.win ? app.win->TopEdge : -1,
-            app.win ? CW : 480, app.win ? CH : 220, app.decoder, app.dspvis, app.winstyle, app.hq);
+            app.win ? CW : 480, app.win ? CH : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps);
     FPuts(fh, (STRPTR)line);
     Close(fh);
 }
@@ -1798,6 +1850,7 @@ static const ULONG main_idcmp = IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_NEW
 /* left/top of the window, cw/ch the size of its content */
 static BOOL open_main_window(WORD left, WORD top, WORD cw, WORD ch)
 {
+    hq_force_full = 1;
     if (cw < 280) cw = 280;
     if (ch < 130) ch = 130;
     if (app.winstyle == WS_STANDARD) {
@@ -1973,9 +2026,14 @@ int main(int argc, char **argv)
             if (CheckIO((struct IORequest *)timereq)) {
                 WaitIO((struct IORequest *)timereq);
                 timer_pending = FALSE;
-                update_vis();
+                tick_count++;
+                if (!app.visoff) update_vis();
+                else { viz_ms += 40; if (seek_show > 0) seek_show--; }
                 if (decoder_note > 0) decoder_note--;
-                render();
+                /* 12 fps: draw every other tick; no visualiser: twice a second */
+                if (app.visoff ? (tick_count % 12) == 0 || seeking
+                               : !app.slowfps || (tick_count & 1) == 0 || seeking)
+                    render();
                 start_timer();
             }
         }
