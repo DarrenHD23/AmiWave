@@ -73,14 +73,16 @@ Megamix's driver.
 - **Settings ▸ MHI driver...** opens a file requester in `LIBS:MHI/`; pick
   the driver. AmiWave remembers it.
 - **Settings ▸ MP3 decoder ▸ MHI hardware decoder** switches to it (choosing a
-  driver also does). It takes effect from the next track.
+  driver also does). Switching decoders restarts what's playing with the new
+  one; a file carries on from the same place.
 - Files and radio both work; seeking works in files. Volume is passed on to
   the driver.
 - The status line says `MHI`. If the driver can't be opened, AmiWave says so
   and decodes in software instead.
 - An MHI decoder plays straight out of its own hardware and gives programs no
   audio back, so the visualiser can't follow the music: while MHI is playing
-  it shows a made-up, music-like animation instead.
+  it shows a made-up, music-like animation instead (every bar moves, with a
+  beat, but it doesn't follow the music).
 
 ## Requirements
 

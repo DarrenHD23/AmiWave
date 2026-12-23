@@ -1166,9 +1166,12 @@ static void render_hq(void)
         ppc_gfx = ppcgfx_open((ULONG)app.scr->Width * app.scr->Height, err);
         if (!ppc_gfx) {
             ppc_gfx_failed = TRUE;
-            aw_strlcpy(dsp_note, "PPC drawing: ", sizeof(dsp_note));
-            strncat(dsp_note, err, sizeof(dsp_note) - 15);
-            decoder_note = 125;
+            /* no WarpOS at all is normal: draw on the 68k without a word */
+            if (strncmp(err, "No WarpOS", 9) != 0 && strncmp(err, "not in", 6) != 0) {
+                aw_strlcpy(dsp_note, "PPC drawing off: ", sizeof(dsp_note));
+                strncat(dsp_note, err, sizeof(dsp_note) - 19);
+                decoder_note = 125;
+            }
         }
         st.force_full = 1;
     }
@@ -1251,24 +1254,38 @@ static void update_vis_levels(void)
     int i;
 
     if (disp_state == PS_PLAYING && strcmp(disp_decoder, "MHI") == 0) {
-        /* an MHI decoder plays on its own hardware and gives us no samples:
-           show a lively made-up spectrum instead (said so in the README) */
-        static ULONG seed = 1;
-        static int amp[12], drift;
-        int k;
-        drift++;
-        for (k = 0; k < 12; k++) {
-            seed = seed * 1103515245UL + 12345UL;
-            amp[k] += ((int)((seed >> 16) % 2001) - 1000) / 4 - amp[k] / 6;
-            if (amp[k] < 0) amp[k] = -amp[k] / 2;
+        /* An MHI decoder plays on its own hardware and gives us no samples:
+           make up a lively spectrum instead (the README says so). A smooth
+           random shape over the whole width, so every bar moves, with a
+           falling slope towards the treble and a kick on the "beat". */
+        static ULONG seed = 12345, beat_at;
+        static int ctl[10], tgt[10], kick;
+        static long lg8[VIS_MAX_BARS];
+        int k, nb = vis.nbars;
+        seed = seed * 1103515245UL + 12345UL;
+        for (k = 0; k < 10; k++) {
+            if (((seed >> (k + 8)) & 7) == 0) {
+                ULONG r = seed * (k + 3) + (seed >> 13);
+                tgt[k] = (int)((r >> 7) % 25) - 12;
+            }
+            ctl[k] += (tgt[k] - ctl[k]) / 3;
         }
-        for (i = 0; i < VIS_SAMPLES; i++) {
-            long v = 0;
-            for (k = 0; k < 12; k++)
-                v += (long)aw_sin_q15[(i * (2 + k * k * 7 / 10) + drift * (k + 1) * 7) & 255] * (amp[k] + 300 - k * 20) / 4000;
-            vis_window[i] = v > 32767 ? 32767 : v < -32767 ? -32767 : (WORD)v;
+        if (tick_count >= beat_at) { kick = 16; beat_at = tick_count + 10 + ((seed >> 20) & 3); }
+        else kick = kick * 3 / 4;
+        for (i = 0; i < nb; i++) {
+            int x = i * 9 * 256 / (nb > 1 ? nb - 1 : 1);      /* 0..9*256 across the 10 points */
+            int c0 = x >> 8, f = x & 255;
+            int shape = (ctl[c0] * (256 - f) + ctl[c0 < 9 ? c0 + 1 : 9] * f) >> 8;
+            int slope = 74 - i * 34 / (nb ? nb : 1);           /* bass high, treble lower */
+            ULONG r = seed ^ (ULONG)(i * 2654435761UL);
+            int jitter = (int)((r >> 11) % 7) - 3;
+            int beat = kick * (nb - i) / (nb ? nb : 1);
+            lg8[i] = slope + shape + jitter + beat;
         }
-        vis_update_spectrum(&vis, vis_window);
+        for (i = 0; i < VIS_SAMPLES; i++)
+            vis_window[i] = (WORD)((aw_sin_q15[(i * 5 + tick_count * 9) & 255] / 5 +
+                                    aw_sin_q15[(i * 23 + tick_count * 3) & 255] / 9) * (8 + kick) / 16);
+        vis_update_levels(&vis, lg8);
     } else if (disp_state == PS_PLAYING) {
         int idx = ps->vis_idx;
         ULONG frames = ps->vis_frames[idx], off;
@@ -1408,6 +1425,8 @@ static void set_volume(int v)
     app.ps.volume = v;
 }
 
+static int pending_seek_pm = -1;   /* after a decoder switch: where to go back to */
+
 static void status_changed(void)
 {
     struct PlayerShared *ps = &app.ps;
@@ -1436,6 +1455,14 @@ static void status_changed(void)
         SetWindowTitles(app.win, (UBYTE *)wintitle, (UBYTE *)~0);
     }
 
+    if (pending_seek_pm >= 0) {
+        if (disp_state == PS_PLAYING && disp_seekable) {
+            app.ps.cmd_seek = pending_seek_pm;
+            player_command(&app.ps, PC_SEEK, NULL);
+            pending_seek_pm = -1;
+        } else if (disp_state == PS_ERROR || (disp_state == PS_STOPPED && finished))
+            pending_seek_pm = -1;
+    }
     if (finished && app.pl.count > 0) app_play(app.cur + 1);
 }
 
@@ -1461,11 +1488,19 @@ static void sync_menus(void);
 
 static void set_decoder(int dec)
 {
+    BOOL changed = dec != app.decoder;
     dsp_note[0] = 0;
     app.decoder = dec;
     app.ps.decoder_pref = dec;
     decoder_note = 75;
     sync_menus();
+    /* switch now: restart what's playing with the new decoder, and for a
+       file come back to the same place */
+    if (changed && (disp_state == PS_PLAYING || disp_state == PS_PAUSED) && app.pl.count > 0) {
+        pending_seek_pm = (!disp_stream && disp_seekable && disp_duration)
+                        ? (int)(disp_elapsed * 1000 / disp_duration) : -1;
+        app_play(app.cur);
+    }
 }
 
 /* ASL requester for the MHI driver, starting in LIBS:MHI/ */
