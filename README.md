@@ -22,6 +22,12 @@ widget.
   FFT runs on the DSP (in its on-chip RAM, exchanging data through Chip RAM as
   Compatibility Mode asks), and the status line shows `DSP 25/s`: how many results the DSP returned in the
   last second.
+- **Smooth graphics on RTG**: on a 15/16/24/32-bit Picasso96 or CyberGraphX
+  screen everything is drawn in true colour with antialiased text, glassy
+  see-through buttons and soft gradients (Settings ▸ Smooth graphics, key `G`).
+  8-bit and AGA screens use the classic pen-based look.
+- **Two window styles** (Settings ▸ Window): the borderless AmiWave widget, or a
+  standard Workbench window with title bar, depth, close and size gadgets.
 - Borderless window: drag it anywhere, resize it from the bottom-right grip.
 - MP3 decoding runs in its own process and uses fixed-point maths
   (libmad), so no FPU is needed.
@@ -51,7 +57,8 @@ Hold the right mouse button over the AmiWave window:
 - **Project**: About AmiWave, Playlist, Add files, Quit
 - **Playback**: Play/Pause, Stop, Next, Previous, Favourite, Volume up/down
 - **Settings**: MP3 decoder (Auto / 68k / PowerPC), DSP3210 visualiser,
-  Visualiser (Spectrum / Mirror / Scope), Colours (Sunset / Ocean / Fire / Amiga)
+  Visualiser (Spectrum / Mirror / Scope), Colours (Sunset / Ocean / Fire / Amiga),
+  Window (AmiWave style / Standard window), Smooth graphics (RTG)
 
 ## Controls
 
@@ -66,6 +73,7 @@ Hold the right mouse button over the AmiWave window:
 | ♪ / `P` | Open the playlist window |
 | ↑ ↓ / `+` `-` | Volume |
 | `V` | Visualiser on the DSP3210 on/off |
+| `G` | Smooth graphics (RTG) on/off |
 | `D` | Decoder: Auto (PowerPC when WarpOS is there), 68k, PowerPC. Takes effect from the next track |
 | ✕ / Esc | Quit |
 
@@ -104,6 +112,11 @@ d32 tools from [realA10001986/Amiga](https://github.com/realA10001986/Amiga),
 run on Linux with vamos (`dsp/build.sh`). Every build also runs it in AT&T's
 d32sim simulator and checks the band powers against numpy. It needs
 dsp3210.device / dsp3210.resource / dsp3210.library 7+ (DSP3210 package 4.x).
+
+## Fonts
+
+The smooth text uses DejaVu Sans, embedded by `tools/genfont.py`
+(Bitstream Vera licence).
 
 ## Licence
 
