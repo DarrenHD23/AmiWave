@@ -49,7 +49,7 @@ static void attach(void)
     if (app.plwin && g_list) {
         LONG sel = selected >= 0 ? selected : app.cur;
         GT_SetGadgetAttrs(g_list, app.plwin, NULL,
-                          GTLV_Labels, (ULONG)&app.pl.list,
+                          GTLV_Labels, AWT &app.pl.list,
                           GTLV_Selected, sel >= 0 ? sel : ~0UL,
                           GTLV_MakeVisible, sel >= 0 ? sel : 0,
                           TAG_DONE);
@@ -100,7 +100,7 @@ BOOL plwin_open(void)
     ng.ng_GadgetText = NULL;
     ng.ng_GadgetID = G_LIST;
     g = g_list = CreateGadget(LISTVIEW_KIND, g, &ng,
-                              GTLV_Labels, (ULONG)&app.pl.list,
+                              GTLV_Labels, AWT &app.pl.list,
                               GTLV_ShowSelected, 0,
                               GTLV_Selected, app.cur >= 0 ? app.cur : ~0UL,
                               GTLV_MakeVisible, app.cur >= 0 ? app.cur : 0,
@@ -113,7 +113,7 @@ BOOL plwin_open(void)
     ng.ng_GadgetText = (UBYTE *)"URL";
     ng.ng_Flags = PLACETEXT_LEFT;
     ng.ng_GadgetID = G_URL;
-    g = g_url = CreateGadget(STRING_KIND, g, &ng, GTST_String, (ULONG)"http://", GTST_MaxChars, 500, TAG_DONE);
+    g = g_url = CreateGadget(STRING_KIND, g, &ng, GTST_String, AWT "http://", GTST_MaxChars, 500, TAG_DONE);
 
     ng.ng_LeftEdge = x0 + iw - 12 - bw;
     ng.ng_Width = bw;
@@ -182,9 +182,9 @@ BOOL plwin_open(void)
         WA_Top, app.win->TopEdge + app.win->Height + 2 < app.scr->Height - 100 ? app.win->TopEdge + app.win->Height + 2 : 20,
         WA_InnerWidth, iw,
         WA_InnerHeight, ih,
-        WA_Title, (ULONG)"AmiWave Playlist",
-        WA_PubScreen, (ULONG)app.scr,
-        WA_Gadgets, (ULONG)glist,
+        WA_Title, AWT "AmiWave Playlist",
+        WA_PubScreen, AWT app.scr,
+        WA_Gadgets, AWT glist,
         WA_DragBar, TRUE,
         WA_DepthGadget, TRUE,
         WA_CloseGadget, TRUE,
@@ -231,14 +231,14 @@ void plwin_add_files(void)
     char path[600];
     if (!fr_files)
         fr_files = AllocAslRequestTags(ASL_FileRequest,
-                                       ASLFR_TitleText, (ULONG)"Add MP3 files",
+                                       ASLFR_TitleText, AWT "Add MP3 files",
                                        ASLFR_DoMultiSelect, TRUE,
                                        ASLFR_DoPatterns, TRUE,
-                                       ASLFR_InitialPattern, (ULONG)"#?.(mp3|mp2|mpa|m3u|pls)",
+                                       ASLFR_InitialPattern, AWT "#?.(mp3|mp2|mpa|m3u|pls)",
                                        ASLFR_RejectIcons, TRUE,
                                        TAG_DONE);
     if (!fr_files) return;
-    if (!AslRequestTags(fr_files, ASLFR_Window, (ULONG)app.plwin, ASLFR_SleepWindow, TRUE, TAG_DONE))
+    if (!AslRequestTags(fr_files, ASLFR_Window, AWT app.plwin, ASLFR_SleepWindow, TRUE, TAG_DONE))
         return;
 
     detach();
@@ -270,14 +270,14 @@ static BOOL ask_list_file(char *out, LONG size, BOOL save)
     if (!fr_lists)
         fr_lists = AllocAslRequestTags(ASL_FileRequest,
                                        ASLFR_DoPatterns, TRUE,
-                                       ASLFR_InitialPattern, (ULONG)"#?.(m3u|pls)",
+                                       ASLFR_InitialPattern, AWT "#?.(m3u|pls)",
                                        ASLFR_RejectIcons, TRUE,
                                        TAG_DONE);
     if (!fr_lists) return FALSE;
     if (!AslRequestTags(fr_lists,
-                        ASLFR_Window, (ULONG)app.plwin,
+                        ASLFR_Window, AWT app.plwin,
                         ASLFR_SleepWindow, TRUE,
-                        ASLFR_TitleText, (ULONG)(save ? "Save playlist" : "Load playlist"),
+                        ASLFR_TitleText, AWT(save ? "Save playlist" : "Load playlist"),
                         ASLFR_DoSaveMode, save,
                         TAG_DONE))
         return FALSE;
@@ -306,7 +306,7 @@ static void add_url(void)
     pl_add(&app.pl, buf, NULL);
     selected = app.pl.count - 1;
     attach();
-    GT_SetGadgetAttrs(g_url, app.plwin, NULL, GTST_String, (ULONG)"http://", TAG_DONE);
+    GT_SetGadgetAttrs(g_url, app.plwin, NULL, GTST_String, AWT "http://", TAG_DONE);
     app_playlist_changed();
 }
 

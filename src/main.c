@@ -26,6 +26,10 @@
 #include <proto/graphics.h>
 #include <proto/diskfont.h>
 #include <proto/gadtools.h>
+#ifndef __mc68000__
+#include <cybergraphx/cybergraphics.h>
+#include <proto/cybergraphics.h>
+#endif
 
 #include <stdio.h>
 #include <string.h>
@@ -38,7 +42,9 @@
 #include "hqrender.h"
 #include "viz.h"
 
+#ifdef __mc68000__
 long __oslibversion = 39;      /* auto-opened libraries: OS 3.0+ */
+#endif
 
 static const char version[] = "$VER: AmiWave " AW_VERSION " (19.12.2026)";
 
@@ -132,6 +138,21 @@ static struct VisState vis;
 
 /* RTG: 32-bit antialiased drawing through cybergraphics.library */
 struct Library *CyberGfxBase = NULL;
+#ifdef __amigaos4__
+struct CyberGfxIFace *ICyberGfx = NULL;
+#endif
+
+/* menu items that only work on classic 68k machines */
+#ifdef AW_NO_PPC
+#define ONLY_PPC NM_ITEMDISABLED
+#else
+#define ONLY_PPC 0
+#endif
+#ifdef AW_NO_DSP
+#define ONLY_DSP NM_ITEMDISABLED
+#else
+#define ONLY_DSP 0
+#endif
 static BOOL hq_active;
 static uint32_t *hq_fb;
 static LONG hq_fb_size;
@@ -856,7 +877,9 @@ static void build_texts(const char **title, const char **artist, char *status)
         if (disp_decoder[0]) {
             strcat(status, "   ");
             strcat(status, disp_decoder);
+#ifndef AW_NO_PPC
             if (app.decoder == DEC_PPC && strcmp(disp_decoder, "PPC")) strcat(status, " (no PPC)");
+#endif
         }
         if (disp_state == PS_PAUSED) strcat(status, "   PAUSED");
     }
@@ -904,6 +927,8 @@ static void draw_text(void)
 
 /* ---- RTG ------------------------------------------------------------ */
 
+#ifdef __mc68000__
+/* classic 68k: the two calls we need, without the CyberGraphX SDK */
 #define CYBRMATTR_DEPTH       0x80000007UL
 #define CYBRMATTR_ISCYBERGFX  0x80000008UL
 #define RECTFMT_ARGB          2
@@ -940,6 +965,8 @@ static ULONG WritePixelArray(APTR src, UWORD sx, UWORD sy, UWORD mod, struct Ras
                     : "cc", "memory");
     return d0;
 }
+
+#endif /* __mc68000__ */
 
 /* a true-colour RTG screen? */
 static BOOL hq_possible(void)
@@ -1008,7 +1035,19 @@ static void render_hq(void)
     st.mode_icon = mode_icon();
 
     if (!hq_render(&st, hq_fb)) { hq_active = FALSE; return; }
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#  ifdef RECTFMT_ARGB32
+    WritePixelArray(hq_fb, 0, 0, lay.w * 4, app.win->RPort, CX0, CY0, lay.w, lay.h, RECTFMT_ARGB32);
+#  else
+    {   /* the pixels are 0xAARRGGBB values; RECTFMT_ARGB wants A,R,G,B bytes */
+        LONG i, n = (LONG)lay.w * lay.h;
+        for (i = 0; i < n; i++) hq_fb[i] = __builtin_bswap32(hq_fb[i]);
+        WritePixelArray(hq_fb, 0, 0, lay.w * 4, app.win->RPort, CX0, CY0, lay.w, lay.h, RECTFMT_ARGB);
+    }
+#  endif
+#else
     WritePixelArray(hq_fb, 0, 0, lay.w * 4, app.win->RPort, CX0, CY0, lay.w, lay.h, RECTFMT_ARGB);
+#endif
 }
 
 static void render(void)
@@ -1346,11 +1385,11 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Volume down",        (STRPTR)"-", 0, 0, (APTR)MI_VOLDOWN },
 
     { NM_TITLE, (STRPTR)"Settings",             0, 0, 0, 0 },
-    {  NM_ITEM, (STRPTR)"MP3 decoder",          0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"MP3 decoder",          0, ONLY_PPC, 0, 0 },
     {   NM_SUB, (STRPTR)"Auto",                 0, CHECKIT, MX(3, 0), (APTR)MI_DEC_AUTO },
     {   NM_SUB, (STRPTR)"68k",                  0, CHECKIT, MX(3, 1), (APTR)MI_DEC_68K },
     {   NM_SUB, (STRPTR)"PowerPC (WarpOS)",     0, CHECKIT, MX(3, 2), (APTR)MI_DEC_PPC },
-    {  NM_ITEM, (STRPTR)"DSP3210 visualiser", (STRPTR)"V", CHECKIT | MENUTOGGLE, 0, (APTR)MI_DSPVIS },
+    {  NM_ITEM, (STRPTR)"DSP3210 visualiser", (STRPTR)"V", CHECKIT | MENUTOGGLE | ONLY_DSP, 0, (APTR)MI_DSPVIS },
     {  NM_ITEM, NM_BARLABEL,                      0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Visualiser",           0, 0, 0, 0 },
     {   NM_SUB, (STRPTR)"LED spectrum",         0, CHECKIT, MX(21, 0), (APTR)MI_MODE_SPECTRUM },
@@ -1398,11 +1437,11 @@ static void check_item(struct Menu *m, ULONG id, BOOL on)
         struct MenuItem *it;
         for (it = m->FirstItem; it; it = it->NextItem) {
             struct MenuItem *sub;
-            if ((ULONG)GTMENUITEM_USERDATA(it) == id) {
+            if ((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) == id) {
                 if (on) it->Flags |= CHECKED; else it->Flags &= ~CHECKED;
             }
             for (sub = it->SubItem; sub; sub = sub->NextItem)
-                if ((ULONG)GTMENUITEM_USERDATA(sub) == id) {
+                if ((ULONG)(aw_uptr)GTMENUITEM_USERDATA(sub) == id) {
                     if (on) sub->Flags |= CHECKED; else sub->Flags &= ~CHECKED;
                 }
         }
@@ -1460,8 +1499,13 @@ static void about(void)
     aw_strlcpy(dec, disp_decoder[0] ? disp_decoder : "-", sizeof(dec));
     sprintf(body,
             "AmiWave " AW_VERSION "\n"
-            "Streaming radio and MP3 player for AmigaOS 3.2\n\n"
+            "Streaming radio and MP3 player\n"
+            "This build: " AW_SYSTEM ", " AW_CPU "\n\n"
+#ifdef AW_NO_PPC
+            "MP3 decoding: libmad (GPL)\n"
+#else
             "MP3 decoding: libmad (GPL), on 68k or PowerPC (WarpOS)\n"
+#endif
             "Visualiser: %s\n"
             "Current decoder: %s\n\n"
             "DSP3210 support uses the drivers by Thomas Winischhofer.",
@@ -1471,7 +1515,7 @@ static void about(void)
     es.es_Title = (UBYTE *)"About AmiWave";
     es.es_TextFormat = (UBYTE *)"%s";
     es.es_GadgetFormat = (UBYTE *)"OK";
-    EasyRequest(app.win, &es, NULL, (ULONG)body);
+    EasyRequest(app.win, &es, NULL, AWT body);
 }
 
 static void play_pause(void);
@@ -1484,7 +1528,7 @@ static void menu_pick(UWORD code)
     while (code != MENUNULL && menustrip) {
         struct MenuItem *it = ItemAddress(menustrip, code);
         if (!it) break;
-        switch ((ULONG)GTMENUITEM_USERDATA(it)) {
+        switch ((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it)) {
         case MI_ABOUT:      about(); break;
         case MI_PLAYLIST:   if (app.plwin) plwin_close(); else plwin_open(); break;
         case MI_ADDFILES:   plwin_open(); plwin_add_files(); break;
@@ -1501,15 +1545,15 @@ static void menu_pick(UWORD code)
         case MI_DEC_PPC:    set_decoder(DEC_PPC); break;
         case MI_DSPVIS:     set_dspvis((it->Flags & CHECKED) ? 1 : 0); break;
         case MI_MODE_SPECTRUM: case MI_MODE_MIRROR: case MI_MODE_SCOPE:
-            set_mode((ULONG)GTMENUITEM_USERDATA(it) - MI_MODE_SPECTRUM); break;
+            set_mode((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_MODE_SPECTRUM); break;
         case MI_MODE_BB ... MI_MODE_LAST:
-            set_mode((ULONG)GTMENUITEM_USERDATA(it) - MI_MODE_SPECTRUM); break;
+            set_mode((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_MODE_SPECTRUM); break;
         case MI_THEME_0: case MI_THEME_1: case MI_THEME_2: case MI_THEME_3:
-            set_theme((ULONG)GTMENUITEM_USERDATA(it) - MI_THEME_0); break;
+            set_theme((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_THEME_0); break;
         case MI_WS_BORDERLESS:
         case MI_WS_STANDARD:
             {
-                int ws = (ULONG)GTMENUITEM_USERDATA(it) == MI_WS_STANDARD ? WS_STANDARD : WS_BORDERLESS;
+                int ws = (ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) == MI_WS_STANDARD ? WS_STANDARD : WS_BORDERLESS;
                 if (ws != app.winstyle) {
                     app.winstyle = ws;
                     reopen_pending = TRUE;     /* done once the messages are handled */
@@ -1771,9 +1815,9 @@ static BOOL open_main_window(WORD left, WORD top, WORD cw, WORD ch)
             WA_ReportMouse, TRUE,
             WA_SimpleRefresh, TRUE,
             WA_AutoAdjust, TRUE,
-            WA_Title, (ULONG)"AmiWave",
-            WA_ScreenTitle, (ULONG)"AmiWave " AW_VERSION,
-            WA_PubScreen, (ULONG)app.scr,
+            WA_Title, AWT "AmiWave",
+            WA_ScreenTitle, AWT "AmiWave " AW_VERSION,
+            WA_PubScreen, AWT app.scr,
             WA_IDCMP, main_idcmp,
             TAG_DONE);
         if (app.win)
@@ -1791,8 +1835,8 @@ static BOOL open_main_window(WORD left, WORD top, WORD cw, WORD ch)
             WA_ReportMouse, TRUE,
             WA_SimpleRefresh, TRUE,
             WA_AutoAdjust, TRUE,
-            WA_Title, (ULONG)"AmiWave",
-            WA_PubScreen, (ULONG)app.scr,
+            WA_Title, AWT "AmiWave",
+            WA_PubScreen, AWT app.scr,
             WA_IDCMP, main_idcmp,
             TAG_DONE);
     }
@@ -1880,6 +1924,12 @@ int main(int argc, char **argv)
     if (pref_h > app.scr->Height) pref_h = app.scr->Height;
 
     CyberGfxBase = OpenLibrary((STRPTR)"cybergraphics.library", 40);   /* RTG, optional */
+#ifdef __amigaos4__
+    if (CyberGfxBase) {
+        ICyberGfx = (struct CyberGfxIFace *)GetInterface(CyberGfxBase, "main", 1, NULL);
+        if (!ICyberGfx) { CloseLibrary(CyberGfxBase); CyberGfxBase = NULL; }
+    }
+#endif
     if (!open_main_window(pref_x, pref_y, pref_w, pref_h)) {
         UnlockPubScreen(NULL, app.scr);
         goto out;
@@ -1953,6 +2003,9 @@ out:
         pl_save(&app.pl, PLAYLIST_FILE);
     }
     if (hq_fb) FreeVec(hq_fb);
+#ifdef __amigaos4__
+    if (ICyberGfx) DropInterface((struct Interface *)ICyberGfx);
+#endif
     if (CyberGfxBase) CloseLibrary(CyberGfxBase);
     pl_clear(&app.pl);
     pl_clear(&app.favs);

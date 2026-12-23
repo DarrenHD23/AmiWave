@@ -7,6 +7,14 @@
  * is 32-byte aligned (AllocVec32) so no cache line is shared with other
  * data, and invalidate the PPC instruction cache once after loading.
  */
+#include "platform.h"
+#include <exec/types.h>
+#include <proto/exec.h>
+#include "shared.h"
+#include "ppcdecoder.h"
+
+#ifndef AW_NO_PPC
+
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <exec/execbase.h>
@@ -229,3 +237,19 @@ LONG ppcdec_decode(struct PPCDecoder *d, const UBYTE *in, ULONG in_len, BOOL eof
     if (j->out_frames) CacheClearE(out, j->out_frames * 4, CACRF_ClearD);
     return st;
 }
+
+#else  /* AW_NO_PPC: this build decodes natively */
+
+struct PPCDecoder *ppcdec_open(char *err)
+{
+    aw_strlcpy(err, "not in this build", 128);
+    return NULL;
+}
+void ppcdec_close(struct PPCDecoder *d) { (void)d; }
+LONG ppcdec_reset(struct PPCDecoder *d) { (void)d; return -1; }
+LONG ppcdec_decode(struct PPCDecoder *d, const UBYTE *in, ULONG in_len, BOOL eof, WORD *out, ULONG out_max)
+{
+    (void)d; (void)in; (void)in_len; (void)eof; (void)out; (void)out_max;
+    return -1;
+}
+#endif

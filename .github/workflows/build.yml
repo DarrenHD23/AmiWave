@@ -52,6 +52,7 @@ jobs:
           name: dsp-module
           path: AmiWave.dsp
 
+  # The classic 68k build carries the PPC and DSP modules.
   build:
     needs: [ppc, dsp]
     runs-on: ubuntu-latest
@@ -82,48 +83,94 @@ jobs:
             echo "could not download the CyberGraphX devkit - skipping"
           fi
 
-      - name: Build
-        run: make -j2 all
-
-      - name: Package
+      - name: Build and package
         run: |
-          make dist
-          ls -la AmiWave AmiWave.ppc AmiWave.lha AmiWave.zip || true
+          make -j2 TARGET=classic dist
+          ls -la build/classic/AmiWave AmiWave-classic.*
 
-      - name: Upload
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: AmiWave
-          path: |
-            AmiWave.lha
-            AmiWave.zip
-            AmiWave
+          name: AmiWave-classic
+          path: AmiWave-classic.*
 
-      - name: Release (on tags)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  # The other systems, each from its own cross compiler image.
+  ports:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: vampire
+            image: amigadev/crosstools:m68k-amigaos
+          - target: emu68
+            image: amigadev/crosstools:m68k-amigaos
+          - target: os4
+            image: amigadev/crosstools:ppc-amigaos
+          - target: morphos
+            image: amigadev/crosstools:ppc-morphos
+          - target: aros
+            image: amigadev/crosstools:x86_64-aros
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tools
+        run: |
+          which lha zip || (apt-get update -qq && apt-get install -y -qq zip >/dev/null) || true
+          ls /opt /opt/*/bin 2>/dev/null | head -40 || true
+      - name: Build and package
+        run: |
+          make -j2 TARGET=${{ matrix.target }} dist
+          ls -la build/${{ matrix.target }}/AmiWave AmiWave-${{ matrix.target }}.*
+      - uses: actions/upload-artifact@v4
         with:
-          prerelease: ${{ contains(github.ref, '-') }}
-          files: |
-            AmiWave.lha
-            AmiWave.zip
+          name: AmiWave-${{ matrix.target }}
+          path: AmiWave-${{ matrix.target }}.*
 
   # Keeps one rolling pre-release, "latest-build", with the newest files from
   # main, so there is always a direct download link.
   publish:
-    needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build, ports]
+    if: always() && needs.build.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: AmiWave
+          pattern: AmiWave-*
+          merge-multiple: true
       - name: Update the latest-build release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          ls -la
           gh release delete latest-build --cleanup-tag -y -R "$GITHUB_REPOSITORY" || true
           sleep 3
-          gh release create latest-build AmiWave.lha AmiWave.zip -R "$GITHUB_REPOSITORY" \
+          gh release create latest-build AmiWave-*.lha AmiWave-*.zip -R "$GITHUB_REPOSITORY" \
             --prerelease --target "$GITHUB_SHA" --title "AmiWave latest build" \
-            --notes "Automatic build of ${GITHUB_SHA::7}. Extract AmiWave.lha on the Amiga (or AmiWave.zip on a PC) and run AmiWave. Needs AHI; radio needs a TCP/IP stack such as Roadshow. AmiWave.ppc decodes on a PowerPC card under WarpOS; keep it next to AmiWave."
+            --notes "Automatic build of ${GITHUB_SHA::7}.
+
+          Pick the archive for your machine:
+          - AmiWave-classic: AmigaOS 3.x, 68020-68060 (with the WarpOS PPC decoder and the DSP3210 visualiser)
+          - AmiWave-vampire: Apollo Vampire (68080)
+          - AmiWave-emu68: Emu68 on the Raspberry Pi
+          - AmiWave-os4: AmigaOS 4
+          - AmiWave-morphos: MorphOS
+          - AmiWave-aros: AROS x86-64
+
+          Needs AHI; radio needs a TCP/IP stack."
+
+  # Tagged releases get every archive too.
+  release:
+    needs: [build, ports]
+    if: always() && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: AmiWave-*
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref, '-') }}
+          files: |
+            AmiWave-*.lha
+            AmiWave-*.zip

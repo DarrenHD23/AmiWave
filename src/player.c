@@ -162,8 +162,8 @@ static BOOL ahi_open(struct Player *pl)
     pl->bufmem[0] = AllocVec(AUDIO_BYTES + 64, MEMF_PUBLIC);
     pl->bufmem[1] = AllocVec(AUDIO_BYTES + 64, MEMF_PUBLIC);
     if (!pl->bufmem[0] || !pl->bufmem[1]) return FALSE;
-    pl->buf[0] = (WORD *)(((ULONG)pl->bufmem[0] + 31) & ~31UL);
-    pl->buf[1] = (WORD *)(((ULONG)pl->bufmem[1] + 31) & ~31UL);
+    pl->buf[0] = (WORD *)(((aw_uptr)pl->bufmem[0] + 31) & ~(aw_uptr)31);
+    pl->buf[1] = (WORD *)(((aw_uptr)pl->bufmem[1] + 31) & ~(aw_uptr)31);
     pl->ahi_open = TRUE;
     return TRUE;
 }
@@ -329,6 +329,10 @@ static int do_seek(struct Player *pl)
 static BOOL want_ppc(struct Player *pl)
 {
     int pref = pl->ps->decoder_pref;
+#ifdef AW_NO_PPC
+    (void)pref;
+    return FALSE;
+#endif
     if (pref == DEC_68K) return FALSE;
     if (!pl->ppc && !pl->ppc_tried) {
         pl->ppc_tried = TRUE;
@@ -519,7 +523,7 @@ static int play(struct Player *pl)
     }
 
     ObtainSemaphore(&ps->lock);
-    aw_strlcpy(ps->decoder, "68k", sizeof(ps->decoder));
+    aw_strlcpy(ps->decoder, AW_CPU, sizeof(ps->decoder));
     ReleaseSemaphore(&ps->lock);
     mad_stream_init(&d->stream);
     mad_frame_init(&d->frame);
@@ -681,8 +685,11 @@ BOOL player_start(struct PlayerShared *ps)
     struct Process *proc;
     g_ps = ps;
     ps->player_task = NULL;
-    proc = CreateNewProcTags(NP_Entry, (ULONG)player_entry,
-                             NP_Name, (ULONG)"AmiWave Player",
+    proc = CreateNewProcTags(NP_Entry, AWT player_entry,
+#ifdef __MORPHOS__
+                             NP_CodeType, CODETYPE_PPC,
+#endif
+                             NP_Name, AWT "AmiWave Player",
                              NP_StackSize, 65536,
                              NP_Priority, 1,
                              TAG_DONE);

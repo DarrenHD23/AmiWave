@@ -8,3 +8,5 @@ ppc/*.o
 ppc/*.so
 ppc/test/harness
 AmiWave.dsp
+AmiWave-*.lha
+AmiWave-*.zip

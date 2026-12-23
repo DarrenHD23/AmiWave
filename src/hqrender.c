@@ -279,22 +279,6 @@ static void text_shadowed(struct RFont *f, int x, int y, const char *s, int maxw
     rf_text(&ov, f, x, y, s, maxw, c, 255);
 }
 
-/* icon helpers: shapes drawn with a soft shadow below them */
-static void tri(int ax, int ay, int bx, int by, int cx, int cy, int sh)
-{
-    int p[6];
-    p[0] = ax + sh; p[1] = ay + sh; p[2] = bx + sh; p[3] = by + sh; p[4] = cx + sh; p[5] = cy + sh;
-    rg_poly(&ov, p, 3, BLACK, 90);
-    p[0] = ax; p[1] = ay; p[2] = bx; p[3] = by; p[4] = cx; p[5] = cy;
-    rg_poly(&ov, p, 3, WHITE, 255);
-}
-
-static void bar(int x0, int y0, int x1, int y1, int rad, int sh, rgb_t c)
-{
-    rg_rrect(&ov, x0 + sh, y0 + sh, x1 + sh, y1 + sh, rad, BLACK, 90);
-    rg_rrect(&ov, x0, y0, x1, y1, rad, c, 255);
-}
-
 static void build_overlay(const struct HQState *st)
 {
     int i, y;

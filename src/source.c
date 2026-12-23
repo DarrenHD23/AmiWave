@@ -15,9 +15,18 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 
+#if __has_include(<proto/bsdsocket.h>)
 #include <proto/bsdsocket.h>
+#else
+#include <proto/socket.h>
+#endif
 #include <sys/socket.h>
+#if __has_include(<sys/filio.h>)
 #include <sys/filio.h>
+#endif
+#if __has_include(<sys/ioctl.h>)
+#include <sys/ioctl.h>
+#endif
 #include <netinet/in.h>
 #include <netdb.h>
 
@@ -27,6 +36,9 @@
 #include "shared.h"
 
 struct Library *SocketBase = NULL;   /* opened on demand, see net_init() */
+#ifdef __amigaos4__
+struct SocketIFace *ISocket = NULL;
+#endif
 
 #define RING_SIZE      (192 * 1024)
 #define AW_EWOULDBLOCK 35
@@ -279,12 +291,25 @@ static int net_init(struct Source *s)
         aw_strlcpy(s->error, "No TCP/IP stack (bsdsocket.library)", sizeof(s->error));
         return 0;
     }
+#ifdef __amigaos4__
+    ISocket = (struct SocketIFace *)GetInterface(SocketBase, "main", 1, NULL);
+    if (!ISocket) {
+        CloseLibrary(SocketBase);
+        SocketBase = NULL;
+        aw_strlcpy(s->error, "bsdsocket.library has no interface", sizeof(s->error));
+        return 0;
+    }
+#endif
     return 1;
 }
 
 void src_net_cleanup(void)
 {
     if (SocketBase) {
+#ifdef __amigaos4__
+        if (ISocket) DropInterface((struct Interface *)ISocket);
+        ISocket = NULL;
+#endif
         CloseLibrary(SocketBase);
         SocketBase = NULL;
     }

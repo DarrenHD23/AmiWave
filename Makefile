@@ -1,14 +1,87 @@
-# AmiWave - build with the m68k-amigaos GCC cross compiler
-#   make            -> AmiWave (68020-68060, no FPU needed)
-#   make dist       -> AmiWave.lha / AmiWave.zip ready for the Amiga
+# AmiWave - one source tree, several Amiga-like systems
+#
+#   make                    classic 68k AmigaOS 3.x (68020-68060)
+#   make TARGET=vampire     Apollo Vampire (68080)
+#   make TARGET=emu68       Emu68 on the Raspberry Pi
+#   make TARGET=os4         AmigaOS 4 (PowerPC)
+#   make TARGET=morphos     MorphOS (PowerPC)
+#   make TARGET=aros        AROS (x86-64; AROS_CC=i386-aros-gcc for 32-bit)
+#   make TARGET=... dist    AmiWave-<target>.lha / .zip ready to copy over
+#
+# Every target needs its cross compiler on the PATH (the amigadev/crosstools
+# Docker images have them).
 
-CC      = m68k-amigaos-gcc
-CPU     = -m68020-60 -mtune=68030
-CFLAGS  = -O2 $(CPU) -noixemul -fomit-frame-pointer -Wall -Wno-pointer-sign \
-          -Isrc -Ilibmad
-MADFLAGS = -O2 $(CPU) -noixemul -fomit-frame-pointer -w \
-          -DHAVE_CONFIG_H -DFPM_DEFAULT -Ilibmad
-LDFLAGS = $(CPU) -noixemul -s
+TARGET ?= classic
+
+COMMON  = -O2 -fomit-frame-pointer -Wall -Wno-pointer-sign -Isrc -Ilibmad
+MADCOMMON = -O2 -fomit-frame-pointer -w -DHAVE_CONFIG_H -Ilibmad
+DEFS    =
+LIBS    =
+STRIP   = -s
+
+ifeq ($(TARGET),classic)
+  CC      = m68k-amigaos-gcc
+  CPU     = -m68020-60 -mtune=68030
+  MADCPU  = $(CPU)
+  SYS     = -noixemul
+  FPM     = -DFPM_DEFAULT
+endif
+
+ifeq ($(TARGET),vampire)
+  CC      = m68k-amigaos-gcc
+  # gcc versions with 68080 support get -m68080, the others the 060 model
+  CPU    := $(shell echo 'int x;' | m68k-amigaos-gcc -m68080 -x c -c -o /dev/null - 2>/dev/null && echo -m68080 || echo -m68060)
+  # the 080 has the 32x32->64 multiply the 060 lacks: the 040 model emits it
+  MADCPU  = -m68040 -mtune=68060
+  SYS     = -noixemul
+  FPM     = -DFPM_64BIT -DOPT_ACCURACY
+  DEFS    = -DAW_VAMPIRE
+endif
+
+ifeq ($(TARGET),emu68)
+  CC      = m68k-amigaos-gcc
+  # Emu68 presents a 68040; its JIT turns 64-bit multiplies into one ARM op
+  CPU     = -m68040 -mtune=68040
+  MADCPU  = $(CPU)
+  SYS     = -noixemul
+  FPM     = -DFPM_64BIT -DOPT_ACCURACY
+  DEFS    = -DAW_EMU68
+endif
+
+ifeq ($(TARGET),os4)
+  CC      = ppc-amigaos-gcc
+  CPU     =
+  MADCPU  =
+  SYS     = -mcrt=newlib
+  FPM     = -DFPM_64BIT -DOPT_ACCURACY
+  DEFS    = -D__USE_INLINE__ -D__USE_OLD_TIMEVAL__
+  LIBS    = -lauto
+endif
+
+ifeq ($(TARGET),morphos)
+  CC      = ppc-morphos-gcc
+  CPU     =
+  MADCPU  =
+  SYS     = -noixemul
+  FPM     = -DFPM_64BIT -DOPT_ACCURACY
+endif
+
+ifeq ($(TARGET),aros)
+  AROS_CC ?= x86_64-aros-gcc
+  CC      = $(AROS_CC)
+  CPU     =
+  MADCPU  =
+  SYS     =
+  FPM     = -DFPM_64BIT -DOPT_ACCURACY
+endif
+
+ifndef CC
+  $(error unknown TARGET $(TARGET): classic vampire emu68 os4 morphos aros)
+endif
+
+CFLAGS   = $(COMMON) $(CPU) $(SYS) $(DEFS)
+MADFLAGS = $(MADCOMMON) $(MADCPU) $(SYS) $(FPM)
+LDFLAGS  = $(CPU) $(SYS) $(STRIP)
 
 SRC = src/main.c src/player.c src/source.c src/playlist.c src/plwin.c src/vis.c \
       src/ppcdecoder.c src/dspvis.c src/rgbgfx.c src/hqrender.c src/fontdata.c \
@@ -17,38 +90,45 @@ MAD = libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huffman.c \
       libmad/layer12.c libmad/layer3.c libmad/stream.c libmad/synth.c \
       libmad/timer.c libmad/version.c
 
-OBJ = $(SRC:src/%.c=build/%.o) $(MAD:libmad/%.c=build/mad_%.o)
+B   = build/$(TARGET)
+OBJ = $(SRC:src/%.c=$(B)/%.o) $(MAD:libmad/%.c=$(B)/mad_%.o)
+EXE = $(B)/AmiWave
 
-all: AmiWave
+all: $(EXE)
 
-# PowerPC (WarpOS) decoder module, needs powerpc-linux-gnu-gcc
+# PowerPC (WarpOS) decoder module for the classic build, needs powerpc-linux-gnu-gcc
 ppc:
 	$(MAKE) -C ppc
 
-AmiWave: $(OBJ)
-	$(CC) $(LDFLAGS) -o $@ $(OBJ)
+$(EXE): $(OBJ)
+	$(CC) $(LDFLAGS) -o $@ $(OBJ) $(LIBS)
 
-build/%.o: src/%.c src/*.h
-	@mkdir -p build
+$(B)/%.o: src/%.c src/*.h
+	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-build/mad_%.o: libmad/%.c
-	@mkdir -p build
+$(B)/mad_%.o: libmad/%.c
+	@mkdir -p $(B)
 	$(CC) $(MADFLAGS) -c -o $@ $<
 
-dist: AmiWave
-	rm -rf dist && mkdir -p dist/AmiWave
-	cp AmiWave dist/AmiWave/
-	cp AmiWave.ppc dist/AmiWave/ 2>/dev/null || echo "note: AmiWave.ppc not built (make ppc)"
-	cp AmiWave.dsp dist/AmiWave/ 2>/dev/null || echo "note: AmiWave.dsp not built (dsp/build.sh)"
-	cp README.md dist/AmiWave/AmiWave.readme
-	cp extras/AmiWave.info dist/AmiWave/AmiWave.info 2>/dev/null || true
-	cp extras/drawer.info dist/AmiWave.info 2>/dev/null || true
-	cd dist && (lha ao5 ../AmiWave.lha AmiWave AmiWave.info 2>/dev/null || lha a ../AmiWave.lha AmiWave) || true
-	cd dist && zip -qr ../AmiWave.zip AmiWave AmiWave.info 2>/dev/null || cd dist && zip -qr ../AmiWave.zip AmiWave
+# the archive: AmiWave-<target>.lha and .zip, each holding an AmiWave drawer
+DIST = dist/$(TARGET)
+dist: $(EXE)
+	rm -rf $(DIST) && mkdir -p $(DIST)/AmiWave
+	cp $(EXE) $(DIST)/AmiWave/AmiWave
+	if [ "$(TARGET)" = classic ]; then \
+	  cp AmiWave.ppc $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.ppc not built (make ppc)"; \
+	  cp AmiWave.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.dsp not built (dsp/build.sh)"; \
+	fi
+	cp README.md $(DIST)/AmiWave/AmiWave.readme
+	cp extras/AmiWave.info $(DIST)/AmiWave/AmiWave.info 2>/dev/null || true
+	cp extras/drawer.info $(DIST)/AmiWave.info 2>/dev/null || true
+	cd $(DIST) && (lha ao5 ../../AmiWave-$(TARGET).lha AmiWave AmiWave.info >/dev/null 2>&1 || \
+	               lha a ../../AmiWave-$(TARGET).lha AmiWave >/dev/null 2>&1 || true)
+	cd $(DIST) && zip -qr ../../AmiWave-$(TARGET).zip AmiWave AmiWave.info
 
 clean:
-	rm -rf build dist AmiWave AmiWave.lha AmiWave.zip
+	rm -rf build dist AmiWave-*.lha AmiWave-*.zip
 	$(MAKE) -C ppc clean
 
 .PHONY: all ppc dist clean

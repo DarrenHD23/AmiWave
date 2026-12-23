@@ -8,6 +8,7 @@
 #include <exec/semaphores.h>
 #include <exec/tasks.h>
 #include "vis.h"
+#include "platform.h"
 
 #define AW_VERSION   "1.0"
 #define AW_STR       128

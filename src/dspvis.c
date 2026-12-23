@@ -11,6 +11,14 @@
  * (DSPCOMPAT) asks for on accelerator boards. We never wait for the DSP:
  * the answer for frame n is picked up at frame n+1.
  */
+#include "platform.h"
+#include <exec/types.h>
+#include <proto/exec.h>
+#include "shared.h"
+#include "dspvis.h"
+
+#ifndef AW_NO_DSP
+
 #include <exec/types.h>
 #include <exec/memory.h>
 #include <exec/io.h>
@@ -317,3 +325,19 @@ int dspvis_frame(const short *samples, const int *edges, int nbands, long *lg8)
     pending = TRUE;
     return got;
 }
+
+#else  /* AW_NO_DSP */
+
+BOOL dspvis_open(char *err)
+{
+    aw_strlcpy(err, "no DSP3210 support in this build", 128);
+    return FALSE;
+}
+void dspvis_close(void) {}
+BOOL dspvis_active(void) { return FALSE; }
+int dspvis_frame(const short *samples, const int *edges, int nbands, long *lg8)
+{
+    (void)samples; (void)edges; (void)nbands; (void)lg8;
+    return 0;
+}
+#endif

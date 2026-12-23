@@ -8,7 +8,11 @@
 #define STDC_HEADERS 1
 #define NDEBUG 1
 #define SIZEOF_INT 4
+#ifdef __SIZEOF_LONG__
+#define SIZEOF_LONG __SIZEOF_LONG__
+#else
 #define SIZEOF_LONG 4
+#endif
 #define SIZEOF_LONG_LONG 8
 #define PACKAGE "libmad"
 #define VERSION "0.15.1b"
