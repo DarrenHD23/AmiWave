@@ -450,7 +450,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     for (i = 0; i < MHI_NBUF; i++) if (!bufs[i]) break;
     if (sig >= 0 && i == MHI_NBUF) h = mhi_alloc_decoder(b, FindTask(NULL), 1UL << sig);
     if (!h) {
-        mhi_failed(pl, " refused to start (DSP busy?)");
+        mhi_failed(pl, " refused to start");
         if (sig >= 0) FreeSignal(sig);
         for (i = 0; i < MHI_NBUF; i++) if (bufs[i]) FreeVec(bufs[i]);
         *failed = 1;

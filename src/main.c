@@ -1881,7 +1881,9 @@ static BOOL choose_mhi_driver(void)
    does), so the visualiser lets go of the DSP until the decoder changes. */
 static void dsp_share(void)
 {
-    if (app.decoder == DEC_MHI) { if (dspvis_active()) dspvis_close(); }
+    /* close even if the visualiser isn't running: it may still hold the
+       device open (exclusively) after a half-finished start */
+    if (app.decoder == DEC_MHI) dspvis_close();
     else if (app.dspvis && !dspvis_active()) {
         char err[128];
         if (!dspvis_open(err)) app.dspvis = 0;
