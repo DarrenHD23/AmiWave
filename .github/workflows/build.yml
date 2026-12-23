@@ -116,7 +116,12 @@ jobs:
       - name: Tools
         run: |
           which lha zip || (apt-get update -qq && apt-get install -y -qq zip >/dev/null) || true
-          ls /opt /opt/*/bin 2>/dev/null | head -40 || true
+          if [ "${{ matrix.target }}" = aros ]; then
+            find / -path /proc -prune -o -path "*exec/types.h" -print 2>/dev/null | head
+            find / -path /proc -prune -o -name "libamiga.a" -print 2>/dev/null | head
+            x86_64-aros-gcc -v 2>&1 | tail -3
+            echo | x86_64-aros-gcc -E -v - 2>&1 | sed -n '/search starts/,/End of/p'
+          fi
       - name: Build and package
         run: |
           make -j2 TARGET=${{ matrix.target }} dist

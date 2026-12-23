@@ -33,6 +33,17 @@
 #include <string.h>
 
 #include "source.h"
+
+#ifdef __amigaos4__
+/* AmigaOS 4 replaced Seek() with 64-bit calls */
+static LONG aw_seek(BPTR fh, LONG pos, LONG mode)
+{
+    int64 old = GetFilePosition(fh);
+    if (!ChangeFilePosition(fh, pos, mode)) return -1;
+    return (LONG)old;
+}
+#define Seek aw_seek
+#endif
 #include "shared.h"
 
 struct Library *SocketBase = NULL;   /* opened on demand, see net_init() */
