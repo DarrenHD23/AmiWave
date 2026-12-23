@@ -175,7 +175,7 @@ void rg_poly(struct RBuf *b, const int *pts, int n, rgb_t c, int a)
     int miny = 1 << 30, maxy = -(1 << 30), minx = 1 << 30, maxx = -(1 << 30);
     int i, y, s;
     static unsigned short acc[4096];
-    int xs[32];
+    int xs[96];
     for (i = 0; i < n; i++) {
         if (pts[i * 2] < minx) minx = pts[i * 2];
         if (pts[i * 2] > maxx) maxx = pts[i * 2];
@@ -185,7 +185,7 @@ void rg_poly(struct RBuf *b, const int *pts, int n, rgb_t c, int a)
     minx = minx / FX - 1; maxx = maxx / FX + 1;
     if (minx < 0) minx = 0;
     if (maxx >= b->w) maxx = b->w - 1;
-    if (maxx - minx + 2 > 4096 || n > 16) return;
+    if (maxx - minx + 2 > 4096 || n > 96) return;
     for (y = miny / FX - 1; y <= maxy / FX + 1; y++) {
         if (y < 0 || y >= b->h) continue;
         memset(acc, 0, (maxx - minx + 2) * sizeof(acc[0]));

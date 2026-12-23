@@ -7,14 +7,14 @@
 #define AW_HQRENDER_H
 
 #include <stdint.h>
+#include "viz.h"
 
 enum { HQB_CLOSE, HQB_PREV, HQB_PLAY, HQB_NEXT, HQB_STAR, HQB_MODE, HQB_THEME, HQB_LIST, HQB_N };
 enum { HQI_PLAY, HQI_PAUSE, HQI_STOP };
 
 struct HQState {
     int w, h;
-    int borderless;                 /* rounded corners, own close and grip */
-    uint32_t corner_rgb;            /* screen colour behind the corners    */
+    int borderless;                 /* 3D frame, own close and grip        */
 
     const unsigned char (*grad)[3]; /* 5 colours, top to bottom            */
     const unsigned char *peak;
@@ -25,6 +25,11 @@ struct HQState {
     const int *lit;                 /* rows lit per column                 */
     const int *peakrow;
     const short *scope;             /* 256 samples                         */
+    struct Viz *viz;                /* Battery Buddy styles (mode >= 3)    */
+    int viz_style, vx, vy, vw, vh;
+
+    /* progress bar: pos 0..1000, -1 none, -2 live stream */
+    int pb_x0, pb_x1, pb_y, pb_t, pb_pos;
 
     const char *title, *artist, *status;
     int artist_is_error;

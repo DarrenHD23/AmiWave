@@ -36,6 +36,7 @@
 #include "tables.h"
 #include "dspvis.h"
 #include "hqrender.h"
+#include "viz.h"
 
 long __oslibversion = 39;      /* auto-opened libraries: OS 3.0+ */
 
@@ -80,13 +81,19 @@ static const struct Theme themes[] = {
 static LONG pen_grad[GRAD_PENS], pen_bg[BG_PENS];
 static LONG pen_peak, pen_white, pen_black, pen_ring, pen_star, pen_dim, pen_frame;
 static BOOL pens_ok;
+#define NPAL (GRAD_PENS + BG_PENS + 4)
+static LONG pal_pen[NPAL];
+static UBYTE pal_rgb[NPAL][3];
+static int npal;
 
 /* ------------------------------------------------------------------ */
 /* window and rendering state                                           */
 /* ------------------------------------------------------------------ */
 
 enum { B_CLOSE, B_PREV, B_PLAY, B_NEXT, B_STAR, B_MODE, B_THEME, B_LIST, NBUTTONS };
-enum { MODE_SPECTRUM, MODE_MIRROR, MODE_SCOPE, NMODES };
+enum { MODE_SPECTRUM, MODE_MIRROR, MODE_SCOPE, MODE_BB, NMODES = MODE_BB + VIZ_STYLES - 1 };
+#define IS_BB(m)  ((m) >= MODE_BB)
+#define BB_STYLE(m) ((m) - MODE_BB + 1)      /* viz.c style 1..18 */
 
 struct Btn { WORD cx, cy, r; };
 
@@ -96,12 +103,18 @@ static struct {
     WORD cols, rows, pitch, cell;
     struct Btn btn[NBUTTONS];
     WORD size_x, size_y;     /* resize handle area (from here to corner) */
+    WORD vx, vy, vw, vh;     /* Battery Buddy visualiser area */
+    WORD pb_x0, pb_x1, pb_y, pb_t;   /* progress bar */
 } lay;
+
+static struct Viz viz;
+static ULONG viz_ms;
+static int seeking = 0, seek_pm, seek_show;
 
 static struct BitMap *offbm;
 static struct RastPort offrp;
 static struct AreaInfo areainfo;
-static WORD areabuf[120];
+static WORD areabuf[600];
 static struct TmpRas tmpras;
 static PLANEPTR tmpraster;
 static WORD tmpw, tmph;
@@ -134,6 +147,8 @@ static BOOL timer_pending;
 /* what is shown (copied from the player under its lock) */
 static char disp_title[AW_STR], disp_artist[AW_STR], disp_msg[AW_STR];
 static int  disp_state;
+static ULONG disp_duration;
+static BOOL disp_seekable;
 static ULONG disp_elapsed, disp_bitrate, disp_rate;
 static BOOL disp_stream;
 static char disp_decoder[8];
@@ -211,6 +226,26 @@ static void obtain_pens(void)
     pen_star = getpen(star);
     pen_dim = getpen(dim);
     pen_frame = getpen(frame);
+    /* what the Battery Buddy styles may pick from */
+    npal = 0;
+    for (i = 0; i < GRAD_PENS; i++) {
+        int pos = i * 4 * 64 / (GRAD_PENS - 1), seg = pos / 64;
+        if (seg > 3) seg = 3;
+        pal_pen[npal] = pen_grad[i];
+        mix(pal_rgb[npal], t->grad[seg], t->grad[seg + 1], pos - seg * 64, 64);
+        npal++;
+    }
+    for (i = 0; i < BG_PENS; i++) {
+        int half = BG_PENS / 2;
+        pal_pen[npal] = pen_bg[i];
+        if (i < half) mix(pal_rgb[npal], t->bg[0], t->bg[1], i, half);
+        else mix(pal_rgb[npal], t->bg[1], t->bg[2], i - half, BG_PENS - half - 1);
+        npal++;
+    }
+    pal_pen[npal] = pen_white; memcpy(pal_rgb[npal++], white, 3);
+    pal_pen[npal] = pen_peak; memcpy(pal_rgb[npal++], t->peak, 3);
+    pal_pen[npal] = pen_dim; memcpy(pal_rgb[npal++], dim, 3);
+    pal_pen[npal] = pen_frame; memcpy(pal_rgb[npal++], frame, 3);
     pens_ok = TRUE;
 }
 
@@ -255,6 +290,13 @@ static void setup_fonts(void)
     font_for_h = h;
 }
 
+/* the LED wall needs one bar per column; the Battery Buddy styles use 32 */
+static void setup_vis(void)
+{
+    if (IS_BB(app.mode)) vis_setup(&vis, VIZ_BANDS, 64);
+    else vis_setup(&vis, lay.cols, lay.rows);
+}
+
 static void do_layout(void)
 {
     WORD w = CW, h = CH;
@@ -266,10 +308,10 @@ static void do_layout(void)
     lay.gx0 = w * 5 / 100;
     lay.gx1 = w - w * 5 / 100;
     lay.gy0 = h * 16 / 100;
-    lay.gy1 = h * 90 / 100;
+    lay.gy1 = h * 83 / 100;
     gh = lay.gy1 - lay.gy0;
     gw = lay.gx1 - lay.gx0;
-    lay.pitch = gh / 14;
+    lay.pitch = gh / 13;
     if (lay.pitch < 4) lay.pitch = 4;
     lay.rows = gh / lay.pitch;
     lay.cols = gw / lay.pitch;
@@ -284,9 +326,9 @@ static void do_layout(void)
 
     s = h;
     lay.btn[B_CLOSE].cx = w - s * 12 / 100;  lay.btn[B_CLOSE].cy = s * 12 / 100;  lay.btn[B_CLOSE].r = s * 8 / 100;
-    lay.btn[B_PREV].cx = w * 29 / 100;       lay.btn[B_PREV].cy = s * 63 / 100;   lay.btn[B_PREV].r = s * 19 / 100;
-    lay.btn[B_PLAY].cx = w * 50 / 100;       lay.btn[B_PLAY].cy = s * 63 / 100;   lay.btn[B_PLAY].r = s * 19 / 100;
-    lay.btn[B_NEXT].cx = w * 71 / 100;       lay.btn[B_NEXT].cy = s * 63 / 100;   lay.btn[B_NEXT].r = s * 19 / 100;
+    lay.btn[B_PREV].cx = w * 29 / 100;       lay.btn[B_PREV].cy = s * 60 / 100;   lay.btn[B_PREV].r = s * 18 / 100;
+    lay.btn[B_PLAY].cx = w * 50 / 100;       lay.btn[B_PLAY].cy = s * 60 / 100;   lay.btn[B_PLAY].r = s * 18 / 100;
+    lay.btn[B_NEXT].cx = w * 71 / 100;       lay.btn[B_NEXT].cy = s * 60 / 100;   lay.btn[B_NEXT].r = s * 18 / 100;
     for (i = B_STAR; i <= B_LIST; i++) {
         lay.btn[i].cx = w - s * 12 / 100;
         lay.btn[i].cy = s * (29 + (i - B_STAR) * 16) / 100;
@@ -301,7 +343,16 @@ static void do_layout(void)
         lay.size_x = lay.size_y = 32000;
     }
 
-    vis_setup(&vis, lay.cols, lay.rows);
+    lay.vx = w * 5 / 100;
+    lay.vy = h * 16 / 100;
+    lay.vw = w - w * 10 / 100;
+    lay.vh = lay.gy1 - lay.vy;
+    lay.pb_x0 = w * 5 / 100;
+    lay.pb_x1 = w - h / 5;
+    lay.pb_y = h * 87 / 100;
+    lay.pb_t = h / 70 < 3 ? 3 : h / 70;
+
+    setup_vis();
     setup_fonts();
 }
 
@@ -433,33 +484,15 @@ static void draw_background(void)
         WORD x0 = w * i / BG_PENS, x1 = w * (i + 1) / BG_PENS - 1;
         box(pen_bg[i], x0, 0, x1, h - 1);
     }
-    /* rounded frame */
+    /* square window, raised 3D bevel */
     if (app.winstyle == WS_BORDERLESS) {
-        WORD r = h / 10;
-        SetAPen(rp, pen_frame);
-        Move(rp, r, 0); Draw(rp, w - 1 - r, 0);
-        Move(rp, r, h - 1); Draw(rp, w - 1 - r, h - 1);
-        Move(rp, 0, r); Draw(rp, 0, h - 1 - r);
-        Move(rp, w - 1, r); Draw(rp, w - 1, h - 1 - r);
-        /* cut the corners with the screen background colour */
-        for (i = 0; i < r; i++) {
-            /* x where the quarter circle starts on this row */
-            LONG dy = r - i, dx = 0;
-            while ((dx + 1) * (dx + 1) + dy * dy <= r * r) dx++;
-            {
-                WORD cut = r - dx;
-                if (cut > 0) {
-                    box(0, 0, i, cut - 1, i);
-                    box(0, w - cut, i, w - 1, i);
-                    box(0, 0, h - 1 - i, cut - 1, h - 1 - i);
-                    box(0, w - cut, h - 1 - i, w - 1, h - 1 - i);
-                }
-                SetAPen(rp, pen_frame);
-                WritePixel(rp, cut, i);
-                WritePixel(rp, w - 1 - cut, i);
-                WritePixel(rp, cut, h - 1 - i);
-                WritePixel(rp, w - 1 - cut, h - 1 - i);
-            }
+        WORD bw = h / 70 < 2 ? 2 : h / 70;
+        for (i = 0; i < bw; i++) {
+            LONG lt = i == 0 ? pen_white : pen_ring, dk = i == 0 ? pen_black : pen_frame;
+            SetAPen(rp, lt);
+            Move(rp, i, h - 1 - i); Draw(rp, i, i); Draw(rp, w - 1 - i, i);
+            SetAPen(rp, dk);
+            Move(rp, w - 1 - i, i + 1); Draw(rp, w - 1 - i, h - 1 - i); Draw(rp, i + 1, h - 1 - i);
         }
     }
 }
@@ -508,6 +541,149 @@ static void draw_leds(void)
     }
 }
 
+/* ---- the Battery Buddy styles on pens ---- */
+
+static LONG nearest_pen(uint32_t c, int a)
+{
+    int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255, i, best = 0;
+    LONG bd = 0x7fffffff;
+    if (a < 250) {
+        /* blend towards the middle of the background */
+        const UBYTE *m = pal_rgb[GRAD_PENS + BG_PENS / 2];
+        r = (r * a + m[0] * (255 - a)) / 255;
+        g = (g * a + m[1] * (255 - a)) / 255;
+        b = (b * a + m[2] * (255 - a)) / 255;
+    }
+    for (i = 0; i < npal; i++) {
+        LONG dr = r - pal_rgb[i][0], dg = g - pal_rgb[i][1], db = b - pal_rgb[i][2];
+        LONG d = dr * dr * 3 + dg * dg * 4 + db * db * 2;
+        if (d < bd) { bd = d; best = i; }
+    }
+    return pal_pen[best];
+}
+
+/* the classic renderer has no clipping: shapes must stay inside */
+static BOOL inside(LONG x0, LONG y0, LONG x1, LONG y1)
+{
+    return x0 >= 0 && y0 >= 0 && x1 < lay.w && y1 < lay.h;
+}
+
+static void pc_rect(void *c, int x0, int y0, int x1, int y1, uint32_t col, int a)
+{
+    if (a < 40) return;
+    box(nearest_pen(col, a), x0 / VIZ_FX, y0 / VIZ_FX, (x1 - 1) / VIZ_FX, (y1 - 1) / VIZ_FX);
+}
+static void pc_rrect(void *c, int x0, int y0, int x1, int y1, int r, uint32_t col, int a)
+{
+    pc_rect(c, x0, y0, x1, y1, col, a);
+}
+static void pc_disc(void *c, int x, int y, int r, uint32_t col, int a)
+{
+    x /= VIZ_FX; y /= VIZ_FX; r /= VIZ_FX;
+    if (a < 40 || r < 1 || !inside(x - r, y - r, x + r, y + r)) return;
+    disc(nearest_pen(col, a), x, y, r);
+}
+static void pc_ring(void *c, int x, int y, int r, int t, uint32_t col, int a)
+{
+    x /= VIZ_FX; y /= VIZ_FX; r /= VIZ_FX; t /= VIZ_FX;
+    if (a < 40 || r < 2 || !inside(x - r, y - r, x + r, y + r)) return;
+    ring(nearest_pen(col, a), x, y, r, t < 1 ? 1 : t);
+}
+static void pc_line(void *c, int x0, int y0, int x1, int y1, int t, uint32_t col, int a)
+{
+    WORD tw = t / VIZ_FX;
+    x0 /= VIZ_FX; y0 /= VIZ_FX; x1 /= VIZ_FX; y1 /= VIZ_FX;
+    if (a < 40) return;
+    if (!inside((x0 < x1 ? x0 : x1) - tw, (y0 < y1 ? y0 : y1) - tw, (x0 > x1 ? x0 : x1) + tw, (y0 > y1 ? y0 : y1) + tw)) return;
+    if (tw <= 1) line(nearest_pen(col, a), x0, y0, x1, y1);
+    else thick_line(nearest_pen(col, a), x0, y0, x1, y1, tw);
+}
+static void pc_poly(void *c, const int *p, int n, uint32_t col, int a)
+{
+    WORD q[2 * 96];
+    int i;
+    if (a < 40 || n > 96) return;
+    for (i = 0; i < n; i++) {
+        q[i * 2] = p[i * 2] / VIZ_FX;
+        q[i * 2 + 1] = p[i * 2 + 1] / VIZ_FX;
+        if (!inside(q[i * 2], q[i * 2 + 1], q[i * 2], q[i * 2 + 1])) return;
+    }
+    poly(nearest_pen(col, a), q, n);
+}
+static void pc_text(void *c, int x, int y, const char *s, uint32_t col, int a)
+{
+    if (!font_small) return;
+    SetFont(rp, font_small);
+    SetSoftStyle(rp, 0, FSF_BOLD);
+    SetDrMd(rp, JAM1);
+    SetAPen(rp, nearest_pen(col, 255));
+    Move(rp, x / VIZ_FX, y / VIZ_FX + font_small->tf_Baseline / 2);
+    Text(rp, (STRPTR)s, strlen(s));
+}
+
+static struct VizColours viz_colours(void)
+{
+    struct VizColours vc;
+    vc.grad = themes[app.theme].grad;
+    vc.cap = ((uint32_t)themes[app.theme].peak[0] << 16) | ((uint32_t)themes[app.theme].peak[1] << 8) | themes[app.theme].peak[2];
+    return vc;
+}
+
+static void draw_viz_pens(void)
+{
+    struct VizCanvas cv;
+    struct VizColours vc = viz_colours();
+    cv.ctx = NULL; cv.rect = pc_rect; cv.rrect = pc_rrect; cv.disc = pc_disc; cv.ring = pc_ring;
+    cv.line = pc_line; cv.poly = pc_poly; cv.text = pc_text;
+    viz_draw(&viz, &cv, BB_STYLE(app.mode), lay.vx, lay.vy, lay.vw, lay.vh, &vc, vis_window);
+}
+
+/* ---- progress bar ---- */
+
+/* 0..1000, -1 nothing to show, -2 a live stream */
+static int progress_pos(void)
+{
+    if (disp_state != PS_PLAYING && disp_state != PS_PAUSED) return -1;
+    if (disp_stream) return -2;
+    if (seeking || seek_show > 0) return seek_pm;
+    if (!disp_duration) return -1;
+    if (disp_elapsed >= disp_duration) return 1000;
+    return (int)(disp_elapsed * 1000 / disp_duration);
+}
+
+static void draw_progress(void)
+{
+    int pos = progress_pos();
+    WORD y = lay.pb_y, t = lay.pb_t;
+    if (pos == -1) return;
+    box(pen_black, lay.pb_x0, y - t / 2 + 1, lay.pb_x1, y + t / 2 + 1);
+    box(pos == -2 ? pen_bg[BG_PENS / 2] : pen_frame, lay.pb_x0, y - t / 2, lay.pb_x1, y + t / 2);
+    if (pos >= 0) {
+        WORD xp = lay.pb_x0 + (LONG)(lay.pb_x1 - lay.pb_x0) * pos / 1000, k;
+        for (k = 0; k < 8; k++) {
+            WORD a = lay.pb_x0 + (xp - lay.pb_x0) * k / 8, e = lay.pb_x0 + (xp - lay.pb_x0) * (k + 1) / 8;
+            box(pen_grad[GRAD_PENS - 1 - k * (GRAD_PENS - 1) / 7], a, y - t / 2, e, y + t / 2);
+        }
+        if (inside(xp - t * 2, y - t * 2, xp + t * 2, y + t * 2)) {
+            disc(pen_white, xp, y, t * 19 / 10 / 2 + t / 2);
+            disc(pen_grad[GRAD_PENS / 2], xp, y, t / 2);
+        }
+    }
+}
+
+static int progress_hit(WORD x, WORD y)
+{
+    if (!disp_seekable || disp_stream || (disp_state != PS_PLAYING && disp_state != PS_PAUSED)) return 0;
+    return x >= lay.pb_x0 - lay.pb_t * 2 && x <= lay.pb_x1 + lay.pb_t * 2 &&
+           y >= lay.pb_y - lay.h / 22 && y <= lay.pb_y + lay.h / 30;
+}
+
+static int progress_at(WORD x)
+{
+    LONG pm = (LONG)(x - lay.pb_x0) * 1000 / (lay.pb_x1 - lay.pb_x0 ? lay.pb_x1 - lay.pb_x0 : 1);
+    return pm < 0 ? 0 : pm > 1000 ? 1000 : (int)pm;
+}
+
 static void draw_transport(void)
 {
     int i;
@@ -518,47 +694,46 @@ static void draw_transport(void)
         LONG pen = (pressed == i && hover_press == i) ? pen_dim : pen_white;
         ring(pressed == i && hover_press == i ? pen_white : pen_ring, cx, cy, b->r, b->r > 30 ? 2 : 1);
 
-        if (i == B_PREV || i == B_NEXT) {
-            WORD dir = (i == B_NEXT) ? 1 : -1;
-            WORD tri[6];
-            WORD bx = cx + dir * s * 6 / 10;
-            WORD tip = cx + dir * s * 45 / 100;
-            WORD base = cx - dir * s * 55 / 100;
-            /* shadow then icon */
-            tri[0] = base + 2; tri[1] = cy - s * 6 / 10 + 2;
-            tri[2] = tip + 2;  tri[3] = cy + 2;
-            tri[4] = base + 2; tri[5] = cy + s * 6 / 10 + 2;
-            poly(pen_black, tri, 3);
-            tri[0] = base; tri[1] = cy - s * 6 / 10;
-            tri[2] = tip;  tri[3] = cy;
-            tri[4] = base; tri[5] = cy + s * 6 / 10;
-            poly(pen, tri, 3);
-            if (dir > 0) box(pen, bx - t, cy - s * 6 / 10, bx + t, cy + s * 6 / 10);
-            else box(pen, bx - t, cy - s * 6 / 10, bx + t, cy + s * 6 / 10);
-        } else {
+        {
+            /* Battery Buddy media card icons: u = 0.17 of the diameter */
+            WORD u = b->r * 34 / 100, tri[6], k, pass;
             BOOL show_pause = (disp_state == PS_PLAYING || disp_state == PS_CONNECTING ||
                                disp_state == PS_BUFFERING);
-            if (show_pause && disp_stream && disp_state == PS_PLAYING) {
-                /* live radio: stop square */
-                box(pen_black, cx - s / 2 + 2, cy - s / 2 + 2, cx + s / 2 + 2, cy + s / 2 + 2);
-                box(pen, cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2);
-            } else if (show_pause) {
-                WORD bw = s / 3 + 1;
-                box(pen_black, cx - s / 2 - bw / 2 + 2, cy - s * 6 / 10 + 2, cx - s / 2 + bw / 2 + 2, cy + s * 6 / 10 + 2);
-                box(pen_black, cx + s / 2 - bw / 2 + 2, cy - s * 6 / 10 + 2, cx + s / 2 + bw / 2 + 2, cy + s * 6 / 10 + 2);
-                box(pen, cx - s / 2 - bw / 2, cy - s * 6 / 10, cx - s / 2 + bw / 2, cy + s * 6 / 10);
-                box(pen, cx + s / 2 - bw / 2, cy - s * 6 / 10, cx + s / 2 + bw / 2, cy + s * 6 / 10);
-            } else {
-                WORD tri[6];
-                tri[0] = cx - s * 4 / 10 + 2; tri[1] = cy - s * 7 / 10 + 2;
-                tri[2] = cx + s * 7 / 10 + 2; tri[3] = cy + 2;
-                tri[4] = cx - s * 4 / 10 + 2; tri[5] = cy + s * 7 / 10 + 2;
-                poly(pen_black, tri, 3);
-                tri[0] -= 2; tri[1] -= 2; tri[2] -= 2; tri[3] -= 2; tri[4] -= 2; tri[5] -= 2;
-                poly(pen, tri, 3);
+            BOOL show_stop = show_pause && disp_stream && disp_state == PS_PLAYING;
+            (void)s; (void)t;
+            for (pass = 0; pass < 2; pass++) {
+                WORD o = pass ? 0 : 2;
+                LONG pn = pass ? pen : pen_black;
+                if (i == B_PREV || i == B_NEXT) {
+                    WORD sg = i == B_NEXT ? 1 : -1;
+                    tri[0] = cx + sg * u + o;            tri[1] = cy + o;
+                    tri[2] = cx - sg * u * 6 / 10 + o;   tri[3] = cy - u * 125 / 100 + o;
+                    tri[4] = cx - sg * u * 6 / 10 + o;   tri[5] = cy + u * 125 / 100 + o;
+                    poly(pn, tri, 3);
+                    k = cx + sg * u * 11 / 10;
+                    box(pn, k - u / 5 + o, cy - u * 125 / 100 + o, k + u / 5 + o, cy + u * 125 / 100 + o);
+                } else if (show_stop) {
+                    box(pn, cx - u + o, cy - u + o, cx + u + o, cy + u + o);
+                } else if (show_pause) {
+                    box(pn, cx - u + o, cy - u * 13 / 10 + o, cx - u / 4 + o, cy + u * 13 / 10 + o);
+                    box(pn, cx + u / 4 + o, cy - u * 13 / 10 + o, cx + u + o, cy + u * 13 / 10 + o);
+                } else {
+                    tri[0] = cx - u * 8 / 10 + o;  tri[1] = cy - u * 14 / 10 + o;
+                    tri[2] = cx + u * 13 / 10 + o; tri[3] = cy + o;
+                    tri[4] = cx - u * 8 / 10 + o;  tri[5] = cy + u * 14 / 10 + o;
+                    poly(pn, tri, 3);
+                }
             }
         }
     }
+}
+
+/* 0 bars, 1 mirror, 2 wave: the little picture on the mode button */
+static int mode_icon(void)
+{
+    if (app.mode == MODE_MIRROR || app.mode == MODE_BB + 1) return 1;
+    if (app.mode == MODE_SCOPE || app.mode == MODE_BB + 5) return 2;
+    return 0;
 }
 
 static BOOL current_is_fav(void)
@@ -603,9 +778,9 @@ static void draw_side(void)
         for (i = 0; i < 3; i++) {
             WORD x = b->cx + (i - 1) * gap;
             WORD hh = hgt * hp[i] / 100;
-            if (app.mode == MODE_MIRROR)
+            if (mode_icon() == 1)
                 box(pen_white, x - bw / 2, b->cy - hh / 2, x + bw / 2, b->cy + hh / 2);
-            else if (app.mode == MODE_SCOPE)
+            else if (mode_icon() == 2)
                 box(pen_white, x - bw / 2, b->cy - (i == 1 ? hh / 2 : 0), x + bw / 2, b->cy + (i == 1 ? 0 : hh / 3));
             else
                 box(pen_white, x - bw / 2, b->cy + hgt / 2 - hh, x + bw / 2, b->cy + hgt / 2);
@@ -668,7 +843,13 @@ static void build_texts(const char **title, const char **artist, char *status)
         char t[16];
         format_time(t, disp_elapsed);
         if (disp_stream) sprintf(status, "LIVE  %s", t);
-        else strcpy(status, t);
+        else if (disp_duration) {
+            char d[16];
+            ULONG el = (seeking || seek_show > 0) ? disp_duration * seek_pm / 1000 : disp_elapsed;
+            format_time(t, el);
+            format_time(d, disp_duration);
+            sprintf(status, "%s / %s", t, d);
+        } else strcpy(status, t);
         if (disp_bitrate) sprintf(status + strlen(status), "   %lu kbps", (unsigned long)disp_bitrate);
         if (disp_rate) sprintf(status + strlen(status), "   %lu.%lu kHz",
                                (unsigned long)(disp_rate / 1000), (unsigned long)(disp_rate % 1000 / 100));
@@ -769,12 +950,6 @@ static BOOL hq_possible(void)
     return GetCyberMapAttr(bm, CYBRMATTR_ISCYBERGFX) && GetCyberMapAttr(bm, CYBRMATTR_DEPTH) > 8;
 }
 
-static uint32_t screen_bg_rgb(void)
-{
-    ULONG c[3];
-    GetRGB32(app.scr->ViewPort.ColorMap, 0, 1, c);
-    return ((c[0] >> 24) << 16) | ((c[1] >> 24) << 8) | (c[2] >> 24);
-}
 
 static void render_hq(void)
 {
@@ -795,7 +970,6 @@ static void render_hq(void)
     st.w = lay.w;
     st.h = lay.h;
     st.borderless = app.winstyle == WS_BORDERLESS;
-    st.corner_rgb = screen_bg_rgb();
     st.grad = themes[app.theme].grad;
     st.peak = themes[app.theme].peak;
     st.bg = themes[app.theme].bg;
@@ -804,6 +978,11 @@ static void render_hq(void)
     st.mode = app.mode;
     for (i = 0; i < lay.cols; i++) { lit[i] = vis_bar_rows(&vis, i); pk[i] = vis_peak_row(&vis, i); }
     st.lit = lit; st.peakrow = pk; st.scope = vis_window;
+    st.viz = &viz;
+    st.viz_style = IS_BB(app.mode) ? BB_STYLE(app.mode) : 0;
+    st.vx = lay.vx; st.vy = lay.vy; st.vw = lay.vw; st.vh = lay.vh;
+    st.pb_x0 = lay.pb_x0; st.pb_x1 = lay.pb_x1; st.pb_y = lay.pb_y; st.pb_t = lay.pb_t;
+    st.pb_pos = progress_pos();
 
     build_texts(&title, &artist, status);
     st.title = title; st.artist = artist; st.status = status;
@@ -826,7 +1005,7 @@ static void render_hq(void)
     else if (disp_state == PS_PLAYING || disp_state == PS_CONNECTING || disp_state == PS_BUFFERING) st.play_icon = HQI_PAUSE;
     else st.play_icon = HQI_PLAY;
     st.fav = current_is_fav();
-    st.mode_icon = app.mode;
+    st.mode_icon = mode_icon();
 
     if (!hq_render(&st, hq_fb)) { hq_active = FALSE; return; }
     WritePixelArray(hq_fb, 0, 0, lay.w * 4, app.win->RPort, CX0, CY0, lay.w, lay.h, RECTFMT_ARGB);
@@ -840,7 +1019,9 @@ static void render(void)
     }
     if (!offbm || !pens_ok) return;
     draw_background();
-    draw_leds();
+    if (IS_BB(app.mode)) draw_viz_pens();
+    else draw_leds();
+    draw_progress();
     draw_text();
     draw_transport();
     draw_side();
@@ -851,7 +1032,29 @@ static void render(void)
 /* visualiser tick                                                      */
 /* ------------------------------------------------------------------ */
 
+static void feed_viz(void)
+{
+    int bands[VIZ_BANDS], peaks[VIZ_BANDS], i;
+    viz_ms += 40;
+    if (seek_show > 0) seek_show--;
+    if (!IS_BB(app.mode)) return;
+    for (i = 0; i < VIZ_BANDS; i++) {
+        long l = vis.level[i] * 4096 / (vis.nrows * 256L), p = vis.peak[i] * 4096 / (vis.nrows * 256L);
+        bands[i] = l > 4096 ? 4096 : l < 0 ? 0 : (int)l;
+        peaks[i] = p > 4096 ? 4096 : p < 0 ? 0 : (int)p;
+    }
+    viz_step(&viz, viz_ms, disp_state == PS_PLAYING, bands, peaks);
+}
+
+static void update_vis_levels(void);
+
 static void update_vis(void)
+{
+    update_vis_levels();
+    feed_viz();
+}
+
+static void update_vis_levels(void)
 {
     struct PlayerShared *ps = &app.ps;
     int i;
@@ -1005,6 +1208,8 @@ static void status_changed(void)
     aw_strlcpy(disp_artist, ps->artist, AW_STR);
     aw_strlcpy(disp_msg, ps->message, AW_STR);
     disp_elapsed = ps->elapsed;
+    disp_duration = ps->duration;
+    disp_seekable = ps->seekable;
     disp_bitrate = ps->bitrate;
     disp_rate = ps->samplerate;
     disp_stream = ps->is_stream;
@@ -1093,7 +1298,13 @@ static void set_theme(int t)
 
 static void set_mode(int m)
 {
-    app.mode = m % NMODES;
+    static const char *led[3] = { "LED spectrum", "LED mirror", "LED scope" };
+    BOOL was_bb = IS_BB(app.mode);
+    app.mode = (m % NMODES + NMODES) % NMODES;
+    if (was_bb != IS_BB(app.mode)) setup_vis();
+    aw_strlcpy(dsp_note, "Visualiser: ", sizeof(dsp_note));
+    strncat(dsp_note, IS_BB(app.mode) ? viz_style_names[BB_STYLE(app.mode)] : led[app.mode], sizeof(dsp_note) - 13);
+    decoder_note = 60;
     sync_menus();
 }
 
@@ -1107,6 +1318,7 @@ enum {
     MI_DEC_AUTO, MI_DEC_68K, MI_DEC_PPC,
     MI_DSPVIS,
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
+    MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
     MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ
 };
@@ -1141,9 +1353,27 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"DSP3210 visualiser", (STRPTR)"V", CHECKIT | MENUTOGGLE, 0, (APTR)MI_DSPVIS },
     {  NM_ITEM, NM_BARLABEL,                      0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Visualiser",           0, 0, 0, 0 },
-    {   NM_SUB, (STRPTR)"Spectrum",             0, CHECKIT, MX(3, 0), (APTR)MI_MODE_SPECTRUM },
-    {   NM_SUB, (STRPTR)"Mirror",               0, CHECKIT, MX(3, 1), (APTR)MI_MODE_MIRROR },
-    {   NM_SUB, (STRPTR)"Scope",                0, CHECKIT, MX(3, 2), (APTR)MI_MODE_SCOPE },
+    {   NM_SUB, (STRPTR)"LED spectrum",         0, CHECKIT, MX(21, 0), (APTR)MI_MODE_SPECTRUM },
+    {   NM_SUB, (STRPTR)"LED mirror",           0, CHECKIT, MX(21, 1), (APTR)MI_MODE_MIRROR },
+    {   NM_SUB, (STRPTR)"LED scope",            0, CHECKIT, MX(21, 2), (APTR)MI_MODE_SCOPE },
+    {   NM_SUB, (STRPTR)"Spectrum bars",         0, CHECKIT, MX(21, 3), (APTR)(MI_MODE_BB + 0) },
+    {   NM_SUB, (STRPTR)"Mirror",                0, CHECKIT, MX(21, 4), (APTR)(MI_MODE_BB + 1) },
+    {   NM_SUB, (STRPTR)"Glass tubes",           0, CHECKIT, MX(21, 5), (APTR)(MI_MODE_BB + 2) },
+    {   NM_SUB, (STRPTR)"LED blocks",            0, CHECKIT, MX(21, 6), (APTR)(MI_MODE_BB + 3) },
+    {   NM_SUB, (STRPTR)"Mountain",              0, CHECKIT, MX(21, 7), (APTR)(MI_MODE_BB + 4) },
+    {   NM_SUB, (STRPTR)"Oscilloscope",          0, CHECKIT, MX(21, 8), (APTR)(MI_MODE_BB + 5) },
+    {   NM_SUB, (STRPTR)"Radial burst",          0, CHECKIT, MX(21, 9), (APTR)(MI_MODE_BB + 6) },
+    {   NM_SUB, (STRPTR)"Pulse rings",           0, CHECKIT, MX(21, 10), (APTR)(MI_MODE_BB + 7) },
+    {   NM_SUB, (STRPTR)"Moving circles",        0, CHECKIT, MX(21, 11), (APTR)(MI_MODE_BB + 8) },
+    {   NM_SUB, (STRPTR)"Fine analyzer",         0, CHECKIT, MX(21, 12), (APTR)(MI_MODE_BB + 9) },
+    {   NM_SUB, (STRPTR)"Classic (peak drop)",   0, CHECKIT, MX(21, 13), (APTR)(MI_MODE_BB + 10) },
+    {   NM_SUB, (STRPTR)"Bars + reflection",     0, CHECKIT, MX(21, 14), (APTR)(MI_MODE_BB + 11) },
+    {   NM_SUB, (STRPTR)"Dot matrix",            0, CHECKIT, MX(21, 15), (APTR)(MI_MODE_BB + 12) },
+    {   NM_SUB, (STRPTR)"Waterfall",             0, CHECKIT, MX(21, 16), (APTR)(MI_MODE_BB + 13) },
+    {   NM_SUB, (STRPTR)"Stereo L / R",          0, CHECKIT, MX(21, 17), (APTR)(MI_MODE_BB + 14) },
+    {   NM_SUB, (STRPTR)"VU meters",             0, CHECKIT, MX(21, 18), (APTR)(MI_MODE_BB + 15) },
+    {   NM_SUB, (STRPTR)"Ring spectrum",         0, CHECKIT, MX(21, 19), (APTR)(MI_MODE_BB + 16) },
+    {   NM_SUB, (STRPTR)"Particles",             0, CHECKIT, MX(21, 20), (APTR)(MI_MODE_BB + 17) },
     {  NM_ITEM, (STRPTR)"Colours",              0, 0, 0, 0 },
     {   NM_SUB, (STRPTR)"Sunset",               0, CHECKIT, MX(4, 0), (APTR)MI_THEME_0 },
     {   NM_SUB, (STRPTR)"Ocean",                0, CHECKIT, MX(4, 1), (APTR)MI_THEME_1 },
@@ -1272,6 +1502,8 @@ static void menu_pick(UWORD code)
         case MI_DSPVIS:     set_dspvis((it->Flags & CHECKED) ? 1 : 0); break;
         case MI_MODE_SPECTRUM: case MI_MODE_MIRROR: case MI_MODE_SCOPE:
             set_mode((ULONG)GTMENUITEM_USERDATA(it) - MI_MODE_SPECTRUM); break;
+        case MI_MODE_BB ... MI_MODE_LAST:
+            set_mode((ULONG)GTMENUITEM_USERDATA(it) - MI_MODE_SPECTRUM); break;
         case MI_THEME_0: case MI_THEME_1: case MI_THEME_2: case MI_THEME_3:
             set_theme((ULONG)GTMENUITEM_USERDATA(it) - MI_THEME_0); break;
         case MI_WS_BORDERLESS:
@@ -1344,7 +1576,11 @@ static void handle_window(void)
         case IDCMP_MOUSEBUTTONS:
             if (code == SELECTDOWN) {
                 int b = hit(x, y);
-                if (b >= 0) {
+                if (b < 0 && progress_hit(x, y)) {
+                    seeking = 1;
+                    seek_pm = progress_at(x);
+                    render();
+                } else if (b >= 0) {
                     pressed = hover_press = b;
                 } else if (x >= lay.size_x && y >= lay.size_y) {
                     resizing = 1;
@@ -1358,6 +1594,14 @@ static void handle_window(void)
                 drag_ww = app.win->Width;
                 drag_wh = app.win->Height;
             } else if (code == SELECTUP) {
+                if (seeking) {
+                    seeking = 0;
+                    seek_pm = progress_at(x);
+                    seek_show = 25;            /* until the player has caught up */
+                    app.ps.cmd_seek = seek_pm;
+                    player_command(&app.ps, PC_SEEK, NULL);
+                    render();
+                }
                 if (pressed >= 0 && hit(x, y) == pressed) press(pressed);
                 pressed = hover_press = -1;
                 dragging = resizing = 0;
@@ -1369,6 +1613,7 @@ static void handle_window(void)
             if (dragging) moved = TRUE;
             if (resizing) sized = TRUE;
             if (pressed >= 0) hover_press = hit(x, y);
+            if (seeking) { seek_pm = progress_at(x); render(); }
             break;
         case IDCMP_VANILLAKEY:
             switch (code) {

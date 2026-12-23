@@ -232,7 +232,39 @@ static void read_tags(struct Source *s)
             CopyMem(v1 + 33, s->artist, 30); s->artist[30] = 0; trim(s->artist);
         }
     }
+    /* length and seek table */
+    {
+        LONG end = Seek(s->fh, 0, OFFSET_END);
+        end = Seek(s->fh, 0, OFFSET_BEGINNING);    /* returns the old position: the size */
+        if (end > start) {
+            UBYTE v1[3];
+            s->audio_start = start;
+            s->audio_end = end;
+            if (Seek(s->fh, end - 128, OFFSET_BEGINNING) >= 0 && Read(s->fh, v1, 3) == 3 &&
+                v1[0] == 'T' && v1[1] == 'A' && v1[2] == 'G')
+                s->audio_end = end - 128;
+            if (Seek(s->fh, start, OFFSET_BEGINNING) >= 0) {
+                UBYTE *b = AllocVec(8192, MEMF_ANY);
+                if (b) {
+                    LONG n = Read(s->fh, b, 8192);
+                    if (n > 0 && mp3_info(&s->mi, b, n, s->audio_end - s->audio_start) && s->mi.duration_ms)
+                        s->seekable = 1;
+                    FreeVec(b);
+                }
+            }
+        }
+    }
     Seek(s->fh, start, OFFSET_BEGINNING);
+}
+
+int src_seek(struct Source *s, int permille)
+{
+    LONG off;
+    if (s->is_net || !s->seekable) return SRC_ERR;
+    off = s->audio_start + (LONG)mp3_seek_offset(&s->mi, permille);
+    if (off >= s->audio_end) off = s->audio_end - 1;
+    if (Seek(s->fh, off, OFFSET_BEGINNING) < 0) return SRC_ERR;
+    return 0;
 }
 
 /* ------------------------------------------------------------------ */

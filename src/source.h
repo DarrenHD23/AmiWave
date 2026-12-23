@@ -6,6 +6,7 @@
 
 #include <exec/types.h>
 #include <dos/dos.h>
+#include "mp3info.h"
 
 #define SRC_EOF    0
 #define SRC_ERR   (-1)
@@ -35,6 +36,11 @@ struct Source {
     int   info_changed;
     ULONG bitrate;           /* from icy-br, 0 if unknown */
 
+    /* local files: length and seeking */
+    LONG  audio_start, audio_end;
+    struct Mp3Info mi;
+    int   seekable;
+
     char  error[128];
 };
 
@@ -51,6 +57,9 @@ LONG src_read(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask);
 LONG src_prefill(struct Source *s, ULONG sigmask);
 
 LONG src_buffered(struct Source *s);
+
+/* files: jump to permille/1000 of the track. Returns 0 or SRC_ERR. */
+int  src_seek(struct Source *s, int permille);
 void src_close(struct Source *s);
 
 /* call once in the process that uses the network, before/after use */

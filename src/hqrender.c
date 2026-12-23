@@ -14,13 +14,14 @@ static struct RBuf bg, ov;
 static short *ov_x0, *ov_x1;
 static int bg_key_w, bg_key_h, bg_key_bl;
 static const void *bg_key_theme;
-static uint32_t bg_key_corner;
 static unsigned long ov_key;
 static int ov_valid;
 static struct RFont *f_title, *f_artist, *f_status;
 static int fpx_title, fpx_artist, fpx_status;
 static unsigned char *cellmask;
 static int cell_key;
+static struct RFont *f_small_viz;
+static int fpx_viz;
 
 static const rgb_t WHITE = RGB(255, 250, 246);
 static const rgb_t BLACK = RGB(6, 4, 14);
@@ -48,6 +49,7 @@ void hq_free(void)
     free(ov_x0); free(ov_x1); ov_x0 = ov_x1 = NULL;
     free(cellmask); cellmask = NULL;
     rf_close(f_title); rf_close(f_artist); rf_close(f_status);
+    rf_close(f_small_viz); f_small_viz = NULL; fpx_viz = 0;
     f_title = f_artist = f_status = NULL;
     fpx_title = fpx_artist = fpx_status = 0;
     bg_key_w = 0;
@@ -87,66 +89,20 @@ static void build_background(const struct HQState *st)
     }
 
     if (st->borderless) {
-        /* rounded corners over the screen colour, thin light edge */
-        struct RBuf m;
-        int r = h / 10;
-        m.w = w; m.h = h;
-        m.px = malloc((size_t)w * h * 4);
-        if (m.px) {
-            int i, n = w * h;
-            rg_clear(&m, 0xff000000UL | st->corner_rgb);
-            /* punch the window shape: draw the background into it */
-            for (y = 0; y < h; y++) {
-                for (x = 0; x < w; x++) {
-                    int inside = 1;
-                    int cx = x < r ? r : (x >= w - r ? w - 1 - r : x);
-                    int cy = y < r ? r : (y >= h - r ? h - 1 - r : y);
-                    if (cx != x && cy != y) {
-                        long dx = (x - cx) * FX, dy = (y - cy) * FX;
-                        long d2 = dx * dx + dy * dy, rr = (long)r * FX;
-                        if (d2 > (rr + FX) * (rr + FX)) inside = 0;
-                        else if (d2 > (rr - FX) * (rr - FX)) inside = 2;
-                    }
-                    if (inside == 1) m.px[y * w + x] = bg.px[y * w + x];
-                    else if (inside == 2) m.px[y * w + x] = 0;   /* edge: fixed below */
-                }
-            }
-            /* edge pixels: coverage blend */
-            for (y = 0; y < h; y++)
-                for (x = 0; x < w; x++)
-                    if (m.px[y * w + x] == 0) {
-                        int cx = x < r ? r : w - 1 - r, cy = y < r ? r : h - 1 - r;
-                        long dx = (x - cx) * FX, dy = (y - cy) * FX, d, cv;
-                        unsigned long d2 = dx * dx + dy * dy, s = 0, bit = 1UL << 30;
-                        while (bit > d2) bit >>= 2;
-                        while (bit) { if (d2 >= s + bit) { d2 -= s + bit; s = (s >> 1) + bit; } else s >>= 1; bit >>= 2; }
-                        d = (long)s - (long)r * FX;
-                        cv = (FX / 2 - d) * 255 / FX;
-                        if (cv < 0) cv = 0;
-                        if (cv > 255) cv = 255;
-                        {
-                            uint32_t a = bg.px[y * w + x], bcol = st->corner_rgb;
-                            int k;
-                            uint32_t out = 0xff000000UL;
-                            for (k = 0; k < 24; k += 8) {
-                                long ca = (a >> k) & 255, cb = (bcol >> k) & 255;
-                                out |= (uint32_t)((ca * cv + cb * (255 - cv)) / 255) << k;
-                            }
-                            m.px[y * w + x] = out;
-                        }
-                    }
-            n = w * h;
-            for (i = 0; i < n; i++) bg.px[i] = m.px[i];
-            free(m.px);
+        /* square window with a raised 3D bevel */
+        int bw = h / 70 < 2 ? 2 : h / 70, i;
+        for (i = 0; i < bw; i++) {
+            int la = 200 - i * 150 / bw, da = 230 - i * 150 / bw;
+            rg_rect(&bg, i, i, w - 1 - i, i, RGB(255, 255, 255), la);           /* top    */
+            rg_rect(&bg, i, i + 1, i, h - 1 - i, RGB(255, 255, 255), la * 3 / 4); /* left */
+            rg_rect(&bg, i + 1, h - 1 - i, w - 1 - i, h - 1 - i, BLACK, da);    /* bottom */
+            rg_rect(&bg, w - 1 - i, i + 1, w - 1 - i, h - 2 - i, BLACK, da * 4 / 5); /* right */
         }
-        {
-            rgb_t edge = RGB(110, 118, 140);
-            int t = FX;
-            rg_capsule(&bg, TOFX(r), FX / 2, TOFX(w - r), FX / 2, t / 2, edge, 160);
-            rg_capsule(&bg, TOFX(r), TOFX(h) - FX / 2, TOFX(w - r), TOFX(h) - FX / 2, t / 2, edge, 160);
-            rg_capsule(&bg, FX / 2, TOFX(r), FX / 2, TOFX(h - r), t / 2, edge, 160);
-            rg_capsule(&bg, TOFX(w) - FX / 2, TOFX(r), TOFX(w) - FX / 2, TOFX(h - r), t / 2, edge, 160);
-        }
+        /* a fine dark groove inside the bevel */
+        rg_rect(&bg, bw, bw, w - 1 - bw, bw, BLACK, 90);
+        rg_rect(&bg, bw, bw, bw, h - 1 - bw, BLACK, 90);
+        rg_rect(&bg, bw, h - 1 - bw, w - 1 - bw, h - 1 - bw, RGB(255, 255, 255), 40);
+        rg_rect(&bg, w - 1 - bw, bw, w - 1 - bw, h - 1 - bw, RGB(255, 255, 255), 40);
     }
 }
 
@@ -240,6 +196,58 @@ static void draw_leds(struct RBuf *b, const struct HQState *st)
     }
 }
 
+/* ---- Battery Buddy styles through the canvas ----------------------------- */
+
+static void cv_rect(void *c, int x0, int y0, int x1, int y1, uint32_t col, int a)
+{ rg_rrect((struct RBuf *)c, x0, y0, x1, y1, 0, col, a); }
+static void cv_rrect(void *c, int x0, int y0, int x1, int y1, int r, uint32_t col, int a)
+{ rg_rrect((struct RBuf *)c, x0, y0, x1, y1, r, col, a); }
+static void cv_disc(void *c, int x, int y, int r, uint32_t col, int a)
+{ rg_disc((struct RBuf *)c, x, y, r, col, a); }
+static void cv_ring(void *c, int x, int y, int r, int t, uint32_t col, int a)
+{ rg_ring((struct RBuf *)c, x, y, r, t, col, a); }
+static void cv_line(void *c, int x0, int y0, int x1, int y1, int t, uint32_t col, int a)
+{ rg_capsule((struct RBuf *)c, x0, y0, x1, y1, t / 2 < FX / 2 ? FX / 2 : t / 2, col, a); }
+static void cv_poly(void *c, const int *p, int n, uint32_t col, int a)
+{ rg_poly((struct RBuf *)c, p, n, col, a); }
+static void cv_text(void *c, int x, int y, const char *s, uint32_t col, int a)
+{
+    if (f_small_viz) rf_text((struct RBuf *)c, f_small_viz, x / FX, y / FX + rf_ascent(f_small_viz) / 2, s, 400, col, a);
+}
+
+static void draw_viz(struct RBuf *b, const struct HQState *st)
+{
+    struct VizCanvas cv;
+    struct VizColours vc;
+    int px = st->vh / 9 < 8 ? 8 : st->vh / 9;
+    if (fpx_viz != px) { rf_close(f_small_viz); f_small_viz = rf_open(&font_bold, px); fpx_viz = px; }
+    cv.ctx = b; cv.rect = cv_rect; cv.rrect = cv_rrect; cv.disc = cv_disc; cv.ring = cv_ring;
+    cv.line = cv_line; cv.poly = cv_poly; cv.text = cv_text;
+    vc.grad = st->grad;
+    vc.cap = RGB(st->peak[0], st->peak[1], st->peak[2]);
+    viz_draw(st->viz, &cv, st->viz_style, st->vx, st->vy, st->vw, st->vh, &vc, st->scope);
+}
+
+static void draw_progress(struct RBuf *b, const struct HQState *st)
+{
+    int x0 = TOFX(st->pb_x0), x1 = TOFX(st->pb_x1), y = TOFX(st->pb_y), t = TOFX(st->pb_t);
+    if (st->pb_pos == -1 || x1 <= x0) return;
+    rg_rrect(b, x0, y - t / 2 + FX, x1, y + t / 2 + FX, t / 2, BLACK, 80);             /* groove shadow */
+    rg_rrect(b, x0, y - t / 2, x1, y + t / 2, t / 2, RGB(255, 255, 255), st->pb_pos == -2 ? 22 : 45);
+    if (st->pb_pos >= 0) {
+        int xp = x0 + (int)((long)(x1 - x0) * st->pb_pos / 1000), k, n = 8;
+        /* the played part in the theme colours, left to right */
+        for (k = 0; k < n; k++) {
+            int a = x0 + (xp - x0) * k / n, e = x0 + (xp - x0) * (k + 1) / n;
+            if (e > a) rg_rrect(b, a, y - t / 2, e + (k < n - 1 ? FX : 0), y + t / 2, k == 0 || k == n - 1 ? t / 2 : 0,
+                                mixc(st->grad[4], st->grad[0], k, n - 1), 255);
+        }
+        rg_disc(b, xp, y + FX, t * 19 / 10, BLACK, 90);
+        rg_disc(b, xp, y, t * 19 / 10, WHITE, 255);
+        rg_disc(b, xp, y, t * 9 / 10, mixc(st->grad[2], st->grad[2], 0, 1), 255);
+    }
+}
+
 /* ---- overlay: text and buttons ------------------------------------------ */
 
 static unsigned long hash_str(unsigned long h, const char *s)
@@ -311,19 +319,44 @@ static void build_overlay(const struct HQState *st)
         int pressed = st->btn[i].pressed;
         rg_disc(&ov, cx, cy, r, RGB(255, 255, 255), pressed ? 70 : 26);
         rg_ring(&ov, cx, cy, r - FX, FX + r / 45, ring, pressed ? 230 : 150);
-        if (i == HQB_PREV || i == HQB_NEXT) {
-            int dir = i == HQB_NEXT ? 1 : -1;
-            int tip = cx + dir * s * 45 / 100, base = cx - dir * s * 55 / 100, bx = cx + dir * s * 62 / 100;
-            tri(base, cy - s * 6 / 10, tip, cy, base, cy + s * 6 / 10, sh);
-            bar(bx - t, cy - s * 6 / 10, bx + t, cy + s * 6 / 10, t / 2, sh, WHITE);
-        } else if (st->play_icon == HQI_PAUSE) {
-            int bw = s / 5 + FX;
-            bar(cx - s / 2 - bw, cy - s * 6 / 10, cx - s / 2 + bw, cy + s * 6 / 10, bw / 2, sh, WHITE);
-            bar(cx + s / 2 - bw, cy - s * 6 / 10, cx + s / 2 + bw, cy + s * 6 / 10, bw / 2, sh, WHITE);
-        } else if (st->play_icon == HQI_STOP) {
-            bar(cx - s / 2, cy - s / 2, cx + s / 2, cy + s / 2, s / 8, sh, WHITE);
-        } else
-            tri(cx - s * 4 / 10, cy - s * 7 / 10, cx + s * 7 / 10, cy, cx - s * 4 / 10, cy + s * 7 / 10, sh);
+        {   /* liquid glass: a specular highlight across the top */
+            int k;
+            for (k = 0; k < 4; k++)
+                rg_rrect(&ov, cx - r * (72 - k * 6) / 100, cy - r * 88 / 100 + k * r / 20,
+                         cx + r * (72 - k * 6) / 100, cy - r * (20 + k * 6) / 100, r * 30 / 100, WHITE, 20);
+        }
+        /* Battery Buddy media card icons: u = 0.17 of the button's diameter */
+        {
+            int u = r * 34 / 100, k, pass;
+            for (pass = 0; pass < 3; pass++) {
+                /* two soft shadow layers, then the white icon */
+                int dy = pass == 0 ? sh * 2 : pass == 1 ? sh : 0, g = pass == 0 ? FX : pass == 1 ? FX / 2 : 0;
+                rgb_t c = pass < 2 ? BLACK : WHITE;
+                int al = pass == 0 ? 40 : pass == 1 ? 60 : 255;
+                if (i == HQB_PREV || i == HQB_NEXT) {
+                    int sg = i == HQB_NEXT ? 1 : -1, p[6];
+                    p[0] = cx + sg * (u + g); p[1] = cy + dy;
+                    p[2] = cx - sg * (u * 6 / 10 + g); p[3] = cy - u * 125 / 100 - g + dy;
+                    p[4] = cx - sg * (u * 6 / 10 + g); p[5] = cy + u * 125 / 100 + g + dy;
+                    rg_poly(&ov, p, 3, c, al);
+                    k = cx + sg * u * 11 / 10;
+                    rg_rrect(&ov, k - u / 5 - g, cy - u * 125 / 100 - g + dy, k + u / 5 + g, cy + u * 125 / 100 + g + dy,
+                             u * 12 / 100 + g, c, al);
+                } else if (st->play_icon == HQI_PAUSE) {
+                    rg_rrect(&ov, cx - u - g, cy - u * 13 / 10 - g + dy, cx - u / 4 + g, cy + u * 13 / 10 + g + dy, u * 18 / 100 + g, c, al);
+                    rg_rrect(&ov, cx + u / 4 - g, cy - u * 13 / 10 - g + dy, cx + u + g, cy + u * 13 / 10 + g + dy, u * 18 / 100 + g, c, al);
+                } else if (st->play_icon == HQI_STOP) {
+                    rg_rrect(&ov, cx - u - g, cy - u - g + dy, cx + u + g, cy + u + g + dy, u * 22 / 100 + g, c, al);
+                } else {
+                    int p[6];
+                    p[0] = cx - u * 8 / 10 - g; p[1] = cy - u * 14 / 10 - g + dy;
+                    p[2] = cx + u * 13 / 10 + g; p[3] = cy + dy;
+                    p[4] = cx - u * 8 / 10 - g; p[5] = cy + u * 14 / 10 + g + dy;
+                    rg_poly(&ov, p, 3, c, al);
+                }
+            }
+            (void)s; (void)t;
+        }
     }
 
     /* side buttons: dark glass */
@@ -402,9 +435,9 @@ int hq_render(const struct HQState *st, uint32_t *px)
 
     if (!alloc_buf(&bg, st->w, st->h) || !alloc_buf(&ov, st->w, st->h)) { hq_free(); return 0; }
     if (bg_key_w != st->w || bg_key_h != st->h || bg_key_theme != (const void *)st->bg ||
-        bg_key_bl != bl || bg_key_corner != st->corner_rgb) {
+        bg_key_bl != bl) {
         build_background(st);
-        bg_key_w = st->w; bg_key_h = st->h; bg_key_theme = st->bg; bg_key_bl = bl; bg_key_corner = st->corner_rgb;
+        bg_key_w = st->w; bg_key_h = st->h; bg_key_theme = st->bg; bg_key_bl = bl;
         ov_valid = 0;
         free(ov_x0); free(ov_x1);
         ov_x0 = malloc(st->h * sizeof(short));
@@ -421,7 +454,9 @@ int hq_render(const struct HQState *st, uint32_t *px)
 
     out.px = px; out.w = st->w; out.h = st->h;
     memcpy(px, bg.px, (size_t)st->w * st->h * 4);
-    draw_leds(&out, st);
+    if (st->mode >= 3 && st->viz) draw_viz(&out, st);
+    else draw_leds(&out, st);
+    draw_progress(&out, st);
     rg_over(&out, &ov, ov_x0, ov_x1);
     return 1;
 }

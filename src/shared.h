@@ -39,6 +39,7 @@ enum {
     PC_STOP,
     PC_PAUSE,
     PC_RESUME,
+    PC_SEEK,                  /* to cmd_seek / 1000 of a local file     */
     PC_QUIT
 };
 
@@ -52,6 +53,7 @@ struct PlayerShared {
     /* GUI -> player (under lock) */
     int  cmd;
     char cmd_url[AW_URL];
+    int  cmd_seek;              /* permille, with PC_SEEK                 */
     volatile int volume;        /* 0..64, read by the player directly     */
     volatile int decoder_pref;  /* DEC_..., used from the next track on   */
 
@@ -65,6 +67,8 @@ struct PlayerShared {
     ULONG samplerate;
     ULONG bitrate;              /* kbit/s                                 */
     ULONG elapsed;              /* seconds played                         */
+    ULONG duration;             /* seconds, 0 if unknown (streams)        */
+    int   seekable;
     char  decoder[8];           /* "68k" or "PPC" for the current track   */
 
     /* visualisation: mono copy of the buffer that is audible right now.

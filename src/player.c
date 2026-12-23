@@ -74,6 +74,7 @@ struct Player {
     struct Source        src;
     char                 url[AW_URL];
     int                  next_cmd;
+    int                  seek_pm;
 };
 
 static struct PlayerShared *g_ps;
@@ -130,6 +131,7 @@ static int take_cmd(struct Player *pl)
     ObtainSemaphore(&ps->lock);
     c = ps->cmd;
     if (c == PC_PLAY) aw_strlcpy(pl->url, ps->cmd_url, AW_URL);
+    if (c == PC_SEEK) pl->seek_pm = ps->cmd_seek;
     ps->cmd = PC_NONE;
     ReleaseSemaphore(&ps->lock);
     if (SetSignal(0, 0) & SIGBREAKF_CTRL_C) {
@@ -302,6 +304,25 @@ static int handle_cmd_playing(struct Player *pl, int c)
     }
 }
 
+/* Jumps to pl->seek_pm in a local file. Audio already queued is dropped;
+   the caller resets its decoder. Returns 1 if the file moved. */
+static int do_seek(struct Player *pl)
+{
+    struct PlayerShared *ps = pl->ps;
+    ULONG ms;
+    if (pl->src.is_net || !pl->src.seekable) return 0;
+    ahi_stop(pl);
+    if (src_seek(&pl->src, pl->seek_pm) != 0) return 0;
+    ms = (ULONG)((unsigned long long)pl->src.mi.duration_ms * pl->seek_pm / 1000);
+    pl->played = (ULONG)((unsigned long long)ms * (pl->rate ? pl->rate : 44100) / 1000);
+    ObtainSemaphore(&ps->lock);
+    ps->elapsed = ms / 1000;
+    if (ps->state == PS_PAUSED) ps->state = PS_PLAYING;
+    ReleaseSemaphore(&ps->lock);
+    notify(pl);
+    return 1;
+}
+
 /* ---- PowerPC decoding ------------------------------------------------ */
 
 /* Should this track be decoded on the PPC? Loads the module on first use. */
@@ -344,6 +365,18 @@ static int run_ppc(struct Player *pl, int *finished, int *failed)
             c = take_cmd(pl);
             if (c == PC_PAUSE && pl->src.is_net) c = PC_STOP;
             c = handle_cmd_playing(pl, c);
+            if (c == PC_SEEK) {
+                if (do_seek(pl)) {
+                    if (ppcdec_reset(d) != AWPPC_OK) {
+                        set_state(pl, PS_ERROR, "PPC decoder failed");
+                        *failed = 1;
+                        return PC_NONE;
+                    }
+                    staged = off = 0;
+                    eof = 0;
+                }
+                c = 0;
+            }
             if (c) return (c == PC_STOP) ? PC_NONE : c;
         }
 
@@ -405,6 +438,8 @@ static int play(struct Player *pl)
     ps->samplerate = 0;
     ps->bitrate = 0;
     ps->elapsed = 0;
+    ps->duration = 0;
+    ps->seekable = 0;
     ps->finished = 0;
     ps->is_stream = (strncmp(pl->url, "http", 4) == 0);
     ReleaseSemaphore(&ps->lock);
@@ -426,6 +461,10 @@ static int play(struct Player *pl)
         return PC_NONE;
     }
     update_info(pl);
+    ObtainSemaphore(&ps->lock);
+    ps->seekable = pl->src.seekable;
+    ps->duration = pl->src.seekable ? (pl->src.mi.duration_ms + 500) / 1000 : 0;
+    ReleaseSemaphore(&ps->lock);
 
     /* streams: fill the buffer before starting */
     if (pl->src.is_net) {
@@ -494,6 +533,18 @@ static int play(struct Player *pl)
             c = take_cmd(pl);
             if (c == PC_PAUSE && pl->src.is_net) c = PC_STOP;  /* live: no pause */
             c = handle_cmd_playing(pl, c);
+            if (c == PC_SEEK) {
+                if (do_seek(pl)) {
+                    mad_synth_finish(&d->synth);
+                    mad_frame_finish(&d->frame);
+                    mad_stream_finish(&d->stream);
+                    mad_stream_init(&d->stream);
+                    mad_frame_init(&d->frame);
+                    mad_synth_init(&d->synth);
+                    eof = 0;
+                }
+                c = 0;
+            }
             if (c) { result = (c == PC_STOP) ? PC_NONE : c; break; }
         }
 
