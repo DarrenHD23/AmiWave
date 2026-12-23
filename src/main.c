@@ -1253,13 +1253,22 @@ static const char *direct_format(void)
 
 struct HQRect { WORD x, y, w, h; };
 
+/* graphics/clip.h's ClipRect; the field names differ between NDKs, the
+   layout doesn't */
+struct AWClipRect {
+    struct AWClipRect *Next, *prev;
+    struct Layer *obscured;         /* lobs: the layer that covers it */
+    struct BitMap *BitMap;
+    struct Rectangle bounds;
+};
+
 static BOOL direct_send(const struct HQRect *r, int n)
 {
     struct Window *win = app.win;
     struct Layer *L = win->WLayer;
     ULONG fmt = ~0UL, bpr = 0, bpp = 0, base = 0;
     struct TagItem tags[5];
-    struct ClipRect *cr;
+    struct AWClipRect *cr;
     APTR h;
     int i;
     conv_fn cv;
@@ -1290,9 +1299,9 @@ static BOOL direct_send(const struct HQRect *r, int n)
         if (ay < L->bounds.MinY + CY0) ay = L->bounds.MinY + CY0;
         if (bx > L->bounds.MaxX - win->BorderRight) bx = L->bounds.MaxX - win->BorderRight;
         if (by > L->bounds.MaxY - win->BorderBottom) by = L->bounds.MaxY - win->BorderBottom;
-        for (cr = L->ClipRect; cr; cr = cr->Next) {
+        for (cr = (struct AWClipRect *)L->ClipRect; cr; cr = cr->Next) {
             LONG x0 = ax, y0 = ay, x1 = bx, y1 = by, y;
-            if (cr->lobs) continue;                 /* covered by another window */
+            if (cr->obscured) continue;                 /* covered by another window */
             if (x0 < cr->bounds.MinX) x0 = cr->bounds.MinX;
             if (y0 < cr->bounds.MinY) y0 = cr->bounds.MinY;
             if (x1 > cr->bounds.MaxX) x1 = cr->bounds.MaxX;
