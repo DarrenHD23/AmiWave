@@ -97,6 +97,12 @@ int main(int argc, char **argv)
     s = (const char *)mhi_query(b, MHIQ_DECODER_NAME + 2);
     if (s) printf("  author: %s\n", s);
 
+    {
+        char ev[80];
+        LONG n = GetVar((STRPTR)"MHIMDEV", (STRPTR)ev, sizeof(ev), 0);
+        if (n > 0) printf("  ENV:MHIMDEV = %s\n", ev);
+        else printf("  ENV:MHIMDEV is not set (mhimdev needs it, e.g. dsp3210mpeg.device 0)\n");
+    }
     parent = FindTask(NULL);
     done_sig = AllocSignal(-1);
     shared_base = b;

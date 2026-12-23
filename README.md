@@ -148,7 +148,13 @@ change. If it still takes too much CPU:
   old way by themselves.
 - **MHI and the DSP**: while an MHI driver decodes, the DSP3210 visualiser lets
   go of the DSP, so a DSP-based driver such as dsp3210mpeg's `mhimdev.library`
-  can use it.
+  can use it. mhimdev also needs to be told which device to use:
+
+      setenv MHIMDEV dsp3210mpeg.device 0
+      copy ENV:MHIMDEV ENVARC:
+
+  The archive's `MHITest` tool (run it from a Shell) checks whether an MHI
+  driver will start, and shows that setting.
 - **Settings ▸ Show timings** (key `I`) puts the time per frame in the status
   line: `draw` (building the picture), `copy` (getting it to the screen),
   `fft` (the spectrum maths), the frames drawn per second, and how much of the

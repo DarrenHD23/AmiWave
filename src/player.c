@@ -462,7 +462,10 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         if (strstr(ps->mhi_driver, "mdev") || strstr(ps->mhi_driver, "MDEV")) {
             BPTR l = Lock((STRPTR)"DEVS:dsp3210mpeg.device", ACCESS_READ);
             int p = dsp_probe();
-            if (!l) why = " refused: no DEVS:dsp3210mpeg.device";
+            char ev[64];
+            /* mhimdev reads the device's name and unit from ENV:MHIMDEV */
+            if (GetVar((STRPTR)"MHIMDEV", (STRPTR)ev, sizeof(ev), 0) <= 0) why = " refused: set ENV:MHIMDEV (see readme)";
+            else if (!l) why = " refused: no DEVS:dsp3210mpeg.device";
             else if (p == 0) why = " refused: the DSP is in use";
             else if (p == 1) why = " refused (the DSP is free)";
             if (l) UnLock(l);
