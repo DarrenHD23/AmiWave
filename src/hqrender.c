@@ -23,6 +23,10 @@ static int cell_key;
 static struct RFont *f_small_viz;
 static int fpx_viz;
 static int last_pb_pos = -100;
+static short *cm_s0, *cm_s1;      /* per cell-mask row: the fully opaque span */
+static unsigned char *cstate;     /* what each LED cell showed last time */
+static int cs_cols, cs_rows, cs_pitch, cs_cell, cs_gx0, cs_gy0, cs_mode, cs_valid;
+static const void *cs_grad, *cs_peak;
 
 static const rgb_t WHITE = RGB(255, 250, 246);
 static const rgb_t BLACK = RGB(6, 4, 14);
@@ -50,6 +54,8 @@ void hq_free(void)
     free(ov.px); ov.px = NULL; ov.w = ov.h = 0;
     free(ov_x0); free(ov_x1); ov_x0 = ov_x1 = NULL;
     free(cellmask); cellmask = NULL;
+    free(cm_s0); free(cm_s1); cm_s0 = cm_s1 = NULL;
+    free(cstate); cstate = NULL; cs_valid = 0;
     rf_close(f_title); rf_close(f_artist); rf_close(f_status);
     rf_close(f_small_viz); f_small_viz = NULL; fpx_viz = 0;
     f_title = f_artist = f_status = NULL;
@@ -113,36 +119,72 @@ static void build_background(const struct HQState *st)
 static void build_cellmask(int cell)
 {
     struct RBuf m;
-    int i;
-    free(cellmask);
+    int i, j;
+    free(cellmask); free(cm_s0); free(cm_s1);
     cellmask = malloc(cell * cell);
+    cm_s0 = malloc(cell * sizeof(short));
+    cm_s1 = malloc(cell * sizeof(short));
     m.w = m.h = cell;
     m.px = malloc(cell * cell * 4);
-    if (!cellmask || !m.px) { free(m.px); free(cellmask); cellmask = NULL; return; }
+    if (!cellmask || !m.px || !cm_s0 || !cm_s1) {
+        free(m.px); free(cellmask); free(cm_s0); free(cm_s1);
+        cellmask = NULL; cm_s0 = cm_s1 = NULL;
+        return;
+    }
     rg_clear(&m, 0);
     rg_rrect(&m, FX / 4, FX / 4, TOFX(cell) - FX / 4, TOFX(cell) - FX / 4, TOFX(cell) / 5, RGB(255, 255, 255), 255);
     for (i = 0; i < cell * cell; i++) cellmask[i] = m.px[i] >> 24;
+    for (j = 0; j < cell; j++) {
+        const unsigned char *r = cellmask + j * cell;
+        int a = 0, e = cell;
+        while (a < cell && r[a] != 255) a++;
+        while (e > a && r[e - 1] != 255) e--;
+        /* the middle must really be all opaque */
+        for (i = a; i < e; i++) if (r[i] != 255) { a = e = 0; break; }
+        cm_s0[j] = a;
+        cm_s1[j] = e;
+    }
     free(m.px);
     cell_key = cell;
 }
 
 /* draws one LED, writing every pixel of its box: the corners are blended
-   with the background buffer, not with what is there now, so the wall can
-   be redrawn without first restoring the whole area. c == NO_LED restores
-   the box to the background. */
+   with the background buffer, not with what is there now, so a cell can
+   be redrawn on its own without first restoring the area. c == NO_LED
+   restores the box to the background. */
 #define NO_LED 0xffffffffUL
+
+static void blend_run(uint32_t *p, const uint32_t *g, const unsigned char *m, int a0, int a1,
+                      unsigned cr, unsigned cg, unsigned cb, uint32_t solid)
+{
+    int i;
+    for (i = a0; i < a1; i++) {
+        unsigned a = m[i], ia;
+        uint32_t d;
+        if (a == 255) { p[i] = solid; continue; }
+        d = g[i];
+        if (!a) { p[i] = d; continue; }
+        a += a >> 7;
+        ia = 256 - a;
+        p[i] = 0xff000000UL
+             | (((((d >> 16) & 255) * ia + cr * a) >> 8) << 16)
+             | (((((d >> 8) & 255) * ia + cg * a) >> 8) << 8)
+             | ((((d & 255) * ia + cb * a) >> 8));
+    }
+}
 
 static void led(struct RBuf *b, const struct HQState *st, int col, int row, rgb_t c)
 {
-    int x0 = st->gx0 + col * st->pitch, y0 = st->gy0 + row * st->pitch, i, j, cell = st->cell;
+    int x0 = st->gx0 + col * st->pitch, y0 = st->gy0 + row * st->pitch, j, cell = st->cell;
     int xa = 0, xb = cell;
     unsigned cr = (c >> 16) & 255, cg = (c >> 8) & 255, cb = c & 255;
     uint32_t solid = 0xff000000UL | c;
     if (!cellmask) return;
     if (x0 < 0) xa = -x0;
     if (x0 + xb > b->w) xb = b->w - x0;
+    if (xb <= xa) return;
     for (j = 0; j < cell; j++) {
-        int y = y0 + j;
+        int y = y0 + j, s0, s1;
         uint32_t *p;
         const uint32_t *g;
         const unsigned char *m = cellmask + j * cell;
@@ -153,19 +195,16 @@ static void led(struct RBuf *b, const struct HQState *st, int col, int row, rgb_
             memcpy(p + xa, g + xa, (size_t)(xb - xa) * 4);
             continue;
         }
-        for (i = xa; i < xb; i++) {
-            unsigned a = m[i], ia;
-            uint32_t d;
-            if (a == 255) { p[i] = solid; continue; }
-            d = g[i];
-            if (!a) { p[i] = d; continue; }
-            a += a >> 7;
-            ia = 256 - a;
-            p[i] = 0xff000000UL
-                 | (((((d >> 16) & 255) * ia + cr * a) >> 8) << 16)
-                 | (((((d >> 8) & 255) * ia + cg * a) >> 8) << 8)
-                 | ((((d & 255) * ia + cb * a) >> 8));
+        s0 = cm_s0[j] < xa ? xa : cm_s0[j];
+        s1 = cm_s1[j] > xb ? xb : cm_s1[j];
+        if (s1 <= s0) { blend_run(p, g, m, xa, xb, cr, cg, cb, solid); continue; }
+        blend_run(p, g, m, xa, s0, cr, cg, cb, solid);
+        {   /* the opaque middle: a plain fill */
+            uint32_t *q = p + s0, *e = p + s1;
+            while (q + 4 <= e) { q[0] = solid; q[1] = solid; q[2] = solid; q[3] = solid; q += 4; }
+            while (q < e) *q++ = solid;
         }
+        blend_run(p, g, m, s1, xb, cr, cg, cb, solid);
     }
 }
 
@@ -182,38 +221,114 @@ static rgb_t row_colour(const struct HQState *st, int row, int col)
     return RGB(r > 255 ? 255 : r, g > 255 ? 255 : g, b > 255 ? 255 : b);
 }
 
-static void draw_leds(struct RBuf *b, const struct HQState *st)
+/* The LED wall remembers what every cell showed (0 dark, 1 lit, 2 dark
+   with the peak cap) and redraws only the cells that change. */
+
+static void cell_states(const struct HQState *st, unsigned char *ns)
 {
     int c, r, rows = st->rows;
-    if (st->mode == 2) {
-        int mid = rows / 2;
-        for (c = 0; c < st->cols; c++) {
+    for (c = 0; c < st->cols; c++) {
+        unsigned char *col = ns + c * rows;
+        int a = rows, e = rows - 1, cap = -1;      /* lit rows a..e */
+        if (st->mode == 2) {
             long v = st->scope[c * 256 / st->cols];
-            int h = (int)(v * (rows / 2) / 26000);
-            int a = h < 0 ? mid : mid - h, e = h < 0 ? mid - h : mid;
+            int mid = rows / 2, h = (int)(v * (rows / 2) / 26000);
+            a = h < 0 ? mid : mid - h; e = h < 0 ? mid - h : mid;
             if (a < 0) a = 0;
             if (e > rows - 1) e = rows - 1;
-            for (r = 0; r < rows; r++) led(b, st, c, r, r >= a && r <= e ? row_colour(st, r, c) : NO_LED);
-        }
-        return;
-    }
-    for (c = 0; c < st->cols; c++) {
-        int lit = st->lit[c], pk = st->peakrow[c];
-        if (lit > rows) lit = rows;
-        if (st->mode == 1) {
-            int mid = rows / 2, half = (lit + 1) / 2;
-            for (r = 0; r < rows; r++)
-                led(b, st, c, r, r >= mid - half && r < mid + half ? row_colour(st, r, c) : NO_LED);
         } else {
-            for (r = 0; r < rows; r++) led(b, st, c, r, r >= rows - lit ? row_colour(st, r, c) : NO_LED);
-            if (pk > lit && pk <= rows) {
-                int x = st->gx0 + c * st->pitch, y = st->gy0 + (rows - pk) * st->pitch;
-                int t = st->cell / 3 < 2 ? 2 : st->cell / 3;
-                rg_rrect(b, TOFX(x) + FX / 4, TOFX(y), TOFX(x + st->cell) - FX / 4, TOFX(y + t),
-                         TOFX(t) / 2, RGB(st->peak[0], st->peak[1], st->peak[2]), 255);
+            int lit = st->lit[c], pk = st->peakrow[c];
+            if (lit > rows) lit = rows;
+            if (lit < 0) lit = 0;
+            if (st->mode == 1) {
+                int mid = rows / 2, half = (lit + 1) / 2;
+                a = mid - half; e = mid + half - 1;
+            } else {
+                a = rows - lit;
+                if (pk > lit && pk <= rows) cap = rows - pk;
             }
         }
+        for (r = 0; r < rows; r++) col[r] = (r >= a && r <= e) ? 1 : r == cap ? 2 : 0;
     }
+}
+
+static void draw_cell(struct RBuf *b, const struct HQState *st, int c, int r, int s)
+{
+    if (s == 1) { led(b, st, c, r, row_colour(st, r, c)); return; }
+    led(b, st, c, r, NO_LED);
+    if (s == 2) {
+        int x = st->gx0 + c * st->pitch, y = st->gy0 + r * st->pitch;
+        int t = st->cell / 3 < 2 ? 2 : st->cell / 3;
+        rg_rrect(b, TOFX(x) + FX / 4, TOFX(y), TOFX(x + st->cell) - FX / 4, TOFX(y + t),
+                 TOFX(t) / 2, RGB(st->peak[0], st->peak[1], st->peak[2]), 255);
+    }
+}
+
+/* draws the cells; with only_changed, just those that differ from last
+   time, and lists their rectangles in st->rects. Returns 0 when there are
+   too many rectangles to list (then the caller sends the whole area). */
+static int draw_leds(struct RBuf *b, struct HQState *st, int only_changed)
+{
+    int c, r, rows = st->rows, n = st->cols * rows, listed = 1;
+    unsigned char *ns;
+    if (rows <= 0 || st->cols <= 0) return 1;
+    if (!cstate || cs_cols * cs_rows != n || cs_rows != rows) {
+        free(cstate);
+        cstate = malloc((size_t)n);
+        cs_valid = 0;
+    }
+    if (!cstate) only_changed = 0;
+    if (cs_cols != st->cols || cs_rows != rows || cs_pitch != st->pitch || cs_cell != st->cell ||
+        cs_gx0 != st->gx0 || cs_gy0 != st->gy0 || cs_mode != st->mode ||
+        cs_grad != (const void *)st->grad || cs_peak != (const void *)st->peak)
+        cs_valid = 0;
+    if (!cs_valid) only_changed = 0;
+    ns = malloc((size_t)n);
+    if (!ns) {          /* draw it all the old way */
+        if (cstate) cs_valid = 0;
+        return 0;
+    }
+    cell_states(st, ns);
+    st->nrects = 0;
+    for (c = 0; c < st->cols; c++) {
+        int lo = rows, hi = -1;
+        for (r = 0; r < rows; r++) {
+            int s = ns[c * rows + r];
+            if (only_changed && cstate[c * rows + r] == s) continue;
+            draw_cell(b, st, c, r, s);
+            if (r < lo) lo = r;
+            hi = r;
+        }
+        if (only_changed && hi >= 0 && listed) {
+            int x = st->gx0 + c * st->pitch, y = st->gy0 + lo * st->pitch;
+            int w = st->cell, h = (hi - lo) * st->pitch + st->cell;
+            int k = st->nrects - 1;
+            /* join it to the previous column's rectangle when little is wasted */
+            if (k >= 0 && st->rects[k].x + st->rects[k].w + (st->pitch - st->cell) == x) {
+                int ux0 = st->rects[k].x, uy0 = st->rects[k].y < y ? st->rects[k].y : y;
+                int uy1 = st->rects[k].y + st->rects[k].h > y + h ? st->rects[k].y + st->rects[k].h : y + h;
+                long ua = (long)(x + w - ux0) * (uy1 - uy0);
+                long sa = (long)st->rects[k].w * st->rects[k].h + (long)w * h;
+                if (ua * 2 <= sa * 3) {
+                    st->rects[k].y = uy0; st->rects[k].w = x + w - ux0; st->rects[k].h = uy1 - uy0;
+                    continue;
+                }
+            }
+            if (st->nrects >= HQ_MAX_RECTS) { listed = 0; st->nrects = 0; continue; }
+            st->rects[st->nrects].x = x; st->rects[st->nrects].y = y;
+            st->rects[st->nrects].w = w; st->rects[st->nrects].h = h;
+            st->nrects++;
+        }
+    }
+    if (cstate) {
+        memcpy(cstate, ns, (size_t)n);
+        cs_valid = 1;
+        cs_cols = st->cols; cs_rows = rows; cs_pitch = st->pitch; cs_cell = st->cell;
+        cs_gx0 = st->gx0; cs_gy0 = st->gy0; cs_mode = st->mode;
+        cs_grad = st->grad; cs_peak = st->peak;
+    }
+    free(ns);
+    return listed;
 }
 
 /* ---- Battery Buddy styles through the canvas ----------------------------- */
@@ -488,7 +603,7 @@ int hq_render(struct HQState *st, uint32_t *px)
 {
     struct RBuf out;
     unsigned long key;
-    int bl = st->borderless, full = st->force_full, band = 0, x0, y0, x1, y1, y;
+    int bl = st->borderless, full = st->force_full, band = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0, y;
     unsigned long skey;
 
     if (!alloc_buf(&bg, st->w, st->h) || !alloc_buf(&ov, st->w, st->h)) { hq_free(); return 0; }
@@ -520,6 +635,31 @@ int hq_render(struct HQState *st, uint32_t *px)
     }
     last_pb_pos = st->pb_pos;
     st->dirty2_w = st->dirty2_h = 0;
+    st->nrects = 0;
+    if (st->vis_off || st->mode >= 3) cs_valid = 0;
+
+    /* the LED wall on its own: only the cells that changed, when nothing of
+       the overlay lies on the wall (else it would be blended in twice) */
+    if (!full && !st->vis_off && st->mode < 3 && cellmask && cs_valid) {
+        int gy1 = st->gy0 + st->rows * st->pitch, clear = 1;
+        for (y = st->gy0 < 0 ? 0 : st->gy0; y < gy1 && y < st->h; y++)
+            if (ov_x1[y] >= 0 && ov_x1[y] >= st->gx0 && ov_x0[y] < st->gx0 + st->cols * st->pitch) { clear = 0; break; }
+        if (clear) {
+            out.px = px; out.w = st->w; out.h = st->h;
+            if (draw_leds(&out, st, 1)) {
+                st->dirty_x = st->dirty_y = st->dirty_w = st->dirty_h = 0;
+                goto status_band;
+            }
+            /* too many pieces: send the whole wall */
+            x0 = st->gx0; y0 = st->gy0; x1 = st->gx0 + st->cols * st->pitch; y1 = gy1;
+            if (x0 < 0) x0 = 0;
+            if (y0 < 0) y0 = 0;
+            if (x1 > st->w) x1 = st->w;
+            if (y1 > st->h) y1 = st->h;
+            st->dirty_x = x0; st->dirty_y = y0; st->dirty_w = x1 - x0; st->dirty_h = y1 - y0;
+            goto status_band;
+        }
+    }
 
     if (full) { x0 = 0; y0 = 0; x1 = st->w; y1 = st->h; }
     else if (st->vis_off) { x0 = y0 = x1 = y1 = 0; }
@@ -540,12 +680,14 @@ int hq_render(struct HQState *st, uint32_t *px)
         /* shapes are clipped to the buffer, not to the region: anything that
            lands outside it is never sent and is wiped by the next full frame */
         if (st->mode >= 3 && st->viz) draw_viz(&out, st);
-        else draw_leds(&out, st);
+        else draw_leds(&out, st, 0);
     }
     if (full) { draw_progress(&out, st); draw_volume(&out, st); }
     rg_over_rect(&out, &ov, ov_x0, ov_x1, x0, y0, x1, y1);
     st->dirty_x = x0; st->dirty_y = y0; st->dirty_w = x1 - x0; st->dirty_h = y1 - y0;
+    st->nrects = 0;
 
+status_band:
     if (band && !full) {
         int bx0 = (st->status_x && st->status_x < st->pb_x0 ? st->status_x : st->pb_x0) - 2;
         int by0 = st->pb_y - st->pb_t * 2 - 2, bx1 = st->w, by1 = st->status_y + st->status_px * 13 / 10 + 2;
@@ -554,7 +696,7 @@ int hq_render(struct HQState *st, uint32_t *px)
         if (bx0 < 0) bx0 = 0;
         if (by0 < 0) by0 = 0;
         if (by1 > st->h) by1 = st->h;
-        if (by0 < y1 && by1 > y0) by0 = y1 > by0 ? y1 : by0;     /* don't overlap the first rect */
+        if (st->dirty_w && by0 < y1 && by1 > y0) by0 = y1 > by0 ? y1 : by0;     /* don't overlap the first rect */
         if (bx1 > bx0 && by1 > by0) {
             for (y = by0; y < by1; y++)
                 memcpy(px + y * st->w + bx0, bg.px + y * st->w + bx0, (size_t)(bx1 - bx0) * 4);

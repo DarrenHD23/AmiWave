@@ -27,6 +27,7 @@ struct App {
     int    visoff;            /* no visualiser at all (saves CPU)     */
     int    slowfps;           /* 12 frames a second instead of 25     */
     int    ppcgfx;            /* smooth drawing on the PowerPC (WarpOS) */
+    int    direct;            /* write pixels straight into the screen  */
     int    timings;           /* draw / copy / fft times in the status line */
     struct Screen *scr;
     struct Window *win;       /* main window */

@@ -396,6 +396,8 @@ BOOL ppcgfx_finish(struct PPCGfx *g, struct HQState *st)
     st->dirty_w = s->dirty_w; st->dirty_h = s->dirty_h;
     st->dirty2_x = s->dirty2_x; st->dirty2_y = s->dirty2_y;
     st->dirty2_w = s->dirty2_w; st->dirty2_h = s->dirty2_h;
+    st->nrects = s->nrects > HQ_MAX_RECTS ? HQ_MAX_RECTS : s->nrects;
+    if (st->nrects > 0) CopyMem(s->rects, st->rects, st->nrects * sizeof(s->rects[0]));
     return g->d.job->status == AWPPC_OK;
 }
 

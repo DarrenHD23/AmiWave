@@ -138,6 +138,17 @@ change. If it still takes too much CPU:
   for the next tick, and the 68k copies it out a tick later, so drawing costs
   the 68k nothing. The timing readout then shows `PPC wait`: how long the 68k
   had to wait for a frame (ideally close to 0).
+- **LED walls redraw only the cells that changed**, and only those are sent
+  to the screen, so a frame usually costs a fraction of the whole area.
+- **Settings ▸ Write straight to the screen** (68k builds, on by default):
+  AmiWave converts its pixels itself for the screen's exact format (15, 16,
+  24 or 32-bit, either byte order) and writes them into the visible parts of
+  the window, instead of going through WritePixelArray. Turn it off if
+  anything looks wrong on your graphics card; formats it doesn't know go the
+  old way by themselves.
+- **MHI and the DSP**: while an MHI driver decodes, the DSP3210 visualiser lets
+  go of the DSP, so a DSP-based driver such as dsp3210mpeg's `mhimdev.library`
+  can use it.
 - **Settings ▸ Show timings** (key `I`) puts the time per frame in the status
   line: `draw` (building the picture), `copy` (getting it to the screen),
   `fft` (the spectrum maths), the frames drawn per second, and how much of the

@@ -50,6 +50,11 @@ struct HQState {
     int play_icon;
     int fav;
     int mode_icon;
+
+    /* out: more redrawn rectangles (the LED cells that changed) */
+#define HQ_MAX_RECTS 40
+    int nrects;
+    struct { short x, y, w, h; } rects[HQ_MAX_RECTS];
 };
 
 /* Renders into px (w*h, 0xAARRGGBB). Returns 0 if out of memory. */

@@ -1144,6 +1144,191 @@ static void hq_blit(WORD rx, WORD ry, WORD rw, WORD rh)
     }
 }
 
+/* ---- straight into the screen ---------------------------------------
+   WritePixelArray converts our 32-bit pixels to the screen's format a
+   pixel at a time through the RTG system. Here we lock the window's
+   layer and the screen bitmap once per frame, convert each changed
+   rectangle ourselves for the exact pixel format (15/16/24/32-bit, either
+   byte order) and write only the parts of the window that are visible.
+   Anything we don't recognise goes the old way. */
+#ifdef __mc68000__
+#define CYBRMATTR_PIXFMT  0x80000004UL
+#define LBMI_PIXFMT       0x84001004UL
+#define LBMI_BYTESPERPIX  0x84001005UL
+#define LBMI_BYTESPERROW  0x84001006UL
+#define LBMI_BASEADDRESS  0x84001007UL
+
+static struct Library *aw_layers;
+
+static APTR LockBitMapTagList(struct BitMap *bm, struct TagItem *tags)
+{
+    register APTR d0 __asm("d0");
+    register struct BitMap *a0 __asm("a0") = bm;
+    register struct TagItem *a1 __asm("a1") = tags;
+    register struct Library *a6 __asm("a6") = CyberGfxBase;
+    __asm volatile ("jsr a6@(-168:W)" : "=r"(d0), "+r"(a0), "+r"(a1) : "r"(a6) : "d1", "cc", "memory");
+    return d0;
+}
+static void UnLockBitMap(APTR h)
+{
+    register APTR a0 __asm("a0") = h;
+    register struct Library *a6 __asm("a6") = CyberGfxBase;
+    __asm volatile ("jsr a6@(-174:W)" : "+r"(a0) : "r"(a6) : "d0", "d1", "a1", "cc", "memory");
+}
+static void aw_LockLayer(struct Layer *l)
+{
+    register APTR a0 __asm("a0") = 0;
+    register struct Layer *a1 __asm("a1") = l;
+    register struct Library *a6 __asm("a6") = aw_layers;
+    __asm volatile ("jsr a6@(-96:W)" : "+r"(a0), "+r"(a1) : "r"(a6) : "d0", "d1", "cc", "memory");
+}
+static void aw_UnlockLayer(struct Layer *l)
+{
+    register struct Layer *a0 __asm("a0") = l;
+    register struct Library *a6 __asm("a6") = aw_layers;
+    __asm volatile ("jsr a6@(-102:W)" : "+r"(a0) : "r"(a6) : "d0", "d1", "a1", "cc", "memory");
+}
+
+typedef void (*conv_fn)(const ULONG *s, UBYTE *d, LONG n);
+
+#define C565(p)  ((((p) >> 8) & 0xF800) | (((p) >> 5) & 0x07E0) | (((p) >> 3) & 0x001F))
+#define C565B(p) ((((p) << 8) & 0xF800) | (((p) >> 5) & 0x07E0) | (((p) >> 19) & 0x001F))
+#define C555(p)  ((((p) >> 9) & 0x7C00) | (((p) >> 6) & 0x03E0) | (((p) >> 3) & 0x001F))
+#define C555B(p) ((((p) << 7) & 0x7C00) | (((p) >> 6) & 0x03E0) | (((p) >> 19) & 0x001F))
+#define SW16(v)  ((((v) >> 8) & 0xFF) | (((v) & 0xFF) << 8))
+
+/* 16-bit: two pixels per 32-bit write once the address is aligned */
+#define CONV16(name, EXPR)                                                   \
+static void name(const ULONG *s, UBYTE *d, LONG n)                           \
+{                                                                            \
+    UWORD *w = (UWORD *)d;                                                   \
+    ULONG *l;                                                                \
+    if (n > 0 && ((ULONG)w & 2)) { ULONG p = *s++; *w++ = (UWORD)(EXPR); n--; } \
+    l = (ULONG *)w;                                                          \
+    while (n >= 2) {                                                         \
+        ULONG p = s[0], a = (EXPR) & 0xFFFF, b;                              \
+        p = s[1]; b = (EXPR) & 0xFFFF;                                       \
+        *l++ = (a << 16) | b;                                                \
+        s += 2; n -= 2;                                                      \
+    }                                                                        \
+    if (n) { ULONG p = *s; *(UWORD *)l = (UWORD)(EXPR); }                    \
+}
+CONV16(cv_rgb16, C565(p))
+CONV16(cv_bgr16, C565B(p))
+CONV16(cv_rgb16pc, SW16(C565(p)))
+CONV16(cv_bgr16pc, SW16(C565B(p)))
+CONV16(cv_rgb15, C555(p))
+CONV16(cv_bgr15, C555B(p))
+CONV16(cv_rgb15pc, SW16(C555(p)))
+CONV16(cv_bgr15pc, SW16(C555B(p)))
+
+static void cv_rgb24(const ULONG *s, UBYTE *d, LONG n)
+{ while (n--) { ULONG p = *s++; d[0] = p >> 16; d[1] = p >> 8; d[2] = p; d += 3; } }
+static void cv_bgr24(const ULONG *s, UBYTE *d, LONG n)
+{ while (n--) { ULONG p = *s++; d[0] = p; d[1] = p >> 8; d[2] = p >> 16; d += 3; } }
+static void cv_argb32(const ULONG *s, UBYTE *d, LONG n)
+{ CopyMemQuick((APTR)s, d, n * 4); }
+static void cv_bgra32(const ULONG *s, UBYTE *d, LONG n)
+{ ULONG *l = (ULONG *)d; while (n--) { ULONG p = *s++; *l++ = (p << 24) | ((p & 0xFF00) << 8) | ((p >> 8) & 0xFF00) | 0xFF; } }
+static void cv_rgba32(const ULONG *s, UBYTE *d, LONG n)
+{ ULONG *l = (ULONG *)d; while (n--) *l++ = (*s++ << 8) | 0xFF; }
+
+static const struct { conv_fn f; UBYTE bpp; const char *name; } conv_tab[14] = {
+    { 0, 1, "8-bit" },
+    { cv_rgb15, 2, "15-bit RGB" }, { cv_bgr15, 2, "15-bit BGR" },
+    { cv_rgb15pc, 2, "15-bit RGB PC" }, { cv_bgr15pc, 2, "15-bit BGR PC" },
+    { cv_rgb16, 2, "16-bit RGB" }, { cv_bgr16, 2, "16-bit BGR" },
+    { cv_rgb16pc, 2, "16-bit RGB PC" }, { cv_bgr16pc, 2, "16-bit BGR PC" },
+    { cv_rgb24, 3, "24-bit RGB" }, { cv_bgr24, 3, "24-bit BGR" },
+    { cv_argb32, 4, "32-bit ARGB" }, { cv_bgra32, 4, "32-bit BGRA" }, { cv_rgba32, 4, "32-bit RGBA" }
+};
+
+static const char *direct_format(void)
+{
+    ULONG f;
+    if (!CyberGfxBase || !app.win) return NULL;
+    f = GetCyberMapAttr(app.win->RPort->BitMap, CYBRMATTR_PIXFMT);
+    return f < 14 && conv_tab[f].f ? conv_tab[f].name : NULL;
+}
+
+struct HQRect { WORD x, y, w, h; };
+
+static BOOL direct_send(const struct HQRect *r, int n)
+{
+    struct Window *win = app.win;
+    struct Layer *L = win->WLayer;
+    ULONG fmt = ~0UL, bpr = 0, bpp = 0, base = 0;
+    struct TagItem tags[5];
+    struct ClipRect *cr;
+    APTR h;
+    int i;
+    conv_fn cv;
+
+    if (!aw_layers) aw_layers = OpenLibrary((STRPTR)"layers.library", 39);
+    if (!aw_layers || !L) return FALSE;
+    tags[0].ti_Tag = LBMI_PIXFMT;      tags[0].ti_Data = (ULONG)&fmt;
+    tags[1].ti_Tag = LBMI_BYTESPERROW; tags[1].ti_Data = (ULONG)&bpr;
+    tags[2].ti_Tag = LBMI_BYTESPERPIX; tags[2].ti_Data = (ULONG)&bpp;
+    tags[3].ti_Tag = LBMI_BASEADDRESS; tags[3].ti_Data = (ULONG)&base;
+    tags[4].ti_Tag = TAG_DONE;         tags[4].ti_Data = 0;
+
+    aw_LockLayer(L);
+    h = LockBitMapTagList(win->RPort->BitMap, tags);
+    if (!h) { aw_UnlockLayer(L); return FALSE; }
+    if (fmt >= 14 || !(cv = conv_tab[fmt].f) || bpp != conv_tab[fmt].bpp || !base || bpr < bpp) {
+        UnLockBitMap(h);
+        aw_UnlockLayer(L);
+        return FALSE;
+    }
+    for (i = 0; i < n; i++) {
+        /* the rectangle in screen coordinates (inclusive) */
+        LONG ox = L->bounds.MinX + CX0, oy = L->bounds.MinY + CY0;
+        LONG ax = ox + r[i].x, ay = oy + r[i].y, bx = ax + r[i].w - 1, by = ay + r[i].h - 1;
+        if (r[i].w <= 0 || r[i].h <= 0) continue;
+        /* never outside the window's own inner area */
+        if (ax < L->bounds.MinX + CX0) ax = L->bounds.MinX + CX0;
+        if (ay < L->bounds.MinY + CY0) ay = L->bounds.MinY + CY0;
+        if (bx > L->bounds.MaxX - win->BorderRight) bx = L->bounds.MaxX - win->BorderRight;
+        if (by > L->bounds.MaxY - win->BorderBottom) by = L->bounds.MaxY - win->BorderBottom;
+        for (cr = L->ClipRect; cr; cr = cr->Next) {
+            LONG x0 = ax, y0 = ay, x1 = bx, y1 = by, y;
+            if (cr->lobs) continue;                 /* covered by another window */
+            if (x0 < cr->bounds.MinX) x0 = cr->bounds.MinX;
+            if (y0 < cr->bounds.MinY) y0 = cr->bounds.MinY;
+            if (x1 > cr->bounds.MaxX) x1 = cr->bounds.MaxX;
+            if (y1 > cr->bounds.MaxY) y1 = cr->bounds.MaxY;
+            if (x1 < x0 || y1 < y0) continue;
+            for (y = y0; y <= y1; y++)
+                cv(hq_fb + (y - oy) * lay.w + (x0 - ox), (UBYTE *)base + y * bpr + x0 * bpp, x1 - x0 + 1);
+        }
+    }
+    UnLockBitMap(h);
+    aw_UnlockLayer(L);
+    return TRUE;
+}
+#else
+struct HQRect { WORD x, y, w, h; };
+static BOOL direct_send(const struct HQRect *r, int n) { (void)r; (void)n; return FALSE; }
+static const char *direct_format(void) { return NULL; }
+#endif
+
+/* sends what a frame changed: the main rectangle, the status band and the
+   list of LED cell rectangles */
+static void hq_send(const struct HQState *s)
+{
+    struct HQRect r[HQ_MAX_RECTS + 2];
+    int n = 0, i;
+    if (s->dirty_w > 0 && s->dirty_h > 0) { r[n].x = s->dirty_x; r[n].y = s->dirty_y; r[n].w = s->dirty_w; r[n].h = s->dirty_h; n++; }
+    if (s->dirty2_w > 0 && s->dirty2_h > 0) { r[n].x = s->dirty2_x; r[n].y = s->dirty2_y; r[n].w = s->dirty2_w; r[n].h = s->dirty2_h; n++; }
+    for (i = 0; i < s->nrects && i < HQ_MAX_RECTS; i++) {
+        r[n].x = s->rects[i].x; r[n].y = s->rects[i].y; r[n].w = s->rects[i].w; r[n].h = s->rects[i].h;
+        n++;
+    }
+    if (!n) return;
+    if (app.direct && direct_send(r, n)) return;
+    for (i = 0; i < n; i++) hq_blit(r[i].x, r[i].y, r[i].w, r[i].h);
+}
+
 /* PPC drawing runs one tick ahead: each tick the 68k copies out the frame
    the PPC drew since the last tick and starts the next one, so drawing
    costs the 68k nothing but the copy. */
@@ -1169,8 +1354,7 @@ static void ppc_collect(void)
     t1 = eclock();
     t_acc_draw += t1 - t0;          /* only what the 68k had to wait */
     if (!hq_active || ppc_pend_w != lay.w || ppc_pend_h != lay.h) { hq_force_full = 1; return; }
-    hq_blit(d.dirty_x, d.dirty_y, d.dirty_w, d.dirty_h);
-    hq_blit(d.dirty2_x, d.dirty2_y, d.dirty2_w, d.dirty2_h);
+    hq_send(&d);
     t_acc_copy += eclock() - t1;
     t_frames++;
 }
@@ -1269,8 +1453,7 @@ static void render_hq(int ahead)
     t1 = eclock();
     t_acc_draw += t1 - t0;
     t_frames++;
-    hq_blit(st.dirty_x, st.dirty_y, st.dirty_w, st.dirty_h);
-    hq_blit(st.dirty2_x, st.dirty2_y, st.dirty2_w, st.dirty2_h);
+    hq_send(&st);
     t_acc_copy += eclock() - t1;
 }
 
@@ -1594,6 +1777,8 @@ static int hit(WORD x, WORD y)
 
 static void sync_menus(void);
 
+static void dsp_share(void);
+
 static void set_decoder(int dec)
 {
     BOOL changed = dec != app.decoder;
@@ -1601,6 +1786,7 @@ static void set_decoder(int dec)
     app.decoder = dec;
     app.ps.decoder_pref = dec;
     decoder_note = 75;
+    dsp_share();
     sync_menus();
     /* switch now: restart what's playing with the new decoder, and for a
        file come back to the same place */
@@ -1656,10 +1842,24 @@ static BOOL choose_mhi_driver(void)
 #endif
 }
 
+/* With an MHI driver the DSP visualiser has no samples to look at, and
+   the driver may want the DSP itself (dsp3210mpeg's mhimdev.library
+   does), so the visualiser lets go of the DSP until the decoder changes. */
+static void dsp_share(void)
+{
+    if (app.decoder == DEC_MHI) { if (dspvis_active()) dspvis_close(); }
+    else if (app.dspvis && !dspvis_active()) {
+        char err[128];
+        if (!dspvis_open(err)) app.dspvis = 0;
+    }
+}
+
 static void set_dspvis(int on)
 {
     app.dspvis = on;
-    if (on) {
+    if (on && app.decoder == DEC_MHI) {
+        aw_strlcpy(dsp_note, "DSP visualiser: after MHI", sizeof(dsp_note));
+    } else if (on) {
         char err[128];
         if (dspvis_open(err)) aw_strlcpy(dsp_note, "Visualiser: DSP3210", sizeof(dsp_note));
         else {
@@ -1750,7 +1950,7 @@ enum {
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
-    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_PPCGFX,
+    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_PPCGFX, MI_DIRECT,
     MI_EQ0, MI_EQ_LAST = MI_EQ0 + NEQ - 1
 };
 
@@ -1831,6 +2031,7 @@ static struct NewMenu newmenu[] = {
     {   NM_SUB, (STRPTR)"25 per second",        0, CHECKIT, MX(2, 0), (APTR)MI_FPS_25 },
     {   NM_SUB, (STRPTR)"12 per second (saves CPU)", 0, CHECKIT, MX(2, 1), (APTR)MI_FPS_12 },
     {  NM_ITEM, (STRPTR)"Draw on the PowerPC",  0, CHECKIT | MENUTOGGLE | ONLY_PPC, 0, (APTR)MI_PPCGFX },
+    {  NM_ITEM, (STRPTR)"Write straight to the screen", 0, CHECKIT | MENUTOGGLE | ONLY_68K, 0, (APTR)MI_DIRECT },
     {  NM_ITEM, (STRPTR)"Show timings",         (STRPTR)"I", CHECKIT | MENUTOGGLE, 0, (APTR)MI_TIMINGS },
 
     {   NM_END, 0, 0, 0, 0, 0 }
@@ -1871,6 +2072,7 @@ static void sync_menus(void)
     check_item(menustrip, MI_HQ_OFF, app.hq == 0);
     check_item(menustrip, MI_TIMINGS, app.timings != 0);
     check_item(menustrip, MI_PPCGFX, app.ppcgfx != 0);
+    check_item(menustrip, MI_DIRECT, app.direct != 0);
     for (i = 0; i < NEQ; i++) check_item(menustrip, MI_EQ0 + i, app.ps.mhi_eq == i);
     for (i = 0; i < NTHEMES; i++) check_item(menustrip, MI_THEME_0 + i, app.theme == i);
     check_item(menustrip, MI_WS_BORDERLESS, app.winstyle == WS_BORDERLESS);
@@ -1988,6 +2190,17 @@ static void menu_pick(UWORD code)
         case MI_VIS_OFF: set_visoff(); break;
         case MI_FPS_25: set_slowfps(0); break;
         case MI_PPCGFX: set_ppcgfx((it->Flags & CHECKED) ? 1 : 0); break;
+        case MI_DIRECT: {
+            const char *f = direct_format();
+            app.direct = (it->Flags & CHECKED) ? 1 : 0;
+            if (!app.direct) aw_strlcpy(dsp_note, "Screen: through the RTG system", sizeof(dsp_note));
+            else if (f) { aw_strlcpy(dsp_note, "Screen: direct, ", sizeof(dsp_note)); strncat(dsp_note, f, sizeof(dsp_note) - 18); }
+            else aw_strlcpy(dsp_note, "Screen: this format goes the old way", sizeof(dsp_note));
+            decoder_note = 100;
+            hq_force_full = 1;
+            render();
+            break;
+        }
         case MI_EQ0 ... MI_EQ_LAST:
             app.ps.mhi_eq = (int)((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_EQ0);
             aw_strlcpy(dsp_note, "MHI equaliser: ", sizeof(dsp_note));
@@ -2172,8 +2385,9 @@ static void load_prefs(void)
     char line[320];
     if (!fh) return;
     if (FGets(fh, (STRPTR)line, sizeof(line))) {
-        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 250, dec = 0, dv = 1, ws = 0, hq = 1, vo = 0, sf = 0, ti = 0, pg = 1, eq = 0;
-        if (sscanf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec, &dv, &ws, &hq, &vo, &sf, &ti, &pg, &eq) >= 3) {
+        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 250, dec = 0, dv = 1, ws = 0, hq = 1, vo = 0, sf = 0, ti = 0, pg = 1, eq = 0, di = 1;
+        if (sscanf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec, &dv, &ws, &hq, &vo, &sf, &ti, &pg, &eq, &di) >= 3) {
+            app.direct = di ? 1 : 0;
             app.ps.mhi_eq = (eq >= 0 && eq < NEQ) ? eq : 0;
             app.ppcgfx = pg ? 1 : 0;
             app.timings = ti ? 1 : 0;
@@ -2203,9 +2417,9 @@ static void save_prefs(void)
     BPTR fh = Open((STRPTR)PREFS_FILE, MODE_NEWFILE);
     char line[200];
     if (!fh) return;
-    sprintf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
+    sprintf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
             app.win ? app.win->LeftEdge : -1, app.win ? app.win->TopEdge : -1,
-            app.win ? CW : 480, app.win ? CH : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps, app.timings, app.ppcgfx, app.ps.mhi_eq);
+            app.win ? CW : 480, app.win ? CH : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps, app.timings, app.ppcgfx, app.ps.mhi_eq, app.direct);
     FPuts(fh, (STRPTR)line);
     FPuts(fh, (STRPTR)"mhi=");
     FPuts(fh, (STRPTR)app.ps.mhi_driver);
@@ -2361,6 +2575,7 @@ int main(int argc, char **argv)
     app.dspvis = 1;
     app.hq = 1;
     app.ppcgfx = 1;
+    app.direct = 1;
     pl_init(&app.pl);
     pl_init(&app.favs);
     InitSemaphore(&app.ps.lock);
@@ -2421,7 +2636,7 @@ int main(int argc, char **argv)
         goto out;
     }
 
-    if (app.dspvis) {
+    if (app.dspvis && app.decoder != DEC_MHI) {
         char err[128];
         dspvis_open(err);         /* quietly falls back to the CPU */
     }
@@ -2475,6 +2690,9 @@ int main(int argc, char **argv)
 
 out:
     dspvis_close();
+#ifdef __mc68000__
+    if (aw_layers) CloseLibrary(aw_layers);
+#endif
     if (app.ps.player_task) player_quit(&app.ps);
     plwin_close();
     plwin_cleanup();
