@@ -92,7 +92,8 @@ jobs:
             m68k-amigaos-gcc -O2 -fomit-frame-pointer -m68020-60 $t -Isrc -c -o /tmp/r.o src/rgbgfx.c
             echo "== rgbgfx.c -m68020-60 $t"
             echo "64-bit forms: $(m68k-amigaos-objdump -d /tmp/r.o | grep -Ec '(mul|div)[su]l[[:space:]]+[^[:space:]]+,d[0-7]:d[0-7]' || true)"
-            m68k-amigaos-objdump -d /tmp/r.o | grep -E '(mul|div)[su]l[[:space:]]' | head -4
+            m68k-amigaos-objdump -d /tmp/r.o | awk -F'\t' '{print $3}' | grep -iE '^(mul|div)' | awk '{print $1}' | sort | uniq -c
+            m68k-amigaos-objdump -d /tmp/r.o | grep -iE '(mul|div)[a-z]*l[[:space:]]' | head -6
           done
           n=$(m68k-amigaos-objdump -d build/classic/*.o | grep -Ec '(mul|div)[su]l[[:space:]]+[^[:space:]]+,d[0-7]:d[0-7]' || true)
           echo "classic build, 64-bit multiply/divide instructions: $n"
