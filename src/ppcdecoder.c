@@ -238,6 +238,105 @@ LONG ppcdec_decode(struct PPCDecoder *d, const UBYTE *in, ULONG in_len, BOOL eof
     return st;
 }
 
+/* ---- drawing on the PowerPC --------------------------------------------- */
+
+#include <stddef.h>
+#include "hqrender.h"
+#include "viz.h"
+
+struct PPCGfx {
+    struct PPCDecoder d;            /* module, job, stack (no decoder heap) */
+    struct HQState *st;             /* a copy of the state, in PPC-friendly memory */
+    UBYTE *gheap;
+    ULONG gheap_size;
+};
+
+void ppcgfx_close(struct PPCGfx *g)
+{
+    if (!g) return;
+    if (g->d.base) {
+        if (g->st) FreeVec32(g->d.base, g->st);
+        if (g->gheap) FreeVec32(g->d.base, g->gheap);
+        if (g->d.stack) FreeVec32(g->d.base, g->d.stack);
+        if (g->d.job) FreeVec32(g->d.base, g->d.job);
+        if (g->d.module) FreeVec32(g->d.base, g->d.module);
+        CloseLibrary(g->d.base);
+    }
+    FreeVec(g);
+}
+
+struct PPCGfx *ppcgfx_open(ULONG max_pixels, char *err)
+{
+    struct PPCGfx *g = AllocVec(sizeof(*g), MEMF_ANY | MEMF_CLEAR);
+    struct AWPPCJob *j;
+    if (!g) { aw_strlcpy(err, "Out of memory", 128); return NULL; }
+    g->d.base = OpenLibrary((STRPTR)"powerpc.library", 14);
+    if (!g->d.base) {
+        aw_strlcpy(err, "No WarpOS (powerpc.library 14+)", 128);
+        FreeVec(g);
+        return NULL;
+    }
+    if (!load_module(&g->d, err)) { ppcgfx_close(g); return NULL; }
+    /* background and overlay buffers, plus room for fonts and the rest */
+    g->gheap_size = max_pixels * 8 + 3 * 1024 * 1024;
+    g->d.job = AllocVec32(g->d.base, sizeof(struct AWPPCJob), MEMF_PUBLIC | MEMF_CLEAR);
+    g->d.stack = AllocVec32(g->d.base, PPC_STACK, MEMF_PUBLIC);
+    g->st = AllocVec32(g->d.base, sizeof(struct HQState), MEMF_PUBLIC | MEMF_CLEAR);
+    g->gheap = AllocVec32(g->d.base, g->gheap_size, MEMF_PUBLIC);
+    if (!g->d.job || !g->d.stack || !g->st || !g->gheap) {
+        aw_strlcpy(err, "Not enough memory to draw on the PPC", 128);
+        ppcgfx_close(g);
+        return NULL;
+    }
+    icache_invalidate(&g->d);
+    j = g->d.job;
+    j->stack_top = (ULONG)g->d.stack + PPC_STACK - 64;
+
+    /* both compilers must agree on the shared structures */
+    j->cmd = AWPPC_CMD_LAYOUT;
+    if (call(&g->d) != AWPPC_OK || j->version != AWPPC_VERSION ||
+        j->pad[0] != sizeof(struct HQState) || j->pad[1] != offsetof(struct HQState, btn) ||
+        j->pad[2] != offsetof(struct HQState, mode_icon) || j->pad[3] != sizeof(struct Viz) ||
+        j->pad[4] != offsetof(struct Viz, parts) || j->pad[5] != offsetof(struct Viz, rnd)) {
+        aw_strlcpy(err, "AmiWave.ppc doesn't match this AmiWave", 128);
+        ppcgfx_close(g);
+        return NULL;
+    }
+    j->cmd = AWPPC_CMD_GFX_INIT;
+    j->heap = (ULONG)g->gheap;
+    j->heap_size = g->gheap_size;
+    if (call(&g->d) != AWPPC_OK) {
+        aw_strlcpy(err, "PPC drawing did not start", 128);
+        ppcgfx_close(g);
+        return NULL;
+    }
+    return g;
+}
+
+BOOL ppcgfx_render(struct PPCGfx *g, struct HQState *st, ULONG *px)
+{
+    struct AWPPCJob *j = g->d.job;
+    LONG r;
+    CopyMem(st, g->st, sizeof(*st));
+    j->cmd = AWPPC_CMD_GFX_RENDER;
+    j->in = (ULONG)g->st;
+    j->out = (ULONG)px;
+    r = call(&g->d);                     /* pushes the 68k's writes first */
+    CacheClearU();                       /* and drops what it holds of px */
+    st->dirty_x = g->st->dirty_x; st->dirty_y = g->st->dirty_y;
+    st->dirty_w = g->st->dirty_w; st->dirty_h = g->st->dirty_h;
+    st->dirty2_x = g->st->dirty2_x; st->dirty2_y = g->st->dirty2_y;
+    st->dirty2_w = g->st->dirty2_w; st->dirty2_h = g->st->dirty2_h;
+    return r == AWPPC_OK;
+}
+
+void ppcgfx_free(struct PPCGfx *g)
+{
+    if (!g) return;
+    g->d.job->cmd = AWPPC_CMD_GFX_FREE;
+    call(&g->d);
+}
+
 #else  /* AW_NO_PPC: this build decodes natively */
 
 struct PPCDecoder *ppcdec_open(char *err)
@@ -252,4 +351,13 @@ LONG ppcdec_decode(struct PPCDecoder *d, const UBYTE *in, ULONG in_len, BOOL eof
     (void)d; (void)in; (void)in_len; (void)eof; (void)out; (void)out_max;
     return -1;
 }
+struct PPCGfx *ppcgfx_open(ULONG max_pixels, char *err)
+{
+    (void)max_pixels;
+    aw_strlcpy(err, "not in this build", 128);
+    return NULL;
+}
+void ppcgfx_close(struct PPCGfx *g) { (void)g; }
+BOOL ppcgfx_render(struct PPCGfx *g, struct HQState *st, ULONG *px) { (void)g; (void)st; (void)px; return FALSE; }
+void ppcgfx_free(struct PPCGfx *g) { (void)g; }
 #endif

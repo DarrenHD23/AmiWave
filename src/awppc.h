@@ -7,7 +7,7 @@
 #define AW_PPC_H
 
 #define AWPPC_MAGIC    0x41575050UL      /* 'AWPP' */
-#define AWPPC_VERSION  1
+#define AWPPC_VERSION  2
 
 /* ---- module file ("AmiWave.ppc") ----
  *   struct AWPPCFileHeader
@@ -32,7 +32,12 @@ struct AWPPCFileHeader {
 enum {
     AWPPC_CMD_INIT = 0,           /* set up the decoder in the heap     */
     AWPPC_CMD_DECODE = 1,         /* take input, produce PCM            */
-    AWPPC_CMD_RESET = 2           /* forget the current stream          */
+    AWPPC_CMD_RESET = 2,          /* forget the current stream          */
+    /* drawing (a separate copy of the module, loaded by the GUI) */
+    AWPPC_CMD_GFX_INIT = 3,       /* heap/heap_size: the renderer's memory */
+    AWPPC_CMD_GFX_RENDER = 4,     /* in: struct HQState *, out: pixels    */
+    AWPPC_CMD_GFX_FREE = 5,       /* drop the caches (smaller window...)  */
+    AWPPC_CMD_LAYOUT = 6          /* pad[]: structure sizes, to compare   */
 };
 
 enum {

@@ -40,6 +40,7 @@
 #include "vis.h"
 #include "tables.h"
 #include "dspvis.h"
+#include "ppcdecoder.h"
 #include "hqrender.h"
 #include "viz.h"
 
@@ -159,6 +160,8 @@ struct CyberGfxIFace *ICyberGfx = NULL;
 static BOOL hq_active;
 static uint32_t *hq_fb;
 static int hq_force_full = 1;   /* next HQ frame: redraw the whole window */
+static struct PPCGfx *ppc_gfx;  /* smooth drawing on the PowerPC, when open */
+static BOOL ppc_gfx_failed;     /* don't keep retrying */
 static LONG hq_fb_size;
 static BOOL reopen_pending;
 static char wintitle[AW_STR + 16];
@@ -949,7 +952,8 @@ static void build_texts(const char **title, const char **artist, char *status)
         if (app.timings) {
             char a[12], b[12], c[12];
             fmt_ms(a, t_draw_us); fmt_ms(b, t_copy_us); fmt_ms(c, t_fft_us);
-            sprintf(status + strlen(status), "   draw %s  copy %s  fft %s ms  %lu fps  %lu%%",
+            sprintf(status + strlen(status), "   draw%s %s  copy %s  fft %s ms  %lu fps  %lu%%",
+                    (ppc_gfx && app.ppcgfx && hq_active) ? " (PPC)" : "",
                     a, b, c, (unsigned long)t_fps, (unsigned long)t_load);
         } else {
         if (disp_bitrate) sprintf(status + strlen(status), "   %lu kbps", (unsigned long)disp_bitrate);
@@ -1144,8 +1148,30 @@ static void render_hq(void)
     st.fav = current_is_fav();
     st.mode_icon = mode_icon();
 
+    if (app.ppcgfx && !ppc_gfx && !ppc_gfx_failed) {
+        char err[128];
+        ppc_gfx = ppcgfx_open((ULONG)app.scr->Width * app.scr->Height, err);
+        if (!ppc_gfx) {
+            ppc_gfx_failed = TRUE;
+            aw_strlcpy(dsp_note, "PPC drawing: ", sizeof(dsp_note));
+            strncat(dsp_note, err, sizeof(dsp_note) - 15);
+            decoder_note = 125;
+        }
+        st.force_full = 1;
+    }
     t0 = eclock();
-    if (!hq_render(&st, hq_fb)) { hq_active = FALSE; return; }
+    if (ppc_gfx && app.ppcgfx) {
+        if (!ppcgfx_render(ppc_gfx, &st, (ULONG *)hq_fb)) {
+            /* fall back to the 68k for good */
+            ppcgfx_close(ppc_gfx);
+            ppc_gfx = NULL;
+            ppc_gfx_failed = TRUE;
+            aw_strlcpy(dsp_note, "PPC drawing failed - using the 68k", sizeof(dsp_note));
+            decoder_note = 125;
+            hq_force_full = 1;
+            return;
+        }
+    } else if (!hq_render(&st, hq_fb)) { hq_active = FALSE; return; }
     t1 = eclock();
     t_acc_draw += t1 - t0;
     t_frames++;
@@ -1446,12 +1472,24 @@ static void set_slowfps(int on)
     sync_menus();
 }
 
+static void set_ppcgfx(int on)
+{
+    app.ppcgfx = on;
+    hq_force_full = 1;
+    if (on) ppc_gfx_failed = FALSE;
+    if (!on && ppc_gfx) { ppcgfx_close(ppc_gfx); ppc_gfx = NULL; }
+    if (on && !hq_active) aw_strlcpy(dsp_note, "PPC drawing works with smooth graphics", sizeof(dsp_note));
+    else aw_strlcpy(dsp_note, on ? "Drawing: PowerPC" : "Drawing: 68k", sizeof(dsp_note));
+    decoder_note = 75;
+    sync_menus();
+}
+
 static void set_hq(int on)
 {
     hq_force_full = 1;
     app.hq = on;
     hq_active = on && hq_possible();
-    if (!hq_active) hq_free();
+    if (!hq_active) { hq_free(); ppcgfx_free(ppc_gfx); }
     aw_strlcpy(dsp_note, !on ? "Graphics: classic (fewer colours)" :
                hq_active ? "Graphics: smooth true colour" : "Smooth graphics need a 15/16/24-bit RTG screen",
                sizeof(dsp_note));
@@ -1492,7 +1530,7 @@ enum {
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
-    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS
+    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_PPCGFX
 };
 
 #define MX(n, i) (~(1L << (i)) & ((1L << (n)) - 1))
@@ -1562,6 +1600,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Frame rate",           0, 0, 0, 0 },
     {   NM_SUB, (STRPTR)"25 per second",        0, CHECKIT, MX(2, 0), (APTR)MI_FPS_25 },
     {   NM_SUB, (STRPTR)"12 per second (saves CPU)", 0, CHECKIT, MX(2, 1), (APTR)MI_FPS_12 },
+    {  NM_ITEM, (STRPTR)"Draw on the PowerPC",  0, CHECKIT | MENUTOGGLE | ONLY_PPC, 0, (APTR)MI_PPCGFX },
     {  NM_ITEM, (STRPTR)"Show timings",         (STRPTR)"I", CHECKIT | MENUTOGGLE, 0, (APTR)MI_TIMINGS },
 
     {   NM_END, 0, 0, 0, 0, 0 }
@@ -1601,6 +1640,7 @@ static void sync_menus(void)
     check_item(menustrip, MI_FPS_12, app.slowfps != 0);
     check_item(menustrip, MI_HQ_OFF, app.hq == 0);
     check_item(menustrip, MI_TIMINGS, app.timings != 0);
+    check_item(menustrip, MI_PPCGFX, app.ppcgfx != 0);
     for (i = 0; i < NTHEMES; i++) check_item(menustrip, MI_THEME_0 + i, app.theme == i);
     check_item(menustrip, MI_WS_BORDERLESS, app.winstyle == WS_BORDERLESS);
     check_item(menustrip, MI_WS_STANDARD, app.winstyle == WS_STANDARD);
@@ -1709,6 +1749,7 @@ static void menu_pick(UWORD code)
         case MI_HQ_OFF: set_hq(0); break;
         case MI_VIS_OFF: set_visoff(); break;
         case MI_FPS_25: set_slowfps(0); break;
+        case MI_PPCGFX: set_ppcgfx((it->Flags & CHECKED) ? 1 : 0); break;
         case MI_TIMINGS: app.timings = (it->Flags & CHECKED) ? 1 : 0; render(); break;
         case MI_FPS_12: set_slowfps(1);
             break;
@@ -1875,8 +1916,9 @@ static void load_prefs(void)
     char line[128];
     if (!fh) return;
     if (FGets(fh, (STRPTR)line, sizeof(line))) {
-        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 250, dec = 0, dv = 1, ws = 0, hq = 1, vo = 0, sf = 0, ti = 0;
-        if (sscanf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec, &dv, &ws, &hq, &vo, &sf, &ti) >= 3) {
+        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 250, dec = 0, dv = 1, ws = 0, hq = 1, vo = 0, sf = 0, ti = 0, pg = 1;
+        if (sscanf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec, &dv, &ws, &hq, &vo, &sf, &ti, &pg) >= 3) {
+            app.ppcgfx = pg ? 1 : 0;
             app.timings = ti ? 1 : 0;
             app.visoff = vo ? 1 : 0;
             app.slowfps = sf ? 1 : 0;
@@ -1899,9 +1941,9 @@ static void save_prefs(void)
     BPTR fh = Open((STRPTR)PREFS_FILE, MODE_NEWFILE);
     char line[128];
     if (!fh) return;
-    sprintf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
+    sprintf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
             app.win ? app.win->LeftEdge : -1, app.win ? app.win->TopEdge : -1,
-            app.win ? CW : 480, app.win ? CH : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps, app.timings);
+            app.win ? CW : 480, app.win ? CH : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps, app.timings, app.ppcgfx);
     FPuts(fh, (STRPTR)line);
     Close(fh);
 }
@@ -2021,6 +2063,8 @@ static void close_main_window(void)
     free_menus();
     free_offscreen();
     hq_free();
+    ppcgfx_close(ppc_gfx);
+    ppc_gfx = NULL;
     CloseWindow(app.win);
     app.win = NULL;
 }
@@ -2051,6 +2095,7 @@ int main(int argc, char **argv)
     app.volume = 64;
     app.dspvis = 1;
     app.hq = 1;
+    app.ppcgfx = 1;
     pl_init(&app.pl);
     pl_init(&app.favs);
     InitSemaphore(&app.ps.lock);

@@ -66,7 +66,10 @@ img = b"\0" * lowest + img
 
 if len(img) > mem_size:
     mem_size = len(img)
-hdr = struct.pack(">6I", 0x41575050, 1, entry, len(img), (mem_size + 31) & ~31, len(relocs))
+import os, re
+_h = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", "awppc.h")).read()
+version = int(re.search(r"#define AWPPC_VERSION\s+(\d+)", _h).group(1))
+hdr = struct.pack(">6I", 0x41575050, version, entry, len(img), (mem_size + 31) & ~31, len(relocs))
 body = b"".join(struct.pack(">II", o, a) for o, a in relocs)
 open(out, "wb").write(hdr + body + img)
 import os; os.remove(out + ".img")

@@ -32,4 +32,19 @@ LONG ppcdec_reset(struct PPCDecoder *d);
 LONG ppcdec_decode(struct PPCDecoder *d, const UBYTE *in, ULONG in_len, BOOL eof,
                    WORD *out, ULONG out_max);
 
+/* ---- drawing on the PowerPC ----
+   The GUI loads its own copy of the module and lets the PPC run the smooth
+   renderer (hqrender.c) into the GUI's pixel buffer. */
+struct HQState;
+struct PPCGfx;
+
+/* max_pixels: the largest window it will draw (the screen size).
+   NULL and a reason in err (128 bytes) on failure. */
+struct PPCGfx *ppcgfx_open(ULONG max_pixels, char *err);
+void ppcgfx_close(struct PPCGfx *g);
+/* draws like hq_render(); fills in st's dirty rectangles. FALSE on failure. */
+BOOL ppcgfx_render(struct PPCGfx *g, struct HQState *st, ULONG *px);
+/* forgets the cached background, overlay and glyphs */
+void ppcgfx_free(struct PPCGfx *g);
+
 #endif

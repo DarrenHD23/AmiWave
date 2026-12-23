@@ -87,7 +87,7 @@ Hold the right mouse button over the AmiWave window:
 - **Settings**: MP3 decoder (Auto / 68k / PowerPC), DSP3210 visualiser,
   Visualiser (Off, 3 LED wall modes and the 18 Battery Buddy styles), Colours (Sunset / Ocean / Fire / Amiga),
   Window (AmiWave style / Standard window), Graphics (Smooth true colour /
-  Classic, fewer colours), Frame rate (25 / 12 per second), Show timings
+  Classic, fewer colours), Frame rate (25 / 12 per second), Draw on the PowerPC, Show timings
 
 ## Speed
 
@@ -99,6 +99,9 @@ change. If it still takes too much CPU:
 - **Settings ▸ Graphics ▸ Classic, fewer colours** uses the pen-based look,
   also on a CyberGraphX / Picasso96 screen (key `G` switches).
 - **Settings ▸ Visualiser ▸ Off** stops the visualiser and its FFT entirely.
+- **Settings ▸ Draw on the PowerPC** (WarpOS, classic build, on by default):
+  the smooth graphics are drawn by the PPC and the 68k only copies them to
+  the screen. The timing readout then says `draw (PPC)`.
 - **Settings ▸ Show timings** (key `I`) puts the time per frame in the status
   line: `draw` (building the picture), `copy` (getting it to the screen),
   `fft` (the spectrum maths), the frames drawn per second, and how much of the

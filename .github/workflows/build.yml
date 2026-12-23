@@ -28,6 +28,17 @@ jobs:
           powerpc-linux-gnu-gcc -O1 -static -w -Isrc -o harness ppc/test/harness.c
           qemu-ppc ./harness AmiWave.ppc test.mp3 out.pcm | tee result.txt
           grep -q "frames 2" result.txt
+      - name: Test PPC drawing in qemu
+        run: |
+          G="src/hqrender.c src/rgbgfx.c src/viz.c src/fontdata.c"
+          powerpc-linux-gnu-gcc -O1 -static -w -Isrc -o gfxtest-ppc ppc/test/gfxtest.c $G
+          gcc -O1 -w -Isrc -o gfxtest-host ppc/test/gfxtest.c $G
+          qemu-ppc ./gfxtest-ppc AmiWave.ppc > ppc.txt
+          ./gfxtest-host > host.txt
+          head -2 ppc.txt; tail -1 ppc.txt
+          grep -q "module vs direct: 0 mismatching" ppc.txt
+          # the PowerPC must draw exactly what the 68k/host renderer draws
+          diff <(grep crc ppc.txt) <(grep crc host.txt)
       - uses: actions/upload-artifact@v4
         with:
           name: ppc-module

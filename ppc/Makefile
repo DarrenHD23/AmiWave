@@ -1,4 +1,5 @@
-# AmiWave PowerPC decoder module for WarpOS (AmiWave.ppc)
+# AmiWave PowerPC module for WarpOS (AmiWave.ppc): the MP3 decoder and the
+# smooth renderer
 # Built with a standard powerpc-linux-gnu GCC as a position-independent
 # blob; tools/mkblob.py turns it into the module file the 68k side loads.
 
@@ -8,7 +9,8 @@ PPCFLAGS = -O2 -mcpu=603e -mtune=604e -fPIC -fvisibility=hidden -ffreestanding \
            -mno-strict-align -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -w -DHAVE_CONFIG_H -DFPM_64BIT -DOPT_ACCURACY \
            -I../libmad -I../src
 MAD = bit fixed frame huffman layer12 layer3 stream synth timer version
-OBJ = entry.o ppcdec.o libc.o $(MAD:%=mad_%.o)
+GFX = hqrender rgbgfx viz fontdata
+OBJ = entry.o ppcdec.o ppcgfx.o libc.o $(MAD:%=mad_%.o) $(GFX:%=gfx_%.o)
 
 all: ../AmiWave.ppc
 
@@ -22,6 +24,8 @@ ppcdec.so: $(OBJ)
 entry.o: entry.S
 	$(PPCCC) $(PPCFLAGS) -c -o $@ $<
 %.o: %.c ../src/awppc.h
+	$(PPCCC) $(PPCFLAGS) -c -o $@ $<
+gfx_%.o: ../src/%.c ../src/*.h
 	$(PPCCC) $(PPCFLAGS) -c -o $@ $<
 mad_%.o: ../libmad/%.c
 	$(PPCCC) $(PPCFLAGS) -c -o $@ $<

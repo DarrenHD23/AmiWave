@@ -239,11 +239,17 @@ static long decode(struct AWPPCJob *j)
     return status;
 }
 
+HIDDEN long aw_gfx_main(struct AWPPCJob *j);
+
 HIDDEN long aw_ppc_main(struct AWPPCJob *j)
 {
     long status;
 
     j->version = AWPPC_VERSION;
+    if (j->cmd >= AWPPC_CMD_GFX_INIT) {
+        j->status = aw_gfx_main(j);
+        return j->status;
+    }
     j->heap_needed = sizeof(struct PState);
     j->out_frames = 0;
     j->in_taken = 0;
