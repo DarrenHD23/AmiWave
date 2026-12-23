@@ -1636,7 +1636,24 @@ static void start_timer(void)
     if (!timereq || timer_pending) return;
     timereq->tr_node.io_Command = TR_ADDREQUEST;
     timereq->tr_time.tv_secs = 0;
-    timereq->tr_time.tv_micro = (disp_state == PS_PLAYING || app.win->Flags & WFLG_WINDOWACTIVE) ? 40000 : 80000;
+    {
+        /* keep to a steady beat: the next tick is due one period after the
+           last one was due, however long this one's work took */
+        static ULONG due;
+        static int have_due;
+        ULONG us = (disp_state == PS_PLAYING || app.win->Flags & WFLG_WINDOWACTIVE) ? 40000 : 80000;
+        if (eclock_freq) {
+            ULONG now = eclock(), period = (ULONG)((unsigned long long)us * eclock_freq / 1000000UL);
+            LONG left;
+            if (!have_due || (LONG)(now - due) > (LONG)(period * 2)) due = now;   /* fell far behind: start again */
+            due += period;
+            have_due = 1;
+            left = (LONG)(due - now);
+            us = left <= 0 ? 2000 : ticks_us((ULONG)left);
+            if (us < 2000) us = 2000;
+        }
+        timereq->tr_time.tv_micro = us;
+    }
     SendIO((struct IORequest *)timereq);
     timer_pending = TRUE;
 }
