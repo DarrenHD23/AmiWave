@@ -91,9 +91,12 @@ jobs:
           for t in "" "-mtune=68030"; do
             m68k-amigaos-gcc -O2 -fomit-frame-pointer -m68020-60 $t -Isrc -c -o /tmp/r.o src/rgbgfx.c
             echo "== rgbgfx.c -m68020-60 $t"
-            m68k-amigaos-objdump -d /tmp/r.o | grep -Eio "\s(mul|div)[a-z.]*\s+[^ ]+" | sort | uniq -c | sort -rn | head -12
+            echo "64-bit forms: $(m68k-amigaos-objdump -d /tmp/r.o | grep -Ec '(mul|div)[su]l[[:space:]]+[^[:space:]]+,d[0-7]:d[0-7]' || true)"
+            m68k-amigaos-objdump -d /tmp/r.o | grep -E '(mul|div)[su]l[[:space:]]' | head -4
           done
-          m68k-amigaos-objdump -d build/classic/*.o | grep -Eio "\s(mul|div)[a-z.]*\s+[^ ]+" | grep -E "%d[0-7][-:]%d|d[0-7]:d" | sort | uniq -c | head || true
+          n=$(m68k-amigaos-objdump -d build/classic/*.o | grep -Ec '(mul|div)[su]l[[:space:]]+[^[:space:]]+,d[0-7]:d[0-7]' || true)
+          echo "classic build, 64-bit multiply/divide instructions: $n"
+          test "$n" = 0
 
       - uses: actions/upload-artifact@v4
         with:
