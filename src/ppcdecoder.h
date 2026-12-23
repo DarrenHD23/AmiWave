@@ -44,6 +44,12 @@ struct PPCGfx *ppcgfx_open(ULONG max_pixels, char *err);
 void ppcgfx_close(struct PPCGfx *g);
 /* draws like hq_render(); fills in st's dirty rectangles. FALSE on failure. */
 BOOL ppcgfx_render(struct PPCGfx *g, struct HQState *st, ULONG *px);
+/* the same in two halves: start returns at once and the PPC draws while
+   the 68k does other things; finish waits for it and fills st's dirty
+   rectangles. px must stay untouched in between. */
+BOOL ppcgfx_start(struct PPCGfx *g, const struct HQState *st, ULONG *px);
+BOOL ppcgfx_busy(struct PPCGfx *g);
+BOOL ppcgfx_finish(struct PPCGfx *g, struct HQState *st);
 /* forgets the cached background, overlay and glyphs */
 void ppcgfx_free(struct PPCGfx *g);
 

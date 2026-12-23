@@ -134,7 +134,10 @@ change. If it still takes too much CPU:
 - **Settings ▸ Visualiser ▸ Off** stops the visualiser and its FFT entirely.
 - **Settings ▸ Draw on the PowerPC** (WarpOS, classic build, on by default):
   the smooth graphics are drawn by the PPC and the 68k only copies them to
-  the screen. The timing readout then says `draw (PPC)`.
+  the screen. The PPC draws each frame in the background while the 68k waits
+  for the next tick, and the 68k copies it out a tick later, so drawing costs
+  the 68k nothing. The timing readout then shows `PPC wait`: how long the 68k
+  had to wait for a frame (ideally close to 0).
 - **Settings ▸ Show timings** (key `I`) puts the time per frame in the status
   line: `draw` (building the picture), `copy` (getting it to the screen),
   `fft` (the spectrum maths), the frames drawn per second, and how much of the

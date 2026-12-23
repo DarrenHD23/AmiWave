@@ -1005,8 +1005,8 @@ static void build_texts(const char **title, const char **artist, char *status)
         if (app.timings) {
             char a[12], b[12], c[12];
             fmt_ms(a, t_draw_us); fmt_ms(b, t_copy_us); fmt_ms(c, t_fft_us);
-            sprintf(status + strlen(status), "   draw%s %s  copy %s  fft %s ms  %lu fps  %lu%%",
-                    (ppc_gfx && app.ppcgfx && hq_active) ? " (PPC)" : "",
+            sprintf(status + strlen(status), "   %s %s  copy %s  fft %s ms  %lu fps  %lu%%",
+                    (ppc_gfx && app.ppcgfx && hq_active) ? "PPC wait" : "draw",
                     a, b, c, (unsigned long)t_fps, (unsigned long)t_load);
         } else {
         if (disp_bitrate) sprintf(status + strlen(status), "   %lu kbps", (unsigned long)disp_bitrate);
@@ -1144,7 +1144,38 @@ static void hq_blit(WORD rx, WORD ry, WORD rw, WORD rh)
     }
 }
 
-static void render_hq(void)
+/* PPC drawing runs one tick ahead: each tick the 68k copies out the frame
+   the PPC drew since the last tick and starts the next one, so drawing
+   costs the 68k nothing but the copy. */
+static WORD ppc_pend_w, ppc_pend_h;
+
+static void ppc_failed(void)
+{
+    ppcgfx_close(ppc_gfx);
+    ppc_gfx = NULL;
+    ppc_gfx_failed = TRUE;
+    aw_strlcpy(dsp_note, "PPC drawing failed - using the 68k", sizeof(dsp_note));
+    decoder_note = 125;
+    hq_force_full = 1;
+}
+
+static void ppc_collect(void)
+{
+    struct HQState d;
+    ULONG t0, t1;
+    if (!ppcgfx_busy(ppc_gfx)) return;
+    t0 = eclock();
+    if (!ppcgfx_finish(ppc_gfx, &d)) { ppc_failed(); return; }
+    t1 = eclock();
+    t_acc_draw += t1 - t0;          /* only what the 68k had to wait */
+    if (!hq_active || ppc_pend_w != lay.w || ppc_pend_h != lay.h) { hq_force_full = 1; return; }
+    hq_blit(d.dirty_x, d.dirty_y, d.dirty_w, d.dirty_h);
+    hq_blit(d.dirty2_x, d.dirty2_y, d.dirty2_w, d.dirty2_h);
+    t_acc_copy += eclock() - t1;
+    t_frames++;
+}
+
+static void render_hq(int ahead)
 {
     ULONG t0, t1;
     static int lit[VIS_MAX_BARS], pk[VIS_MAX_BARS];
@@ -1154,6 +1185,7 @@ static void render_hq(void)
     int i;
     LONG need = (LONG)lay.w * lay.h * 4;
 
+    ppc_collect();                  /* the PPC must be done with hq_fb */
     if (need > hq_fb_size) {
         if (hq_fb) FreeVec(hq_fb);
         hq_fb = AllocVec(need, MEMF_ANY);
@@ -1224,17 +1256,15 @@ static void render_hq(void)
         st.force_full = 1;
     }
     t0 = eclock();
+    if (ppc_gfx && app.ppcgfx && ahead) {
+        if (!ppcgfx_start(ppc_gfx, &st, (ULONG *)hq_fb)) ppc_failed();
+        ppc_pend_w = lay.w;
+        ppc_pend_h = lay.h;
+        return;                     /* copied out at the next tick */
+    }
     if (ppc_gfx && app.ppcgfx) {
-        if (!ppcgfx_render(ppc_gfx, &st, (ULONG *)hq_fb)) {
-            /* fall back to the 68k for good */
-            ppcgfx_close(ppc_gfx);
-            ppc_gfx = NULL;
-            ppc_gfx_failed = TRUE;
-            aw_strlcpy(dsp_note, "PPC drawing failed - using the 68k", sizeof(dsp_note));
-            decoder_note = 125;
-            hq_force_full = 1;
-            return;
-        }
+        /* fall back to the 68k for good */
+        if (!ppcgfx_render(ppc_gfx, &st, (ULONG *)hq_fb)) { ppc_failed(); return; }
     } else if (!hq_render(&st, hq_fb)) { hq_active = FALSE; return; }
     t1 = eclock();
     t_acc_draw += t1 - t0;
@@ -1244,11 +1274,11 @@ static void render_hq(void)
     t_acc_copy += eclock() - t1;
 }
 
-static void render(void)
+static void render_frame(int ahead)
 {
     ULONG t0, t1;
     if (hq_active) {
-        render_hq();
+        render_hq(ahead);
         if (hq_active) return;
     }
     if (!offbm || !pens_ok) return;
@@ -1270,6 +1300,9 @@ static void render(void)
     t_acc_copy += eclock() - t1;
     t_frames++;
 }
+
+/* straight away, for clicks and other changes */
+static void render(void) { render_frame(0); }
 
 /* ------------------------------------------------------------------ */
 /* visualiser tick                                                      */
@@ -2419,6 +2452,7 @@ int main(int argc, char **argv)
                 timer_pending = FALSE;
                 tick_count++;
                 timing_roll();
+                ppc_collect();          /* the frame the PPC drew since the last tick */
                 /* nothing playing: after 3 seconds (everything has fallen)
                    the visualiser stands still and costs nothing */
                 if (disp_state == PS_PLAYING) idle_ticks = 0;
@@ -2433,7 +2467,7 @@ int main(int argc, char **argv)
                 /* 12 fps: draw every other tick; no visualiser: twice a second */
                 if ((app.visoff || idle_ticks >= 75) ? (tick_count % 12) == 0 || seeking
                                : !app.slowfps || (tick_count & 1) == 0 || seeking)
-                    render();
+                    render_frame(1);
                 start_timer();
             }
         }

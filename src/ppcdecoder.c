@@ -42,6 +42,7 @@ struct AWPPCArgs {
     double PP_FRegs[8];
 };
 #define PPERR_SUCCESS     0
+#define PPF_ASYNC         1        /* RunPPC returns at once; WaitForPPC later */
 #define CACHE_ICACHEINV   10
 #define LVO_SETCACHE_PPC  (-510)   /* PPC-side SetCache, called via RunPPC */
 
@@ -53,6 +54,18 @@ static LONG RunPPC(struct Library *base, struct AWPPCArgs *pa)
     register struct Library *a6 __asm("a6") = base;
     register struct AWPPCArgs *a0 __asm("a0") = pa;
     __asm volatile ("jsr a6@(-30:W)"
+                    : "=r"(d0), "+r"(a0)
+                    : "r"(a6)
+                    : "d1", "a1", "fp0", "fp1", "cc", "memory");
+    return d0;
+}
+
+static LONG WaitForPPC(struct Library *base, struct AWPPCArgs *pa)
+{
+    register LONG d0 __asm("d0");
+    register struct Library *a6 __asm("a6") = base;
+    register struct AWPPCArgs *a0 __asm("a0") = pa;
+    __asm volatile ("jsr a6@(-36:W)"
                     : "=r"(d0), "+r"(a0)
                     : "r"(a6)
                     : "d1", "a1", "fp0", "fp1", "cc", "memory");
@@ -243,18 +256,42 @@ LONG ppcdec_decode(struct PPCDecoder *d, const UBYTE *in, ULONG in_len, BOOL eof
 #include <stddef.h>
 #include "hqrender.h"
 #include "viz.h"
+#include "vis.h"
+
+/* Everything the PPC reads while it draws is copied into memory of its
+   own, so the 68k can go on changing its state (and freeing strings)
+   while a frame is being drawn in the background. */
+#define GFX_TEXT 256
+struct GfxCopy {
+    struct HQState st;
+    struct Viz viz;
+    int lit[VIS_MAX_BARS], peakrow[VIS_MAX_BARS];
+    short scope[256];
+    char title[GFX_TEXT], artist[GFX_TEXT], status[GFX_TEXT];
+};
 
 struct PPCGfx {
     struct PPCDecoder d;            /* module, job, stack (no decoder heap) */
-    struct HQState *st;             /* a copy of the state, in PPC-friendly memory */
+    struct GfxCopy *st;             /* the copy, in PPC-friendly memory */
     UBYTE *gheap;
     ULONG gheap_size;
+    struct AWPPCArgs pa;            /* lives as long as an async frame */
+    BOOL busy;
 };
+
+static void gfx_wait(struct PPCGfx *g)
+{
+    if (!g->busy) return;
+    WaitForPPC(g->d.base, &g->pa);
+    g->busy = FALSE;
+    CacheClearU();                  /* drop what the 68k holds of the pixels */
+}
 
 void ppcgfx_close(struct PPCGfx *g)
 {
     if (!g) return;
     if (g->d.base) {
+        gfx_wait(g);
         if (g->st) FreeVec32(g->d.base, g->st);
         if (g->gheap) FreeVec32(g->d.base, g->gheap);
         if (g->d.stack) FreeVec32(g->d.base, g->d.stack);
@@ -281,7 +318,7 @@ struct PPCGfx *ppcgfx_open(ULONG max_pixels, char *err)
     g->gheap_size = max_pixels * 8 + 3 * 1024 * 1024;
     g->d.job = AllocVec32(g->d.base, sizeof(struct AWPPCJob), MEMF_PUBLIC | MEMF_CLEAR);
     g->d.stack = AllocVec32(g->d.base, PPC_STACK, MEMF_PUBLIC);
-    g->st = AllocVec32(g->d.base, sizeof(struct HQState), MEMF_PUBLIC | MEMF_CLEAR);
+    g->st = AllocVec32(g->d.base, sizeof(struct GfxCopy), MEMF_PUBLIC | MEMF_CLEAR);
     g->gheap = AllocVec32(g->d.base, g->gheap_size, MEMF_PUBLIC);
     if (!g->d.job || !g->d.stack || !g->st || !g->gheap) {
         aw_strlcpy(err, "Not enough memory to draw on the PPC", 128);
@@ -313,26 +350,64 @@ struct PPCGfx *ppcgfx_open(ULONG max_pixels, char *err)
     return g;
 }
 
-BOOL ppcgfx_render(struct PPCGfx *g, struct HQState *st, ULONG *px)
+static const char *copy_text(char *d, const char *s)
+{
+    if (!s) return NULL;
+    aw_strlcpy(d, s, GFX_TEXT);
+    return d;
+}
+
+BOOL ppcgfx_start(struct PPCGfx *g, const struct HQState *st, ULONG *px)
 {
     struct AWPPCJob *j = g->d.job;
-    LONG r;
-    CopyMem(st, g->st, sizeof(*st));
+    struct GfxCopy *c = g->st;
+    int n = st->cols < VIS_MAX_BARS ? st->cols : VIS_MAX_BARS;
+    gfx_wait(g);
+    c->st = *st;
+    if (st->lit) { CopyMem((APTR)st->lit, c->lit, n * sizeof(int)); c->st.lit = c->lit; }
+    if (st->peakrow) { CopyMem((APTR)st->peakrow, c->peakrow, n * sizeof(int)); c->st.peakrow = c->peakrow; }
+    if (st->scope) { CopyMem((APTR)st->scope, c->scope, sizeof(c->scope)); c->st.scope = c->scope; }
+    if (st->viz) { c->viz = *st->viz; c->st.viz = &c->viz; }
+    c->st.title = copy_text(c->title, st->title);
+    c->st.artist = copy_text(c->artist, st->artist);
+    c->st.status = copy_text(c->status, st->status);
     j->cmd = AWPPC_CMD_GFX_RENDER;
-    j->in = (ULONG)g->st;
+    j->in = (ULONG)&c->st;
     j->out = (ULONG)px;
-    r = call(&g->d);                     /* pushes the 68k's writes first */
-    CacheClearU();                       /* and drops what it holds of px */
-    st->dirty_x = g->st->dirty_x; st->dirty_y = g->st->dirty_y;
-    st->dirty_w = g->st->dirty_w; st->dirty_h = g->st->dirty_h;
-    st->dirty2_x = g->st->dirty2_x; st->dirty2_y = g->st->dirty2_y;
-    st->dirty2_w = g->st->dirty2_w; st->dirty2_h = g->st->dirty2_h;
-    return r == AWPPC_OK;
+    j->status = AWPPC_ERR_CMD;
+    memset(&g->pa, 0, sizeof(g->pa));
+    g->pa.PP_Code = (APTR)g->d.entry;
+    g->pa.PP_Regs[0] = (ULONG)j;
+    g->pa.PP_Flags = PPF_ASYNC;
+    CacheClearU();                       /* push the 68k's writes first */
+    if (RunPPC(g->d.base, &g->pa) != PPERR_SUCCESS) return FALSE;
+    g->busy = TRUE;
+    return TRUE;
+}
+
+BOOL ppcgfx_busy(struct PPCGfx *g) { return g && g->busy; }
+
+BOOL ppcgfx_finish(struct PPCGfx *g, struct HQState *st)
+{
+    struct HQState *s = &g->st->st;
+    if (!g->busy) return FALSE;
+    gfx_wait(g);
+    st->dirty_x = s->dirty_x; st->dirty_y = s->dirty_y;
+    st->dirty_w = s->dirty_w; st->dirty_h = s->dirty_h;
+    st->dirty2_x = s->dirty2_x; st->dirty2_y = s->dirty2_y;
+    st->dirty2_w = s->dirty2_w; st->dirty2_h = s->dirty2_h;
+    return g->d.job->status == AWPPC_OK;
+}
+
+BOOL ppcgfx_render(struct PPCGfx *g, struct HQState *st, ULONG *px)
+{
+    return ppcgfx_start(g, st, px) && ppcgfx_finish(g, st);
 }
 
 void ppcgfx_free(struct PPCGfx *g)
 {
     if (!g) return;
+    gfx_wait(g);
     g->d.job->cmd = AWPPC_CMD_GFX_FREE;
     call(&g->d);
 }
@@ -359,5 +434,8 @@ struct PPCGfx *ppcgfx_open(ULONG max_pixels, char *err)
 }
 void ppcgfx_close(struct PPCGfx *g) { (void)g; }
 BOOL ppcgfx_render(struct PPCGfx *g, struct HQState *st, ULONG *px) { (void)g; (void)st; (void)px; return FALSE; }
+BOOL ppcgfx_start(struct PPCGfx *g, const struct HQState *st, ULONG *px) { (void)g; (void)st; (void)px; return FALSE; }
+BOOL ppcgfx_busy(struct PPCGfx *g) { (void)g; return FALSE; }
+BOOL ppcgfx_finish(struct PPCGfx *g, struct HQState *st) { (void)g; (void)st; return FALSE; }
 void ppcgfx_free(struct PPCGfx *g) { (void)g; }
 #endif
