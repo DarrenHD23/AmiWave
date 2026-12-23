@@ -87,7 +87,7 @@ Hold the right mouse button over the AmiWave window:
 - **Settings**: MP3 decoder (Auto / 68k / PowerPC), DSP3210 visualiser,
   Visualiser (Off, 3 LED wall modes and the 18 Battery Buddy styles), Colours (Sunset / Ocean / Fire / Amiga),
   Window (AmiWave style / Standard window), Graphics (Smooth true colour /
-  Classic, fewer colours), Frame rate (25 / 12 per second)
+  Classic, fewer colours), Frame rate (25 / 12 per second), Show timings
 
 ## Speed
 
@@ -99,6 +99,10 @@ change. If it still takes too much CPU:
 - **Settings ▸ Graphics ▸ Classic, fewer colours** uses the pen-based look,
   also on a CyberGraphX / Picasso96 screen (key `G` switches).
 - **Settings ▸ Visualiser ▸ Off** stops the visualiser and its FFT entirely.
+- **Settings ▸ Show timings** (key `I`) puts the time per frame in the status
+  line: `draw` (building the picture), `copy` (getting it to the screen),
+  `fft` (the spectrum maths), the frames drawn per second, and how much of the
+  CPU the display takes in all.
 - The LED wall and the simple bar styles are the cheapest; Glass tubes,
   Moving circles and VU meters are the most expensive.
 
@@ -117,6 +121,7 @@ change. If it still takes too much CPU:
 | ↑ ↓ / `+` `-` | Volume |
 | `V` | Visualiser on the DSP3210 on/off |
 | `G` | Graphics: smooth true colour / classic |
+| `I` | Show timings in the status line |
 | `D` | Decoder: Auto (PowerPC when WarpOS is there), 68k, PowerPC. Takes effect from the next track |
 | ✕ / Esc | Quit |
 

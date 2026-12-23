@@ -297,7 +297,7 @@ static void build_overlay(const struct HQState *st)
     if (f_title) text_shadowed(f_title, st->text_x, st->title_y + rf_ascent(f_title), st->title, st->text_maxw, WHITE, st->title_px);
     if (f_artist) text_shadowed(f_artist, st->text_x, st->artist_y + rf_ascent(f_artist), st->artist, st->artist_maxw,
                                 st->artist_is_error ? RGB(255, 170, 70) : WHITE, st->artist_px);
-    if (f_status) text_shadowed(f_status, st->text_x, st->status_y + rf_ascent(f_status), st->status, st->status_maxw, WHITE, st->status_px);
+    if (f_status) text_shadowed(f_status, st->status_x ? st->status_x : st->text_x, st->status_y + rf_ascent(f_status), st->status, st->status_maxw, WHITE, st->status_px);
 
     /* transport: glass discs */
     for (i = HQB_PREV; i <= HQB_NEXT; i++) {

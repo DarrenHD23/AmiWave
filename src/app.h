@@ -26,6 +26,7 @@ struct App {
     int    hq;                /* smooth 32-bit drawing on RTG screens */
     int    visoff;            /* no visualiser at all (saves CPU)     */
     int    slowfps;           /* 12 frames a second instead of 25     */
+    int    timings;           /* draw / copy / fft times in the status line */
     struct Screen *scr;
     struct Window *win;       /* main window */
     struct Window *plwin;     /* playlist window, NULL when closed */

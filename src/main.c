@@ -16,6 +16,7 @@
 #include <graphics/view.h>
 #include <graphics/gfxmacros.h>
 #include <devices/timer.h>
+#include <proto/timer.h>
 #include <workbench/startup.h>
 #include <libraries/diskfont.h>
 #include <libraries/gadtools.h>
@@ -111,7 +112,8 @@ static struct {
     WORD size_x, size_y;     /* resize handle area (from here to corner) */
     WORD vx, vy, vw, vh;     /* Battery Buddy visualiser area */
     WORD pb_x0, pb_x1, pb_y, pb_t;   /* progress bar */
-    WORD status_y;                   /* top of the status line */
+    WORD status_x, status_y, status_w, status_px;   /* the status line */
+    WORD text_x, title_y, title_px, artist_y, artist_px;
 } lay;
 
 static struct Viz viz;
@@ -161,6 +163,49 @@ static LONG hq_fb_size;
 static BOOL reopen_pending;
 static char wintitle[AW_STR + 16];
 static ULONG last_vis_seq, ticks_since_vis, tick_count;
+
+/* ---- timing readout: where the GUI's time goes ---- */
+__typeof__(TimerBase) TimerBase;
+#ifdef __amigaos4__
+__typeof__(ITimer) ITimer;
+#endif
+static ULONG eclock_freq;
+static ULONG t_acc_draw, t_acc_copy, t_acc_fft, t_frames, t_window_start;   /* E-clock ticks */
+static ULONG t_draw_us, t_copy_us, t_fft_us, t_fps, t_load;                  /* last second */
+
+static ULONG eclock(void)
+{
+    struct EClockVal ev;
+    if (!TimerBase) return 0;
+    eclock_freq = ReadEClock(&ev);
+    return ev.ev_lo;
+}
+
+static ULONG ticks_us(ULONG ticks)
+{
+    return eclock_freq ? (ULONG)((unsigned long long)ticks * 1000000UL / eclock_freq) : 0;
+}
+
+/* called once per tick: after a second, turns the sums into averages */
+static void timing_roll(void)
+{
+    ULONG now = eclock(), span = now - t_window_start;
+    if (!eclock_freq || span < eclock_freq) return;
+    if (t_frames) {
+        t_draw_us = ticks_us(t_acc_draw) / t_frames;
+        t_copy_us = ticks_us(t_acc_copy) / t_frames;
+    } else t_draw_us = t_copy_us = 0;
+    t_fft_us = ticks_us(t_acc_fft) / 25;
+    t_fps = (ULONG)((unsigned long long)t_frames * eclock_freq / span);
+    t_load = (ULONG)((unsigned long long)(t_acc_draw + t_acc_copy + t_acc_fft) * 100 / span);
+    t_acc_draw = t_acc_copy = t_acc_fft = t_frames = 0;
+    t_window_start = now;
+}
+
+static void fmt_ms(char *d, ULONG us)
+{
+    sprintf(d, "%lu.%lu", (unsigned long)(us / 1000), (unsigned long)(us % 1000 / 100));
+}
 static short vis_window[VIS_SAMPLES];
 
 static struct MsgPort *timerport;
@@ -307,8 +352,8 @@ static void setup_fonts(void)
     WORD h = lay.h;
     if (font_title && font_for_h == h) return;
     close_fonts();
-    font_title = open_font("helvetica.font", h / 8 < 11 ? 11 : h / 8, FSF_BOLD);
-    font_artist = open_font("helvetica.font", h / 12 < 9 ? 9 : h / 12, 0);
+    font_title = open_font("helvetica.font", h / 9 < 11 ? 11 : h / 9, FSF_BOLD);
+    font_artist = open_font("helvetica.font", h / 14 < 9 ? 9 : h / 14, 0);
     font_small = open_font("helvetica.font", h / 17 < 9 ? 9 : h / 17, 0);
     font_for_h = h;
 }
@@ -320,21 +365,57 @@ static void setup_vis(void)
     else vis_setup(&vis, lay.cols, lay.rows);
 }
 
+/*
+ * Layout "A": a header with the title and artist on the left and the icon
+ * row on the right; the visualiser across the full width below it, with
+ * nothing drawn over it; one control row at the bottom with the transport
+ * buttons, then the seek bar and the status line.
+ */
 static void do_layout(void)
 {
     WORD w = CW, h = CH;
-    WORD gh, gw, s;
+    WORD gh, gw, m, ir, sp, r, cy, bx, right;
     int i;
+    BOOL bl = app.winstyle == WS_BORDERLESS;
 
     lay.w = w;
     lay.h = h;
-    lay.gx0 = w * 5 / 100;
-    lay.gx1 = w - w * 5 / 100;
-    lay.gy0 = h * 16 / 100;
-    lay.gy1 = h * 62 / 100;
+    m = w * 4 / 100;
+    if (bl && m < h / 30 + 4) m = h / 30 + 4;        /* clear of the 3D bevel */
+
+    /* header: icons in a row at the top right (close button last when borderless) */
+    ir = h * 55 / 1000;
+    sp = h * 14 / 100;
+    right = w - m - ir;
+    if (bl) {
+        lay.btn[B_CLOSE].cx = right; lay.btn[B_CLOSE].cy = h * 11 / 100; lay.btn[B_CLOSE].r = ir * 13 / 10;
+        right -= sp + ir * 3 / 10;
+    } else {
+        lay.btn[B_CLOSE].cx = -10000; lay.btn[B_CLOSE].cy = 0; lay.btn[B_CLOSE].r = 0;
+    }
+    for (i = B_LIST; i >= B_STAR; i--) {
+        lay.btn[i].cx = right - (B_LIST - i) * sp;
+        lay.btn[i].cy = h * 11 / 100;
+        lay.btn[i].r = ir;
+    }
+    lay.text_x = m;
+    lay.title_y = h * 3 / 100;
+    lay.title_px = h * 14 / 100;
+    lay.artist_px = h * 9 / 100;
+    lay.artist_y = lay.title_y + lay.title_px * 108 / 100;
+
+    /* the visualiser: its own band, full width */
+    lay.vx = m;
+    lay.vy = h * 30 / 100;
+    lay.vw = w - 2 * m;
+    lay.vh = h * 74 / 100 - lay.vy;
+    lay.gx0 = lay.vx;
+    lay.gx1 = lay.vx + lay.vw;
+    lay.gy0 = lay.vy;
+    lay.gy1 = lay.vy + lay.vh;
     gh = lay.gy1 - lay.gy0;
     gw = lay.gx1 - lay.gx0;
-    lay.pitch = gh / 11;
+    lay.pitch = gh / 10;
     if (lay.pitch < 4) lay.pitch = 4;
     lay.rows = gh / lay.pitch;
     lay.cols = gw / lay.pitch;
@@ -343,39 +424,29 @@ static void do_layout(void)
         lay.pitch = gw / lay.cols;
     }
     lay.cell = lay.pitch - (lay.pitch / 5 < 1 ? 1 : lay.pitch / 5);
-    /* centre the grid */
     lay.gx0 += (gw - lay.cols * lay.pitch) / 2;
     lay.gy0 = lay.gy1 - lay.rows * lay.pitch;
 
-    s = h;
-    lay.btn[B_CLOSE].cx = w - s * 12 / 100;  lay.btn[B_CLOSE].cy = s * 12 / 100;  lay.btn[B_CLOSE].r = s * 8 / 100;
-    /* transport row along the bottom, below the status line */
-    lay.btn[B_PREV].cx = w / 2 - s * 24 / 100; lay.btn[B_PREV].cy = s * 87 / 100; lay.btn[B_PREV].r = s * 9 / 100;
-    lay.btn[B_PLAY].cx = w / 2;                lay.btn[B_PLAY].cy = s * 87 / 100; lay.btn[B_PLAY].r = s * 9 / 100;
-    lay.btn[B_NEXT].cx = w / 2 + s * 24 / 100; lay.btn[B_NEXT].cy = s * 87 / 100; lay.btn[B_NEXT].r = s * 9 / 100;
-    for (i = B_STAR; i <= B_LIST; i++) {
-        lay.btn[i].cx = w - s * 12 / 100;
-        lay.btn[i].cy = s * (26 + (i - B_STAR) * 12) / 100;
-        lay.btn[i].r = s * 6 / 100;
-    }
-    lay.size_x = w - s * 12 / 100;
-    lay.size_y = h - s * 12 / 100;
-    if (app.winstyle == WS_STANDARD) {
-        /* Intuition's own close and size gadgets do these jobs */
-        lay.btn[B_CLOSE].cx = -10000;
-        lay.btn[B_CLOSE].r = 0;
-        lay.size_x = lay.size_y = 32000;
-    }
-
-    lay.vx = w * 5 / 100;
-    lay.vy = h * 16 / 100;
-    lay.vw = w - w * 10 / 100;
-    lay.vh = lay.gy1 - lay.vy;
-    lay.pb_x0 = w * 5 / 100;
-    lay.pb_x1 = w - h / 5;
-    lay.pb_y = h * 66 / 100;
-    lay.status_y = h * 69 / 100;
+    /* bottom row: transport, then the seek bar over the status line */
+    r = h * 8 / 100;
+    cy = h * 87 / 100;
+    lay.btn[B_PREV].cx = m + r;               lay.btn[B_PREV].cy = cy; lay.btn[B_PREV].r = r;
+    lay.btn[B_PLAY].cx = m + r + r * 23 / 10; lay.btn[B_PLAY].cy = cy; lay.btn[B_PLAY].r = r;
+    lay.btn[B_NEXT].cx = m + r + r * 46 / 10; lay.btn[B_NEXT].cy = cy; lay.btn[B_NEXT].r = r;
+    bx = m + r * 66 / 10 + h * 6 / 100;
+    right = bl ? w - m - h * 10 / 100 : w - m;      /* the resize grip has the corner */
+    lay.pb_x0 = bx;
+    lay.pb_x1 = right;
+    lay.pb_y = h * 81 / 100;
     lay.pb_t = h / 70 < 3 ? 3 : h / 70;
+    lay.status_x = bx;
+    lay.status_y = h * 85 / 100;
+    lay.status_px = h * 7 / 100;
+    lay.status_w = right - bx;
+
+    lay.size_x = w - h * 12 / 100;
+    lay.size_y = h - h * 12 / 100;
+    if (!bl) lay.size_x = lay.size_y = 32000;   /* Intuition's size gadget does this */
 
     setup_vis();
     setup_fonts();
@@ -875,6 +946,12 @@ static void build_texts(const char **title, const char **artist, char *status)
             format_time(d, disp_duration);
             sprintf(status, "%s / %s", t, d);
         } else strcpy(status, t);
+        if (app.timings) {
+            char a[12], b[12], c[12];
+            fmt_ms(a, t_draw_us); fmt_ms(b, t_copy_us); fmt_ms(c, t_fft_us);
+            sprintf(status + strlen(status), "   draw %s  copy %s  fft %s ms  %lu fps  %lu%%",
+                    a, b, c, (unsigned long)t_fps, (unsigned long)t_load);
+        } else {
         if (disp_bitrate) sprintf(status + strlen(status), "   %lu kbps", (unsigned long)disp_bitrate);
         if (disp_rate) sprintf(status + strlen(status), "   %lu.%lu kHz",
                                (unsigned long)(disp_rate / 1000), (unsigned long)(disp_rate % 1000 / 100));
@@ -884,6 +961,7 @@ static void build_texts(const char **title, const char **artist, char *status)
 #ifndef AW_NO_PPC
             if (app.decoder == DEC_PPC && strcmp(disp_decoder, "PPC")) strcat(status, " (no PPC)");
 #endif
+        }
         }
         if (disp_state == PS_PAUSED) strcat(status, "   PAUSED");
     }
@@ -909,24 +987,22 @@ static void build_texts(const char **title, const char **artist, char *status)
 
 static WORD text_maxw(WORD x)
 {
-    if (app.winstyle == WS_BORDERLESS) return lay.btn[B_CLOSE].cx - lay.btn[B_CLOSE].r - x - 4;
-    return lay.btn[B_STAR].cx - lay.btn[B_STAR].r - x - 4;
+    return lay.btn[B_STAR].cx - lay.btn[B_STAR].r - x - lay.h / 20;
 }
 
 static void draw_text(void)
 {
-    WORD x = lay.w * 5 / 100, maxw = text_maxw(x);
-    WORD y = lay.h * 6 / 100;
+    WORD x = lay.text_x, maxw = text_maxw(x);
+    WORD y = lay.title_y;
     char status[200];
     const char *title, *artist;
 
     build_texts(&title, &artist, status);
     text_shadow(font_title, title, x, y, maxw, pen_white);
-    if (font_title) y += font_title->tf_YSize + lay.h / 40;
-    text_shadow(font_artist, artist, x, y, maxw - lay.w / 10, disp_state == PS_ERROR ? pen_star : pen_white);
+    if (font_title) y += font_title->tf_YSize + lay.h / 60;
+    text_shadow(font_artist, artist, x, y, maxw, disp_state == PS_ERROR ? pen_star : pen_white);
     if (font_small && status[0])
-        text_shadow(font_small, status, x, lay.status_y,
-                    lay.w - x - lay.h / 25, pen_white);
+        text_shadow(font_small, status, lay.status_x, lay.status_y, lay.status_w, pen_white);
 }
 
 /* ---- RTG ------------------------------------------------------------ */
@@ -984,6 +1060,7 @@ static BOOL hq_possible(void)
 
 static void render_hq(void)
 {
+    ULONG t0, t1;
     static int lit[VIS_MAX_BARS], pk[VIS_MAX_BARS];
     struct HQState st;
     char status[200];
@@ -1023,16 +1100,17 @@ static void render_hq(void)
     build_texts(&title, &artist, status);
     st.title = title; st.artist = artist; st.status = status;
     st.artist_is_error = disp_state == PS_ERROR;
-    st.text_x = lay.w * 5 / 100;
-    st.title_px = lay.h * 17 / 100;
-    st.artist_px = lay.h * 11 / 100;
-    st.status_px = lay.h * 7 / 100;
-    st.title_y = lay.h * 4 / 100;
-    st.artist_y = st.title_y + st.title_px * 112 / 100;
+    st.text_x = lay.text_x;
+    st.title_px = lay.title_px;
+    st.artist_px = lay.artist_px;
+    st.title_y = lay.title_y;
+    st.artist_y = lay.artist_y;
+    st.status_x = lay.status_x;
+    st.status_px = lay.status_px;
     st.status_y = lay.status_y;
+    st.status_maxw = lay.status_w;
     st.text_maxw = text_maxw(st.text_x);
-    st.artist_maxw = st.text_maxw - lay.w / 10;
-    st.status_maxw = lay.w - st.text_x - lay.h / 25;
+    st.artist_maxw = st.text_maxw;
     for (i = 0; i < NBUTTONS && i < HQB_N; i++) {
         st.btn[i].cx = lay.btn[i].cx; st.btn[i].cy = lay.btn[i].cy; st.btn[i].r = lay.btn[i].r;
         st.btn[i].pressed = (pressed == i && hover_press == i);
@@ -1043,7 +1121,11 @@ static void render_hq(void)
     st.fav = current_is_fav();
     st.mode_icon = mode_icon();
 
+    t0 = eclock();
     if (!hq_render(&st, hq_fb)) { hq_active = FALSE; return; }
+    t1 = eclock();
+    t_acc_draw += t1 - t0;
+    t_frames++;
     if (st.dirty_w <= 0 || st.dirty_h <= 0) return;
     {
         WORD rx = st.dirty_x, ry = st.dirty_y, rw = st.dirty_w, rh = st.dirty_h;
@@ -1063,15 +1145,18 @@ static void render_hq(void)
         WritePixelArray(hq_fb, rx, ry, lay.w * 4, app.win->RPort, CX0 + rx, CY0 + ry, rw, rh, RECTFMT_ARGB);
 #endif
     }
+    t_acc_copy += eclock() - t1;
 }
 
 static void render(void)
 {
+    ULONG t0, t1;
     if (hq_active) {
         render_hq();
         if (hq_active) return;
     }
     if (!offbm || !pens_ok) return;
+    t0 = eclock();
     draw_background();
     if (app.visoff) ;
     else if (IS_BB(app.mode)) draw_viz_pens();
@@ -1080,7 +1165,13 @@ static void render(void)
     draw_text();
     draw_transport();
     draw_side();
+    WaitBlit();
+    t1 = eclock();
     BltBitMapRastPort(offbm, 0, 0, app.win->RPort, CX0, CY0, lay.w, lay.h, 0xC0);
+    WaitBlit();
+    t_acc_draw += t1 - t0;
+    t_acc_copy += eclock() - t1;
+    t_frames++;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1394,7 +1485,7 @@ enum {
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
-    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12
+    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS
 };
 
 #define MX(n, i) (~(1L << (i)) & ((1L << (n)) - 1))
@@ -1464,6 +1555,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Frame rate",           0, 0, 0, 0 },
     {   NM_SUB, (STRPTR)"25 per second",        0, CHECKIT, MX(2, 0), (APTR)MI_FPS_25 },
     {   NM_SUB, (STRPTR)"12 per second (saves CPU)", 0, CHECKIT, MX(2, 1), (APTR)MI_FPS_12 },
+    {  NM_ITEM, (STRPTR)"Show timings",         (STRPTR)"I", CHECKIT | MENUTOGGLE, 0, (APTR)MI_TIMINGS },
 
     {   NM_END, 0, 0, 0, 0, 0 }
 };
@@ -1501,6 +1593,7 @@ static void sync_menus(void)
     check_item(menustrip, MI_FPS_25, !app.slowfps);
     check_item(menustrip, MI_FPS_12, app.slowfps != 0);
     check_item(menustrip, MI_HQ_OFF, app.hq == 0);
+    check_item(menustrip, MI_TIMINGS, app.timings != 0);
     for (i = 0; i < NTHEMES; i++) check_item(menustrip, MI_THEME_0 + i, app.theme == i);
     check_item(menustrip, MI_WS_BORDERLESS, app.winstyle == WS_BORDERLESS);
     check_item(menustrip, MI_WS_STANDARD, app.winstyle == WS_STANDARD);
@@ -1609,6 +1702,7 @@ static void menu_pick(UWORD code)
         case MI_HQ_OFF: set_hq(0); break;
         case MI_VIS_OFF: set_visoff(); break;
         case MI_FPS_25: set_slowfps(0); break;
+        case MI_TIMINGS: app.timings = (it->Flags & CHECKED) ? 1 : 0; render(); break;
         case MI_FPS_12: set_slowfps(1);
             break;
         }
@@ -1722,6 +1816,7 @@ static void handle_window(void)
             case 'f': case 'F': toggle_fav(); break;
             case 'v': case 'V': set_dspvis(!app.dspvis); break;
             case 'g': case 'G': set_hq(!app.hq); break;
+            case 'i': case 'I': app.timings = !app.timings; sync_menus(); render(); break;
             case 'd': case 'D': set_decoder((app.decoder + 1) % NDECODERS); break;
             case '+': case '=': set_volume(app.volume + 4); break;
             case '-': set_volume(app.volume - 4); break;
@@ -1769,8 +1864,9 @@ static void load_prefs(void)
     char line[128];
     if (!fh) return;
     if (FGets(fh, (STRPTR)line, sizeof(line))) {
-        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 250, dec = 0, dv = 1, ws = 0, hq = 1, vo = 0, sf = 0;
-        if (sscanf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec, &dv, &ws, &hq, &vo, &sf) >= 3) {
+        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 250, dec = 0, dv = 1, ws = 0, hq = 1, vo = 0, sf = 0, ti = 0;
+        if (sscanf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec, &dv, &ws, &hq, &vo, &sf, &ti) >= 3) {
+            app.timings = ti ? 1 : 0;
             app.visoff = vo ? 1 : 0;
             app.slowfps = sf ? 1 : 0;
             app.dspvis = dv ? 1 : 0;
@@ -1792,9 +1888,9 @@ static void save_prefs(void)
     BPTR fh = Open((STRPTR)PREFS_FILE, MODE_NEWFILE);
     char line[128];
     if (!fh) return;
-    sprintf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
+    sprintf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
             app.win ? app.win->LeftEdge : -1, app.win ? app.win->TopEdge : -1,
-            app.win ? CW : 480, app.win ? CH : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps);
+            app.win ? CW : 480, app.win ? CH : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps, app.timings);
     FPuts(fh, (STRPTR)line);
     Close(fh);
 }
@@ -1991,7 +2087,14 @@ int main(int argc, char **argv)
 
     timerport = CreateMsgPort();
     if (timerport) timereq = (struct timerequest *)CreateIORequest(timerport, sizeof(struct timerequest));
-    if (!timereq || OpenDevice((STRPTR)TIMERNAME, UNIT_VBLANK, (struct IORequest *)timereq, 0) != 0) {
+    if (timereq && OpenDevice((STRPTR)TIMERNAME, UNIT_VBLANK, (struct IORequest *)timereq, 0) == 0) {
+        TimerBase = (void *)timereq->tr_node.io_Device;
+#ifdef __amigaos4__
+        ITimer = (void *)GetInterface((struct Library *)TimerBase, "main", 1, NULL);
+        if (!ITimer) TimerBase = NULL;
+#endif
+        t_window_start = eclock();
+    } else {
         if (timereq) DeleteIORequest((struct IORequest *)timereq);
         timereq = NULL;
         goto out;
@@ -2027,7 +2130,12 @@ int main(int argc, char **argv)
                 WaitIO((struct IORequest *)timereq);
                 timer_pending = FALSE;
                 tick_count++;
-                if (!app.visoff) update_vis();
+                timing_roll();
+                if (!app.visoff) {
+                    ULONG f0 = eclock();
+                    update_vis();
+                    t_acc_fft += eclock() - f0;
+                }
                 else { viz_ms += 40; if (seek_show > 0) seek_show--; }
                 if (decoder_note > 0) decoder_note--;
                 /* 12 fps: draw every other tick; no visualiser: twice a second */
@@ -2049,6 +2157,11 @@ out:
             AbortIO((struct IORequest *)timereq);
             WaitIO((struct IORequest *)timereq);
         }
+#ifdef __amigaos4__
+        if (ITimer) DropInterface((struct Interface *)ITimer);
+        ITimer = NULL;
+#endif
+        TimerBase = NULL;
         CloseDevice((struct IORequest *)timereq);
         DeleteIORequest((struct IORequest *)timereq);
     }
