@@ -388,22 +388,31 @@ static void c_close(LONG sock, APTR ssl)
 
 /* TLS handshake over a connected socket. The ssl, or NULL (error set;
    *intr when a command interrupted it). */
+void (*src_progress)(const char *what);
+
+/* The handshake is a lot of arithmetic for a 68k: run it below the GUI's
+   priority so the window keeps answering meanwhile. */
 static APTR tls_start(struct Source *s, LONG sock, const char *host, ULONG sigmask, int *intr)
 {
     APTR ssl;
     int t;
+    struct Task *me = FindTask(NULL);
+    BYTE pri = SetTaskPri(me, -1);
     *intr = 0;
-    if (!tls_init(s->error, sizeof(s->error))) return NULL;
+    if (src_progress) src_progress("Starting AmiSSL...");
+    if (!tls_init(s->error, sizeof(s->error))) { SetTaskPri(me, pri); return NULL; }
+    if (src_progress) src_progress("Secure connection...");
     ssl = tls_new(sock, host);
-    if (!ssl) { aw_strlcpy(s->error, "AmiSSL couldn't make a connection", sizeof(s->error)); return NULL; }
+    if (!ssl) { SetTaskPri(me, pri); aw_strlcpy(s->error, "AmiSSL couldn't make a connection", sizeof(s->error)); return NULL; }
     for (t = 0; t < 200; t++) {
         int r = tls_handshake(ssl), w;
-        if (r == 1) return ssl;
+        if (r == 1) { SetTaskPri(me, pri); return ssl; }
         if (r < 0) break;
         w = sock_wait(sock, r == 2, CONNECT_TIMEOUT, sigmask);
-        if (w == SRC_INTR) { *intr = 1; tls_free(ssl); return NULL; }
+        if (w == SRC_INTR) { *intr = 1; tls_free(ssl); SetTaskPri(me, pri); return NULL; }
         if (w != 1) break;
     }
+    SetTaskPri(me, pri);
     tls_free(ssl);
     aw_strlcpy(s->error, "Secure connection failed (https)", sizeof(s->error));
     return NULL;

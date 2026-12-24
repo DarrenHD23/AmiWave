@@ -249,6 +249,7 @@ int radio_parse(struct RadioResult *r, const char *body)
             trim(tags);
             strncat(st.info, tags, sizeof(st.info) - strlen(st.info) - 1);
             trim(st.info);
+
         }
         r->st[r->n++] = st;
     }

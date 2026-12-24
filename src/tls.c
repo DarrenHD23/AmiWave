@@ -29,6 +29,7 @@
 #include <amissl/amissl.h>
 #include <openssl/ssl.h>
 #include <utility/tagitem.h>
+#include <exec/memory.h>
 #include <string.h>
 #include "shared.h"
 
@@ -41,8 +42,39 @@ struct AmiSSLIFace *IAmiSSL = NULL;
 static SSL_CTX *ctx;
 static int opened;          /* OpenAmiSSL worked */
 
+/* a connection, and the host it goes to (for resuming its session) */
+struct Conn { SSL *s; char host[128]; };
+
+/* the last few servers' sessions: a resumed handshake skips the slow key
+   exchange, which on a 68k is most of the wait */
+#define NSESS 6
+static struct { char host[128]; SSL_SESSION *sess; } cache[NSESS];
+static int cache_next;
+
+static void cache_put(const char *host, SSL_SESSION *sess)
+{
+    int i;
+    for (i = 0; i < NSESS; i++)
+        if (cache[i].sess && !strcmp(cache[i].host, host)) break;
+    if (i == NSESS) { i = cache_next; cache_next = (cache_next + 1) % NSESS; }
+    if (cache[i].sess) SSL_SESSION_free(cache[i].sess);
+    aw_strlcpy(cache[i].host, host, sizeof(cache[i].host));
+    cache[i].sess = sess;
+}
+
+static SSL_SESSION *cache_get(const char *host)
+{
+    int i;
+    for (i = 0; i < NSESS; i++)
+        if (cache[i].sess && !strcmp(cache[i].host, host)) return cache[i].sess;
+    return NULL;
+}
+
 static void undo(void)
 {
+    int i;
+    for (i = 0; i < NSESS; i++)
+        if (cache[i].sess) { SSL_SESSION_free(cache[i].sess); cache[i].sess = NULL; }
     if (ctx) { SSL_CTX_free(ctx); ctx = NULL; }
     if (opened) { CloseAmiSSL(); opened = 0; }
 #ifdef __amigaos4__
@@ -84,6 +116,15 @@ int tls_init(char *err, int errsize)
     ctx = SSL_CTX_new(TLS_client_method());
     if (!ctx) { undo(); aw_strlcpy(err, "AmiSSL couldn't start", errsize); return 0; }
     SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
+    /* What a 68k can do quickly: plain X25519 (OpenSSL 3.5+ would offer the
+       far heavier post-quantum X25519MLKEM768 first) and ChaCha20, which
+       needs no AES hardware. Servers that want something else still get it. */
+    SSL_CTX_set1_groups_list(ctx, "X25519:P-256:P-384");
+    SSL_CTX_set_ciphersuites(ctx, "TLS_CHACHA20_POLY1305_SHA256:TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384");
+    SSL_CTX_set_cipher_list(ctx, "ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305:"
+                                 "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:"
+                                 "ECDHE-RSA-AES128-SHA:AES128-GCM-SHA256:AES128-SHA");
+    SSL_CTX_set_session_cache_mode(ctx, SSL_SESS_CACHE_CLIENT);
     return 1;
 }
 
@@ -94,21 +135,29 @@ void tls_cleanup(void)
 
 APTR tls_new(LONG sock, const char *host)
 {
-    SSL *s;
+    struct Conn *c;
+    SSL_SESSION *old;
     if (!ctx) return NULL;
-    s = SSL_new(ctx);
-    if (!s) return NULL;
-    SSL_set_fd(s, (int)sock);
-    SSL_set_tlsext_host_name(s, (char *)host);     /* servers sharing one address need it */
-    SSL_set_connect_state(s);
-    return s;
+    c = AllocVec(sizeof(*c), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!c) return NULL;
+    c->s = SSL_new(ctx);
+    if (!c->s) { FreeVec(c); return NULL; }
+    aw_strlcpy(c->host, host, sizeof(c->host));
+    SSL_set_fd(c->s, (int)sock);
+    SSL_set_tlsext_host_name(c->s, (char *)host);  /* servers sharing one address need it */
+    old = cache_get(host);
+    if (old) SSL_set_session(c->s, old);
+    SSL_set_connect_state(c->s);
+    return c;
 }
+
+#define S(x) (((struct Conn *)(x))->s)
 
 int tls_handshake(APTR ssl)
 {
-    int r = SSL_connect((SSL *)ssl), e;
+    int r = SSL_connect(S(ssl)), e;
     if (r == 1) return 1;
-    e = SSL_get_error((SSL *)ssl, r);
+    e = SSL_get_error(S(ssl), r);
     if (e == SSL_ERROR_WANT_READ) return 0;
     if (e == SSL_ERROR_WANT_WRITE) return 2;
     return -1;
@@ -116,9 +165,9 @@ int tls_handshake(APTR ssl)
 
 LONG tls_read(APTR ssl, void *buf, LONG len)
 {
-    int r = SSL_read((SSL *)ssl, buf, (int)len), e;
+    int r = SSL_read(S(ssl), buf, (int)len), e;
     if (r > 0) return r;
-    e = SSL_get_error((SSL *)ssl, r);
+    e = SSL_get_error(S(ssl), r);
     if (e == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE) return -1;
     if (e == SSL_ERROR_ZERO_RETURN) return 0;
     if (e == SSL_ERROR_SYSCALL && r == 0) return 0;     /* closed without a goodbye */
@@ -127,23 +176,32 @@ LONG tls_read(APTR ssl, void *buf, LONG len)
 
 LONG tls_write(APTR ssl, const void *buf, LONG len)
 {
-    int r = SSL_write((SSL *)ssl, buf, (int)len), e;
+    int r = SSL_write(S(ssl), buf, (int)len), e;
     if (r > 0) return r;
-    e = SSL_get_error((SSL *)ssl, r);
+    e = SSL_get_error(S(ssl), r);
     if (e == SSL_ERROR_WANT_READ || e == SSL_ERROR_WANT_WRITE) return -1;
     return -2;
 }
 
 LONG tls_pending(APTR ssl)
 {
-    return ssl ? SSL_pending((SSL *)ssl) : 0;
+    return ssl ? SSL_pending(S(ssl)) : 0;
 }
 
 void tls_free(APTR ssl)
 {
-    if (!ssl) return;
-    SSL_shutdown((SSL *)ssl);       /* one try; the socket closes anyway */
-    SSL_free((SSL *)ssl);
+    struct Conn *c = ssl;
+    SSL_SESSION *sess;
+    if (!c) return;
+    /* keep the session for next time (TLS 1.3 sends it after the handshake) */
+    sess = SSL_get1_session(c->s);
+    if (sess) {
+        if (SSL_SESSION_is_resumable(sess)) cache_put(c->host, sess);
+        else SSL_SESSION_free(sess);
+    }
+    SSL_shutdown(c->s);             /* one try; the socket closes anyway */
+    SSL_free(c->s);
+    FreeVec(c);
 }
 
 #else   /* no AmiSSL in this build */

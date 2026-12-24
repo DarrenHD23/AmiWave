@@ -80,6 +80,8 @@ static void fill_list(void)
         struct Station *s = &shown->st[i];
         char *l = labels[i];
         aw_strlcpy(l, is_fav(s->url) ? "* " : "  ", 128);
+        /* https:// stations take longer to start (AmiSSL): say so up front */
+        if (!strncmp(s->url, "https:", 6) || !strncmp(s->url, "HTTPS:", 6)) strcat(l, "[https] ");
         strncat(l, s->name, 128 - strlen(l) - 1);
         if (s->info[0]) {
             strncat(l, "   ", 128 - strlen(l) - 1);

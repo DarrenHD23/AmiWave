@@ -66,6 +66,9 @@ void src_close(struct Source *s);
 /* set while a decoder for FLAC and Ogg Vorbis is in use (the ZZ9000) */
 extern int src_other_codecs;
 
+/* called with a short note while a connection is being set up */
+extern void (*src_progress)(const char *what);
+
 /* call once in the process that uses the network, before/after use */
 void src_net_cleanup(void);
 

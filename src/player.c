@@ -84,6 +84,9 @@ struct Player {
 };
 
 static struct PlayerShared *g_ps;
+static struct Player *g_pl;
+static void set_state(struct Player *pl, int state, const char *msg);
+static void connect_note(const char *what) { if (g_pl) set_state(g_pl, PS_CONNECTING, what); }
 
 /* ------------------------------------------------------------------ */
 
@@ -1074,6 +1077,8 @@ static int play(struct Player *pl)
     }
 
     set_state(pl, PS_CONNECTING, ps->is_stream ? "Connecting..." : NULL);
+    g_pl = pl;
+    src_progress = connect_note;
     src_other_codecs = ps->decoder_pref == DEC_ZZ9K;
     r = src_open(&pl->src, pl->url, CMD_SIGS);
     if (r == SRC_INTR) {
