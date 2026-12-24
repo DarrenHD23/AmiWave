@@ -65,6 +65,28 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
   keep `AmiWave.ppc` next to AmiWave and the MP3 decoding moves to the
   PowerPC automatically, leaving the 68k free for networking and the display.
 
+## Radio stations
+
+**Project ▸ Radio stations...** (or **R**, or *Find radio stations...* in
+the playlist window) opens a station list from the free radio-browser.info
+directory, the same one Battery Buddy uses:
+
+- **Browse**: Top stations, your favourites, or a genre (pop, rock, jazz,
+  classical, country, electronic, hip hop, oldies, 80s, chillout, ambient,
+  dance, news, talk).
+- **Search**: type part of a station's name and press Return or *Find*.
+- **Double-click** (or *Play*, or Return) to listen; the station goes into
+  the playlist. *Add to playlist* adds it without playing.
+- **Favourite on/off** (or **F**) stars it; stars show as `*` in the list,
+  and *Your favourites* lists them. They are the same favourites as the
+  main window's star.
+
+Only stations AmiWave can play are listed: MP3 streams over plain http://.
+The search runs in the background, so the player keeps going meanwhile.
+
+The **playlist window** opens with the ♪ icon at the top right of the main
+window, **P**, or Project ▸ Playlist...
+
 ## MHI hardware decoders
 
 On 68k Amigas (classic, Vampire and Emu68 builds) AmiWave can hand the MP3
