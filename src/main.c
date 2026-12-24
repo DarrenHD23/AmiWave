@@ -10,6 +10,7 @@
 #include <dos/dos.h>
 #include <intuition/intuition.h>
 #include <intuition/screens.h>
+#include <graphics/gfxbase.h>
 #include <graphics/gfx.h>
 #include <graphics/rastport.h>
 #include <graphics/text.h>
@@ -1886,12 +1887,18 @@ static void warmup_window(int want)
     if (want && !warm_win && app.scr) {
         static const char *l1 = "Please wait, starting the DSP MPEG decoder";
         static const char *l2 = "(about 12 seconds)...";
-        struct RastPort *r;
-        struct TextFont *tf = app.scr->RastPort.Font;
-        WORD fh = tf ? tf->tf_YSize : 8, tw, ww, wh;
-        tw = TextLength(&app.scr->RastPort, (STRPTR)l1, strlen(l1));
-        ww = tw + 40;
-        wh = app.scr->WBorTop + fh + 1 + fh * 2 + 30;
+        struct RastPort *r, mr;
+        /* a window draws in the system's default font, which may be wider
+           than the screen's: measure with that one */
+        struct TextFont *tf = ((struct GfxBase *)GfxBase)->DefaultFont;
+        WORD fh = tf ? tf->tf_YSize : 8, tw, tw2, ww, wh;
+        InitRastPort(&mr);
+        if (tf) SetFont(&mr, tf);
+        tw = TextLength(&mr, (STRPTR)l1, strlen(l1));
+        tw2 = TextLength(&mr, (STRPTR)l2, strlen(l2));
+        if (tw2 > tw) tw = tw2;
+        ww = tw + 40 + app.scr->WBorLeft + app.scr->WBorRight;
+        wh = app.scr->WBorTop + app.scr->Font->ta_YSize + 1 + fh * 2 + 30 + app.scr->WBorBottom;
         warm_win = OpenWindowTags(NULL,
             WA_Left, (app.scr->Width - ww) / 2, WA_Top, (app.scr->Height - wh) / 2,
             WA_Width, ww, WA_Height, wh,
@@ -1901,8 +1908,9 @@ static void warmup_window(int want)
         if (warm_win) {
             WORD y = warm_win->BorderTop + 10 + (tf ? tf->tf_Baseline : 6);
             r = warm_win->RPort;
+            if (tf) SetFont(r, tf);
             SetAPen(r, 1);
-            Move(r, (ww - tw) / 2, y);
+            Move(r, (ww - TextLength(r, (STRPTR)l1, strlen(l1))) / 2, y);
             Text(r, (STRPTR)l1, strlen(l1));
             Move(r, (ww - TextLength(r, (STRPTR)l2, strlen(l2))) / 2, y + fh + 4);
             Text(r, (STRPTR)l2, strlen(l2));
