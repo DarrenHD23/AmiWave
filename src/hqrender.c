@@ -443,6 +443,34 @@ static void text_shadowed(struct RFont *f, int x, int y, const char *s, int maxw
     rf_text(&ov, f, x, y, s, maxw, c, 255);
 }
 
+/* the status text under a thin line, going on to a second line when it
+   doesn't fit: at the last "   " between two parts that fits, else at a space */
+static void status_text(const struct HQState *st)
+{
+    int x = st->status_x ? st->status_x : st->text_x, y = st->status_y + rf_ascent(f_status);
+    int lh = rf_height(f_status) * 105 / 100, ly = st->status_y - st->status_px / 4, i, n, cut = 0, sp = -1;
+    const char *s = st->status;
+    char first[200];
+    /* the line */
+    rg_rect(&ov, x, ly, x + st->status_maxw - 1, ly, RGB(255, 255, 255), 70);
+    if (!s || !*s) return;
+    if (rf_width(f_status, s) <= st->status_maxw) { text_shadowed(f_status, x, y, s, st->status_maxw, WHITE, st->status_px); return; }
+    n = (int)strlen(s);
+    if (n > (int)sizeof(first) - 1) n = sizeof(first) - 1;
+    for (i = 1; i < n; i++) {
+        if (s[i] != ' ') continue;
+        memcpy(first, s, i); first[i] = 0;
+        if (rf_width(f_status, first) > st->status_maxw) break;
+        sp = i;
+        if (s[i - 1] != ' ' && s[i + 1] == ' ') cut = i;    /* the start of a "   " */
+    }
+    if (!cut) cut = sp > 0 ? sp : n;
+    memcpy(first, s, cut); first[cut] = 0;
+    text_shadowed(f_status, x, y, first, st->status_maxw, WHITE, st->status_px);
+    while (s[cut] == ' ') cut++;
+    text_shadowed(f_status, x, y + lh, s + cut, st->status_maxw, WHITE, st->status_px);
+}
+
 static void build_overlay(const struct HQState *st)
 {
     int i, y;
@@ -458,7 +486,7 @@ static void build_overlay(const struct HQState *st)
     if (f_title) text_shadowed(f_title, st->text_x, st->title_y + rf_ascent(f_title), st->title, st->text_maxw, WHITE, st->title_px);
     if (f_artist) text_shadowed(f_artist, st->text_x, st->artist_y + rf_ascent(f_artist), st->artist, st->artist_maxw,
                                 st->artist_is_error ? RGB(255, 170, 70) : WHITE, st->artist_px);
-    if (f_status) text_shadowed(f_status, st->status_x ? st->status_x : st->text_x, st->status_y + rf_ascent(f_status), st->status, st->status_maxw, WHITE, st->status_px);
+    if (f_status) status_text(st);
 
     /* transport: glass discs */
     for (i = HQB_PREV; i <= HQB_NEXT; i++) {
@@ -690,7 +718,7 @@ int hq_render(struct HQState *st, uint32_t *px)
 status_band:
     if (band && !full) {
         int bx0 = (st->status_x && st->status_x < st->pb_x0 ? st->status_x : st->pb_x0) - 2;
-        int by0 = st->pb_y - st->pb_t * 2 - 2, bx1 = st->w, by1 = st->status_y + st->status_px * 13 / 10 + 2;
+        int by0 = st->pb_y - st->pb_t * 2 - 2, bx1 = st->w, by1 = st->status_y + st->status_px * 26 / 10 + 2;     /* two lines */
         if (st->vol_x1 > st->vol_x0 && st->vol_y - st->vol_r - 2 < by0) by0 = st->vol_y - st->vol_r - 2;
         if (st->status_x == 0 && st->text_x < bx0) bx0 = st->text_x - 2;
         if (bx0 < 0) bx0 = 0;

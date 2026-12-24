@@ -118,7 +118,8 @@ static struct {
     WORD size_x, size_y;     /* resize handle area (from here to corner) */
     WORD vx, vy, vw, vh;     /* Battery Buddy visualiser area */
     WORD pb_x0, pb_x1, pb_y, pb_t;   /* progress bar */
-    WORD status_x, status_y, status_w, status_px;   /* the status line */
+    WORD status_x, status_y, status_w, status_px;   /* the status text, one or two lines */
+    WORD line_y;                                    /* the line above it */
     WORD vol_x0, vol_x1, vol_icon_x, vol_r;          /* volume slider, on the seek bar's line */
     WORD text_x, title_y, title_px, artist_y, artist_px;
 } lay;
@@ -391,7 +392,9 @@ static void setup_vis(void)
  * Layout "A": a header with the title and artist on the left and the icon
  * row on the right; the visualiser across the full width below it, with
  * nothing drawn over it; one control row at the bottom with the transport
- * buttons, then the seek bar and the status line.
+ * buttons, then the seek bar and the status line. (Now: the seek bar and
+ * volume, the transport buttons in the middle, a line, and the status text
+ * under it on up to two lines.)
  */
 static void do_layout(void)
 {
@@ -430,7 +433,7 @@ static void do_layout(void)
     lay.vx = m;
     lay.vy = h * 30 / 100;
     lay.vw = w - 2 * m;
-    lay.vh = h * 74 / 100 - lay.vy;
+    lay.vh = h * 64 / 100 - lay.vy;
     lay.gx0 = lay.vx;
     lay.gx1 = lay.vx + lay.vw;
     lay.gy0 = lay.vy;
@@ -449,27 +452,29 @@ static void do_layout(void)
     lay.gx0 += (gw - lay.cols * lay.pitch) / 2;
     lay.gy0 = lay.gy1 - lay.rows * lay.pitch;
 
-    /* bottom row: transport, then the seek bar over the status line */
-    r = h * 8 / 100;
-    cy = h * 87 / 100;
-    lay.btn[B_PREV].cx = m + r;               lay.btn[B_PREV].cy = cy; lay.btn[B_PREV].r = r;
-    lay.btn[B_PLAY].cx = m + r + r * 23 / 10; lay.btn[B_PLAY].cy = cy; lay.btn[B_PLAY].r = r;
-    lay.btn[B_NEXT].cx = m + r + r * 46 / 10; lay.btn[B_NEXT].cy = cy; lay.btn[B_NEXT].r = r;
-    bx = m + r * 66 / 10 + h * 6 / 100;
+    /* below the visualiser: the seek bar with the volume on its right,
+       the transport buttons in the middle, then a line and the status
+       text under it (two lines when it doesn't fit on one) */
     right = bl ? w - m - h * 10 / 100 : w - m;      /* the resize grip has the corner */
-    /* the volume slider takes the right end of the seek bar's line */
     lay.vol_r = h * 4 / 100 < 5 ? 5 : h * 4 / 100;
     lay.vol_x1 = right;
     lay.vol_x0 = right - (w * 13 / 100 > h * 30 / 100 ? h * 30 / 100 : w * 13 / 100);
     lay.vol_icon_x = lay.vol_x0 - lay.vol_r * 2 - h * 2 / 100;
-    lay.pb_x0 = bx;
+    lay.pb_x0 = m;
     lay.pb_x1 = lay.vol_icon_x - lay.vol_r - h * 5 / 100;
-    lay.pb_y = h * 81 / 100;
+    lay.pb_y = h * 695 / 1000;
     lay.pb_t = h / 70 < 3 ? 3 : h / 70;
-    lay.status_x = bx;
-    lay.status_y = h * 85 / 100;
-    lay.status_px = h * 7 / 100;
-    lay.status_w = right - bx;
+    r = h * 55 / 1000;
+    cy = h * 775 / 1000;
+    lay.btn[B_PLAY].cx = w / 2;                lay.btn[B_PLAY].cy = cy; lay.btn[B_PLAY].r = r;
+    lay.btn[B_PREV].cx = w / 2 - r * 23 / 10;  lay.btn[B_PREV].cy = cy; lay.btn[B_PREV].r = r;
+    lay.btn[B_NEXT].cx = w / 2 + r * 23 / 10;  lay.btn[B_NEXT].cy = cy; lay.btn[B_NEXT].r = r;
+    (void)bx;
+    lay.status_x = m;
+    lay.status_px = h * 6 / 100;
+    lay.status_y = h * 865 / 1000;
+    lay.status_w = (bl ? w - m - h * 12 / 100 : w - m) - m;
+    lay.line_y = h * 848 / 1000;
 
     lay.size_x = w - h * 12 / 100;
     lay.size_y = h - h * 12 / 100;
@@ -1080,6 +1085,21 @@ static WORD text_maxw(WORD x)
     return lay.btn[B_STAR].cx - lay.btn[B_STAR].r - x - lay.h / 20;
 }
 
+/* where the status text goes on to a second line, or 0: at the last
+   "   " between two parts that fits, else at the last space */
+static LONG status_cut(const char *s)
+{
+    struct TextExtent te;
+    LONG len = strlen(s), fit, i;
+    SetFont(rp, font_small);
+    SetSoftStyle(rp, 0, FSF_BOLD);
+    fit = TextFit(rp, (STRPTR)s, len, &te, NULL, 1, lay.status_w, 32767);
+    if (fit >= len) return 0;
+    for (i = fit; i > 0; i--) if (s[i] == ' ' && s[i - 1] == ' ') { while (i > 0 && s[i - 1] == ' ') i--; return i; }
+    for (i = fit; i > 0; i--) if (s[i] == ' ') return i;
+    return fit;
+}
+
 static void draw_text(void)
 {
     WORD x = lay.text_x, maxw = text_maxw(x);
@@ -1091,8 +1111,21 @@ static void draw_text(void)
     text_shadow(font_title, title, x, y, maxw, pen_white);
     if (font_title) y += font_title->tf_YSize + lay.h / 60;
     text_shadow(font_artist, artist, x, y, maxw, disp_state == PS_ERROR ? pen_star : pen_white);
-    if (font_small && status[0])
-        text_shadow(font_small, status, lay.status_x, lay.status_y, lay.status_w, pen_white);
+    if (font_small && status[0]) {
+        LONG cut = status_cut(status);
+        WORD lh = font_small->tf_YSize + 1;
+        box(pen_dim, lay.status_x, lay.line_y, lay.status_x + lay.status_w, lay.line_y);
+        if (cut > 0) {
+            char first[200];
+            memcpy(first, status, cut);
+            first[cut] = 0;
+            text_shadow(font_small, first, lay.status_x, lay.status_y, lay.status_w, pen_white);
+            while (status[cut] == ' ') cut++;
+            text_shadow(font_small, status + cut, lay.status_x, lay.status_y + lh, lay.status_w, pen_white);
+        } else
+            text_shadow(font_small, status, lay.status_x, lay.status_y, lay.status_w, pen_white);
+    } else if (font_small)
+        box(pen_dim, lay.status_x, lay.line_y, lay.status_x + lay.status_w, lay.line_y);
 }
 
 /* ---- RTG ------------------------------------------------------------ */
