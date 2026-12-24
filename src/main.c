@@ -2002,6 +2002,7 @@ static int dsp_share_due;      /* ticks until dsp_share(), after leaving MHI */
 static void set_decoder(int dec)
 {
     BOOL changed = dec != app.decoder, from_mhi = app.decoder == DEC_MHI && dec != DEC_MHI;
+    BOOL playing = disp_state == PS_PLAYING || disp_state == PS_PAUSED;    /* before restart_current */
     dsp_note[0] = 0;
     app.decoder = dec;
     app.ps.decoder_pref = dec;
@@ -2011,7 +2012,7 @@ static void set_decoder(int dec)
     if (from_mhi) {
         /* the player keeps mhimdev's decoder (and the DSP) until it hears
            of the change: let it go first, then take the DSP back */
-        if (!(disp_state == PS_PLAYING || disp_state == PS_PAUSED)) player_command(&app.ps, PC_STOP, NULL);
+        if (!playing) player_command(&app.ps, PC_STOP, NULL);
         dsp_share_due = 25;
     } else
         dsp_share();
