@@ -1,24 +1,25 @@
 /*
  * AmiWave - the smooth renderer as a native ARM app on the ZZ9000 (AAR).
  *
- * The app shares one block of card memory with AmiWave. The 68k writes the
- * frame's state into it (big-endian, its own struct layout) and sends DRAW;
- * the ARM draws, converts the changed rectangles into the screen's pixel
- * format in the same block and answers DONE; the 68k has the card copy them
- * into the screen. Messages are 32 bytes: a 4-letter tag, then big-endian
- * 32-bit values.
+ * The app shares two blocks of card memory with AmiWave. The 68k writes the
+ * frame's state into the first (big-endian, its own struct layout) and sends
+ * DRAW; the ARM draws, converts the box around what changed into the screen's
+ * pixel format in the second and answers DONE; the 68k has the card copy it
+ * into the screen. The card only copies from the start of a block, so the box
+ * begins there, its rows packed. Messages are 32 bytes: a 4-letter tag, then
+ * big-endian 32-bit values.
  */
 #ifndef AW_AWARM_H
 #define AW_AWARM_H
 
-#define AWA_MAX_MIB     16              /* the shared block, at most; it starts at 1 MiB */
+#define AWA_MAX_MIB     16              /* the pixel block, at most            */
 #define AWA_STATE_OFF   0x0000          /* header, then the parts below        */
 #define AWA_HQ_OFF      0x0400          /* struct HQState as the 68k has it    */
 #define AWA_VIZ_OFF     0x1000          /* struct Viz                           */
 #define AWA_ARR_OFF     0x2000          /* lit[64], peakrow[64] ints, scope[256] shorts */
 #define AWA_TXT_OFF     0x2600          /* title, artist, status: 256 each      */
 #define AWA_COL_OFF     0x2a00          /* grad[15], peak[3], bg[9] bytes      */
-#define AWA_PIX_OFF     0x10000         /* the converted pixels                */
+#define AWA_STATE_BYTES 0x10000         /* the first block                     */
 #define AWA_MAX_RECTS   48
 
 /* header words (big-endian) */
@@ -30,17 +31,18 @@ enum {
     AWA_H_W, AWA_H_H,       /* 68k: window size                               */
     AWA_H_PIXFMT,           /* 68k: CyberGraphX pixel format of the screen    */
     AWA_H_BPP,
-    AWA_H_PITCH,            /* ARM: bytes per row of the pixels               */
+    AWA_H_PITCH,            /* ARM: bytes per row of the box                  */
     AWA_H_HQ_SIZE, AWA_H_HQ_NRECTS, AWA_H_HQ_TITLE,   /* 68k layout checks   */
     AWA_H_VIZ_SIZE, AWA_H_VIZ_HIST, AWA_H_VIZ_BANDS,
     AWA_H_HAS,              /* 68k: bit 0 lit, 1 peakrow, 2 scope, 3 viz, 4 title, 5 artist, 6 status */
-    AWA_H_NRECTS,           /* ARM: rectangles below                          */
+    AWA_H_BOX, AWA_H_BOX2,  /* ARM: x, y, w, h of the pixels, as 16-bit pairs */
+    AWA_H_NRECTS,           /* ARM: what changed inside the box               */
     AWA_H_RECTS             /* ARM: x, y, w, h as 16-bit pairs (2 words each) */
 };
 
 #define AWA_TAG(a, b, c, d) (((unsigned long)(a) << 24) | ((unsigned long)(b) << 16) | ((c) << 8) | (d))
 #define AWA_HELO AWA_TAG('H', 'E', 'L', 'O')   /* ARM: haddr, bytes (0: no memory) */
-#define AWA_SIZE AWA_TAG('S', 'I', 'Z', 'E')   /* 68k: bytes; it has let go of the old block. Answer: HELO */
+#define AWA_SIZE AWA_TAG('S', 'I', 'Z', 'E')   /* 68k: bytes for the pixels; it has let go of the old ones. Answer: HELO */
 #define AWA_DRAW AWA_TAG('D', 'R', 'A', 'W')   /* 68k: seq                 */
 #define AWA_DONE AWA_TAG('D', 'O', 'N', 'E')   /* ARM: seq, status         */
 #define AWA_QUIT AWA_TAG('Q', 'U', 'I', 'T')

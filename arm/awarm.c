@@ -81,8 +81,9 @@ static uint32_t get_be32(const uint8_t *m) { return ((uint32_t)m[0] << 24) | ((u
 
 /* ---- the frame --------------------------------------------------------------- */
 
-static volatile uint8_t *blk;
-static uint32_t blk_bytes;
+static volatile uint8_t *blk;   /* the 68k's state */
+static uint8_t *pix;            /* the converted pixels */
+static uint32_t pix_bytes;
 static uint32_t *fb;            /* the renderer's own ARGB picture */
 static uint32_t fb_w, fb_h;
 static struct HQState st;
@@ -143,25 +144,6 @@ static void add_rect(int x, int y, int w, int h)
     nrect++;
 }
 
-/* Every rectangle is a separate copy for the card: join two when that adds
-   few pixels. The picture is complete, so the extra ones are right too. */
-#define JOIN_PIXELS 4096u
-static void join_rects(void)
-{
-    int i, k;
-    for (i = 0; i < nrect; i++)
-        for (k = i + 1; k < nrect; k++) {
-            uint16_t *a = rect[i], *b = rect[k];
-            uint32_t x0 = a[0] < b[0] ? a[0] : b[0], y0 = a[1] < b[1] ? a[1] : b[1];
-            uint32_t x1 = a[0] + a[2] > b[0] + b[2] ? a[0] + a[2] : b[0] + b[2];
-            uint32_t y1 = a[1] + a[3] > b[1] + b[3] ? a[1] + a[3] : b[1] + b[3];
-            if ((x1 - x0) * (y1 - y0) > (uint32_t)a[2] * a[3] + (uint32_t)b[2] * b[3] + JOIN_PIXELS) continue;
-            a[0] = (uint16_t)x0; a[1] = (uint16_t)y0; a[2] = (uint16_t)(x1 - x0); a[3] = (uint16_t)(y1 - y0);
-            memcpy(b, rect[--nrect], sizeof(rect[0]));
-            k = i;                  /* the bigger one may reach others now */
-        }
-}
-
 static uint32_t draw(void)
 {
     volatile uint8_t *h = blk + AWA_STATE_OFF;
@@ -177,7 +159,7 @@ static uint32_t draw(void)
         rd(h, AWA_H_VIZ_BANDS) != VIZ_BANDS)
         return 1;
     if (!w || !ht || w > 4096u || ht > 4096u || bpp < 2u || bpp > 4u ||
-        AWA_PIX_OFF + w * ht * bpp > blk_bytes)
+        w * ht * bpp > pix_bytes)
         return 3;
     if (w != fb_w || ht != fb_h) {
         free(fb);
@@ -223,26 +205,31 @@ static uint32_t draw(void)
     add_rect(st.dirty_x, st.dirty_y, st.dirty_w, st.dirty_h);
     add_rect(st.dirty2_x, st.dirty2_y, st.dirty2_w, st.dirty2_h);
     for (i = 0; i < (uint32_t)st.nrects; i++) add_rect(st.rects[i].x, st.rects[i].y, st.rects[i].w, st.rects[i].h);
-    join_rects();
 
-    /* convert what changed into the screen's format */
+    /* one box around what changed, converted into the screen's format */
     {
-        uint32_t k, pitch = w * bpp;
+        uint32_t k, n = 0, x0 = w, y0 = ht, x1 = 0, y1 = 0, bw, bh, pitch, row;
         for (k = 0; k < (uint32_t)nrect; k++) {
-            uint32_t x = rect[k][0], y = rect[k][1], rw = rect[k][2], rh = rect[k][3], row;
+            uint32_t x = rect[k][0], y = rect[k][1], rw = rect[k][2], rh = rect[k][3];
             if (x >= w || y >= ht) continue;
             if (x + rw > w) rw = w - x;
             if (y + rh > ht) rh = ht - y;
-            for (row = 0; row < rh; row++)
-                convert((uint8_t *)(blk + AWA_PIX_OFF + (y + row) * pitch + x * bpp), fb + (y + row) * w + x, rw, fmt);
-            aar_publish((const void *)(blk + AWA_PIX_OFF + y * pitch), (uint64_t)rh * pitch);
+            if (x < x0) x0 = x;
+            if (y < y0) y0 = y;
+            if (x + rw > x1) x1 = x + rw;
+            if (y + rh > y1) y1 = y + rh;
+            wr(h, AWA_H_RECTS + (int)n * 2, (x << 16) | y);
+            wr(h, AWA_H_RECTS + (int)n * 2 + 1, (rw << 16) | rh);
+            n++;
         }
+        if (!n) x0 = y0 = 0;
+        bw = x1 - x0; bh = y1 - y0; pitch = bw * bpp;
+        for (row = 0; row < bh; row++) convert(pix + row * pitch, fb + (y0 + row) * w + x0, bw, fmt);
+        if (n) aar_publish(pix, (uint64_t)bh * pitch);
         wr(h, AWA_H_PITCH, pitch);
-        wr(h, AWA_H_NRECTS, (uint32_t)nrect);
-        for (k = 0; k < (uint32_t)nrect; k++) {
-            wr(h, AWA_H_RECTS + (int)k * 2, ((uint32_t)rect[k][0] << 16) | rect[k][1]);
-            wr(h, AWA_H_RECTS + (int)k * 2 + 1, ((uint32_t)rect[k][2] << 16) | rect[k][3]);
-        }
+        wr(h, AWA_H_BOX, (x0 << 16) | y0);
+        wr(h, AWA_H_BOX2, (bw << 16) | bh);
+        wr(h, AWA_H_NRECTS, n);
     }
     return 0;
 }
@@ -257,29 +244,32 @@ static void send(uint32_t tag, uint32_t a, uint32_t b)
     while (aar_msg_send(m) == AAR_E_BUSY && !aar_should_stop()) aar_sleep_us(500u);
 }
 
-/* a new shared block, in whole MiB; the 68k no longer uses the old one */
-static void new_block(uint32_t bytes)
+/* a shared block for the 68k, named in HELO (0 bytes: no memory) */
+static void *new_block(uint32_t bytes, uint32_t *got)
 {
     aar_shared s;
-    if (blk) aar_shared_free((void *)blk);
-    blk = 0;
-    blk_bytes = 0;
     memset(&s, 0, sizeof(s));
-    if (aar_shared_alloc(((uint64_t)bytes + 0xfffffu) & ~(uint64_t)0xfffffu, 4096u, 0u, &s) == AAR_OK) {
-        blk = (volatile uint8_t *)s.ptr;
-        blk_bytes = (uint32_t)s.bytes;
-        wr(blk, AWA_H_MAGIC, AWA_TAG('A', 'W', 'A', 'R'));
-        aar_publish((const void *)blk, 64u);
-    }
-    send(AWA_HELO, s.haddr, blk_bytes);
+    if (aar_shared_alloc(bytes, 4096u, 0u, &s) != AAR_OK) memset(&s, 0, sizeof(s));
+    *got = (uint32_t)s.bytes;
+    send(AWA_HELO, s.haddr, *got);
+    return s.ptr;
+}
+
+/* bigger pixels, in whole MiB; the 68k no longer uses the old ones */
+static void new_pixels(uint32_t bytes)
+{
+    if (pix) aar_shared_free(pix);
+    pix = (uint8_t *)new_block((bytes + 0xfffffu) & ~0xfffffu, &pix_bytes);
 }
 
 int aar_main(int argc, char **argv)
 {
     uint8_t m[AAR_MSG_BYTES];
+    uint32_t got;
     (void)argc; (void)argv;
 
-    new_block(1u << 20);
+    blk = (volatile uint8_t *)new_block(AWA_STATE_BYTES, &got);
+    if (!blk) return 0;
     for (;;) {
         int w = aar_msg_wait(2000000u);
         if (w == AAR_E_TIMEDOUT) continue;
@@ -287,13 +277,13 @@ int aar_main(int argc, char **argv)
         while (aar_msg_poll(m) == 1) {
             uint32_t tag = get_be32(m), seq = get_be32(m + 4), r;
             if (tag == AWA_QUIT) return 0;
-            if (tag == AWA_SIZE) { new_block(seq); continue; }
-            if (tag != AWA_DRAW || !blk) continue;
-            aar_acquire((const void *)blk, (uint64_t)AWA_PIX_OFF);
+            if (tag == AWA_SIZE) { new_pixels(seq); continue; }
+            if (tag != AWA_DRAW) continue;
+            aar_acquire((const void *)blk, (uint64_t)AWA_STATE_BYTES);
             r = draw();
             wr(blk, AWA_H_STATUS, r);
             wr(blk, AWA_H_DONE, seq);
-            aar_publish((const void *)blk, (uint64_t)AWA_PIX_OFF);
+            aar_publish((const void *)blk, (uint64_t)AWA_STATE_BYTES);
             send(AWA_DONE, seq, r);
         }
     }

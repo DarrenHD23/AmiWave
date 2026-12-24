@@ -102,7 +102,8 @@ zz9000-drivers):
 - **Settings ▸ Draw on the ZZ9000** (on by default): the smooth graphics run
   as a native ARM app (`AmiWave.arm`, beside the program) on the card's second
   core, and the card copies the changed parts straight into the screen, so
-  nothing crosses the Zorro bus. Needs `aar.library` and `mmu.library` 41+
+  nothing crosses the Zorro bus (while another window covers part of what
+  changes, the 68k copies it). Needs `aar.library` and `mmu.library` 41+
   (from the ZZ9000 drivers), a Zorro III card and a Picasso96 screen on it.
   The timings line then shows `ARM wait`.
 - **https://** gets the card's crypto acceleration when the AmiSSL from the

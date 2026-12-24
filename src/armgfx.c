@@ -4,8 +4,8 @@
  * aar.library (BlitterStudio's AAR client, MIT headers) loads
  * PROGDIR:AmiWave.arm onto the card's second core. Each frame the 68k
  * writes the renderer's state into a block of card memory the app shares,
- * the app draws and converts the changed rectangles into the screen's
- * pixel format, and the card itself copies them into the screen bitmap
+ * the app draws and converts what changed into the screen's pixel format
+ * in a second block, and the card itself copies that into the screen bitmap
  * (the "card-local copy" aar-run uses): no pixels cross the Zorro bus.
  */
 #include "platform.h"
@@ -32,15 +32,14 @@ extern struct Library *CyberGfxBase;
 
 struct ARMGfx {
     AARHandle *h;
-    struct AARSharedMap map;
+    struct AARSharedMap map, pixmap;        /* the state, the pixels */
     volatile UBYTE *blk;
-    ULONG bytes;
+    const UBYTE *pix;
     aar_client_ext_zz9000 *ext;
     ULONG seq, pending;
     ULONG fmt, bpp;
     BOOL copy_ok;
     struct Library *p96, *layers;
-    int fw, fh;
 };
 
 /* ---- small helpers: CyberGraphX, Picasso96, layers ---------------------- */
@@ -138,8 +137,8 @@ static BOOL take_msg(struct ARMGfx *g, AARMessage *m)
     return AARGetMessage(g->h, m) == AAR_OK;
 }
 
-/* waits for the app's HELO and maps the block it names */
-static BOOL map_block(struct ARMGfx *g)
+/* waits for the app's HELO and maps the block it names; NULL if there is none */
+static APTR map_block(struct ARMGfx *g, struct AARSharedMap *map)
 {
     AARMessage m;
     int t;
@@ -147,24 +146,22 @@ static BOOL map_block(struct ARMGfx *g)
         if (take_msg(g, &m) && msg_word(&m, 0) == AWA_HELO) break;
         Delay(1);
     }
-    if (t >= 250 || !msg_word(&m, 2)) return FALSE;
-    g->map.size = sizeof(g->map);
-    if (AARSharedMap(g->h, msg_word(&m, 1), msg_word(&m, 2), 0, &g->map) != AAR_OK) return FALSE;
-    g->blk = (volatile UBYTE *)g->map.base;
-    g->bytes = g->map.bytes;
-    return TRUE;
+    if (t >= 250 || !msg_word(&m, 2)) return NULL;
+    map->size = sizeof(*map);
+    if (AARSharedMap(g->h, msg_word(&m, 1), msg_word(&m, 2), 0, map) != AAR_OK) return NULL;
+    return (APTR)map->base;
 }
 
-/* a window that needs more than the block has: the app gets a bigger one */
-static BOOL grow_block(struct ARMGfx *g, ULONG bytes)
+/* a window that needs more pixels than there are: the app makes more */
+static BOOL grow_pixels(struct ARMGfx *g, ULONG bytes)
 {
     AARMessage m;
     if (bytes > (AWA_MAX_MIB << 20)) return FALSE;
-    AARSharedUnmap(g->h, &g->map);
-    g->blk = NULL;
-    g->bytes = 0;
+    if (g->pix) AARSharedUnmap(g->h, &g->pixmap);
+    g->pix = NULL;
     msg_put(&m, AWA_SIZE, bytes, 0);
-    return AARSendMessage(g->h, &m) == AAR_OK && map_block(g);
+    if (AARSendMessage(g->h, &m) == AAR_OK) g->pix = (const UBYTE *)map_block(g, &g->pixmap);
+    return g->pix != NULL;
 }
 
 void armgfx_close(struct ARMGfx *g)
@@ -175,6 +172,7 @@ void armgfx_close(struct ARMGfx *g)
         msg_put(&m, AWA_QUIT, 0, 0);
         AARSendMessage(g->h, &m);
         Delay(5);
+        if (g->pix) AARSharedUnmap(g->h, &g->pixmap);
         if (g->blk) AARSharedUnmap(g->h, &g->map);
         AARStop(g->h);
         AARClose(g->h);
@@ -208,13 +206,14 @@ struct ARMGfx *armgfx_open(char *err, int errsize)
     }
     r = AAROpen(&g->h, NULL, &reason);
     if (r != AAR_OK) { g->h = NULL; aw_strlcpy(err, "The ZZ9000 has no room for an app", errsize); goto fail; }
-    AARSetTags(g->h, AAR_TAG_SHARED_MIB, AWA_MAX_MIB, TAG_DONE);
+    AARSetTags(g->h, AAR_TAG_SHARED_MIB, AWA_MAX_MIB + 1, TAG_DONE);
     if (AARLoadFile(g->h, "PROGDIR:AmiWave.arm") != AAR_OK || AARStart(g->h, NULL, 0) != AAR_OK) {
         aw_strlcpy(err, "AmiWave.arm didn't start", errsize);
         goto fail;
     }
-    /* the app answers with its block */
-    if (!map_block(g)) { aw_strlcpy(err, "AmiWave.arm doesn't answer", errsize); goto fail; }
+    /* the app answers with the block for the state */
+    g->blk = (volatile UBYTE *)map_block(g, &g->map);
+    if (!g->blk) { aw_strlcpy(err, "AmiWave.arm doesn't answer", errsize); goto fail; }
     return g;
 fail:
     armgfx_close(g);
@@ -231,7 +230,7 @@ BOOL armgfx_screen_ok(struct ARMGfx *g, struct Window *win)
     if (!g->bpp || g->bpp != cgx_attr(bm, CYBRMATTR_BPPIX)) return FALSE;
     board = p96_attr(g->p96, bm, P96BMA_BOARDMEMBASE);
     if (!board) return FALSE;
-    g->copy_ok = g->ext->surface_can_copy((const void *)(g->blk + AWA_PIX_OFF), (const void *)board) == AAR_OK;
+    g->copy_ok = g->ext->surface_can_copy((const void *)g->blk, (const void *)board) == AAR_OK;
     return g->copy_ok;
 }
 
@@ -240,10 +239,10 @@ BOOL armgfx_busy(struct ARMGfx *g) { return g && g->pending; }
 BOOL armgfx_start(struct ARMGfx *g, const struct HQState *st)
 {
     volatile ULONG *hd;
-    ULONG has = 0, need = AWA_PIX_OFF + (ULONG)st->w * st->h * g->bpp;
+    ULONG has = 0, need = (ULONG)st->w * st->h * g->bpp;
     AARMessage m;
     if (!g->copy_ok) return FALSE;
-    if (need > g->bytes && !grow_block(g, need)) return FALSE;
+    if ((!g->pix || need > g->pixmap.bytes) && !grow_pixels(g, need)) return FALSE;
     hd = (volatile ULONG *)(g->blk + AWA_STATE_OFF);
 
     hd[AWA_H_W] = st->w; hd[AWA_H_H] = st->h;
@@ -267,43 +266,78 @@ BOOL armgfx_start(struct ARMGfx *g, const struct HQState *st)
     CopyMem((APTR)st->bg, (APTR)(g->blk + AWA_COL_OFF + 18), 9);
     hd[AWA_H_HAS] = has;
     hd[AWA_H_SEQ] = ++g->seq;
-    AARSharedPublish(g->h, &g->map, 0, AWA_PIX_OFF);
+    AARSharedPublish(g->h, &g->map, 0, AWA_STATE_BYTES);
     msg_put(&m, AWA_DRAW, g->seq, 0);
     if (AARSendMessage(g->h, &m) != AAR_OK) return FALSE;
     g->pending = g->seq;
-    g->fw = st->w; g->fh = st->h;
     return TRUE;
 }
 
-/* the card copies one rectangle of the app's pixels into the window */
-static void copy_rect(struct ARMGfx *g, struct Window *win, int cx0, int cy0,
-                      int x, int y, int w, int h, ULONG base, ULONG bpr)
+/* where a frame's pixels go: the box they fill, on the screen */
+struct Target {
+    const UBYTE *src;
+    UBYTE *base;
+    ULONG pitch, bpr, bpp;
+    LONG x, y;
+};
+
+/* the 68k copies one changed rectangle over the bus, around other windows */
+static void copy_rect(const struct Target *t, const struct Layer *L, LONG ax, LONG ay, LONG bx, LONG by)
 {
-    struct Layer *L = win->WLayer;
-    struct AWClip *cr;
-    ULONG pitch = (ULONG)g->fw * g->bpp;
-    LONG ox = L->bounds.MinX + cx0, oy = L->bounds.MinY + cy0;
-    LONG ax = ox + x, ay = oy + y, bx = ax + w - 1, by = ay + h - 1;
-    if (bx > L->bounds.MaxX - win->BorderRight) bx = L->bounds.MaxX - win->BorderRight;
-    if (by > L->bounds.MaxY - win->BorderBottom) by = L->bounds.MaxY - win->BorderBottom;
-    for (cr = (struct AWClip *)L->ClipRect; cr; cr = cr->Next) {
+    const struct AWClip *cr;
+    for (cr = (const struct AWClip *)L->ClipRect; cr; cr = cr->Next) {
         LONG x0 = ax, y0 = ay, x1 = bx, y1 = by;
-        const UBYTE *src;
-        UBYTE *dst;
         if (cr->obscured) continue;
         if (x0 < cr->bounds.MinX) x0 = cr->bounds.MinX;
         if (y0 < cr->bounds.MinY) y0 = cr->bounds.MinY;
         if (x1 > cr->bounds.MaxX) x1 = cr->bounds.MaxX;
         if (y1 > cr->bounds.MaxY) y1 = cr->bounds.MaxY;
-        if (x1 < x0 || y1 < y0) continue;
-        src = (const UBYTE *)(g->blk + AWA_PIX_OFF + (y0 - oy) * pitch + (x0 - ox) * g->bpp);
-        dst = (UBYTE *)(base + y0 * bpr + x0 * g->bpp);
-        if (g->ext->surface_copy(src, pitch, dst, bpr, (x1 - x0 + 1) * g->bpp, y1 - y0 + 1) != AAR_OK) {
-            /* the card said no: the 68k reads it over the bus */
-            LONG row;
-            for (row = 0; row <= y1 - y0; row++)
-                CopyMem((APTR)(src + row * pitch), dst + row * bpr, (x1 - x0 + 1) * g->bpp);
-        }
+        if (x1 < x0) continue;
+        for (; y0 <= y1; y0++)
+            CopyMem((APTR)(t->src + (y0 - t->y) * t->pitch + (x0 - t->x) * t->bpp),
+                    t->base + y0 * t->bpr + x0 * t->bpp, (x1 - x0 + 1) * t->bpp);
+    }
+}
+
+/* The card copies the whole box at once if nothing covers it. It only takes
+   the start of a block as the source, so not the parts beside other windows. */
+static BOOL card_copy(struct ARMGfx *g, const struct Target *t, const struct Layer *L, LONG bx, LONG by)
+{
+    const struct AWClip *cr;
+    for (cr = (const struct AWClip *)L->ClipRect; cr; cr = cr->Next)
+        if (!cr->obscured && t->x >= cr->bounds.MinX && t->y >= cr->bounds.MinY &&
+            bx <= cr->bounds.MaxX && by <= cr->bounds.MaxY)
+            return g->ext->surface_copy(t->src, t->pitch, t->base + t->y * t->bpr + t->x * t->bpp, t->bpr,
+                                        (bx - t->x + 1) * t->bpp, by - t->y + 1) == AAR_OK;
+    return FALSE;
+}
+
+static void show_frame(struct ARMGfx *g, struct Window *win, int cx0, int cy0, UBYTE *base, ULONG bpr)
+{
+    volatile ULONG *hd = (volatile ULONG *)(g->blk + AWA_STATE_OFF);
+    const struct Layer *L = win->WLayer;
+    LONG ox = L->bounds.MinX + cx0, oy = L->bounds.MinY + cy0;      /* the picture on the screen */
+    LONG mx = L->bounds.MaxX - win->BorderRight, my = L->bounds.MaxY - win->BorderBottom, bx, by;
+    ULONG k, n = hd[AWA_H_NRECTS], a = hd[AWA_H_BOX], b = hd[AWA_H_BOX2];
+    struct Target t;
+
+    if (!n) return;
+    if (n > AWA_MAX_RECTS) n = AWA_MAX_RECTS;
+    t.src = g->pix; t.base = base;
+    t.pitch = hd[AWA_H_PITCH]; t.bpr = bpr; t.bpp = g->bpp;
+    t.x = ox + (a >> 16); t.y = oy + (a & 0xffff);
+    bx = t.x + (b >> 16) - 1; by = t.y + (b & 0xffff) - 1;
+    if (bx > mx) bx = mx;           /* the window may have shrunk since */
+    if (by > my) by = my;
+    if (bx < t.x || by < t.y || card_copy(g, &t, L, bx, by)) return;
+
+    AARSharedAcquire(g->h, &g->pixmap, 0, g->pixmap.bytes);
+    for (k = 0; k < n; k++) {
+        LONG x, y;
+        a = hd[AWA_H_RECTS + k * 2]; b = hd[AWA_H_RECTS + k * 2 + 1];
+        x = ox + (a >> 16); y = oy + (a & 0xffff);
+        bx = x + (b >> 16) - 1; by = y + (b & 0xffff) - 1;
+        copy_rect(&t, L, x, y, bx > mx ? mx : bx, by > my ? my : by);
     }
 }
 
@@ -311,7 +345,7 @@ BOOL armgfx_finish(struct ARMGfx *g, struct Window *win, int cx0, int cy0)
 {
     volatile ULONG *hd = (volatile ULONG *)(g->blk + AWA_STATE_OFF);
     AARMessage m;
-    ULONG n, k, base = 0, bpr = 0;
+    ULONG base = 0, bpr = 0;
     struct TagItem tags[3];
     APTR lk;
     int t;
@@ -323,22 +357,15 @@ BOOL armgfx_finish(struct ARMGfx *g, struct Window *win, int cx0, int cy0)
     }
     g->pending = 0;
     if (t >= 100) return FALSE;
-    AARSharedAcquire(g->h, &g->map, 0, g->bytes);
+    AARSharedAcquire(g->h, &g->map, 0, AWA_STATE_BYTES);
     if (hd[AWA_H_STATUS] != 0) return FALSE;
 
-    n = hd[AWA_H_NRECTS];
-    if (n > AWA_MAX_RECTS) n = AWA_MAX_RECTS;
     tags[0].ti_Tag = LBMI_BYTESPERROW; tags[0].ti_Data = (ULONG)&bpr;
     tags[1].ti_Tag = LBMI_BASEADDRESS; tags[1].ti_Data = (ULONG)&base;
     tags[2].ti_Tag = TAG_DONE;
     lock_layer(g->layers, win->WLayer);
     lk = cgx_lock(win->RPort->BitMap, tags);
-    if (lk && base) {
-        for (k = 0; k < n; k++) {
-            ULONG a = hd[AWA_H_RECTS + k * 2], b = hd[AWA_H_RECTS + k * 2 + 1];
-            copy_rect(g, win, cx0, cy0, a >> 16, a & 0xffff, b >> 16, b & 0xffff, base, bpr);
-        }
-    }
+    if (lk && base) show_frame(g, win, cx0, cy0, (UBYTE *)base, bpr);
     if (lk) cgx_unlock(lk);
     unlock_layer(g->layers, win->WLayer);
     return lk != NULL;
