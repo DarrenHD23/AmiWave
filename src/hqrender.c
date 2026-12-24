@@ -717,7 +717,8 @@ int hq_render(struct HQState *st, uint32_t *px)
 
 status_band:
     if (band && !full) {
-        int bx0 = (st->status_x && st->status_x < st->pb_x0 ? st->status_x : st->pb_x0) - 2;
+        /* the seek knob reaches pb_t * 1.9 past the bar's start */
+        int bx0 = (st->status_x && st->status_x < st->pb_x0 - st->pb_t * 2 ? st->status_x : st->pb_x0 - st->pb_t * 2) - 3;
         int by0 = st->pb_y - st->pb_t * 2 - 2, bx1 = st->w, by1 = st->status_y + st->status_px * 26 / 10 + 2;     /* two lines */
         if (st->vol_x1 > st->vol_x0 && st->vol_y - st->vol_r - 2 < by0) by0 = st->vol_y - st->vol_r - 2;
         if (st->status_x == 0 && st->text_x < bx0) bx0 = st->text_x - 2;
