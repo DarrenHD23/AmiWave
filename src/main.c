@@ -1897,6 +1897,17 @@ static void sync_menus(void);
 
 static void dsp_share(void);
 
+/* starts what's playing again (with another decoder or driver); a file
+   comes back to the same place */
+static void restart_current(void)
+{
+    if ((disp_state == PS_PLAYING || disp_state == PS_PAUSED) && app.pl.count > 0) {
+        pending_seek_pm = (!disp_stream && disp_seekable && disp_duration)
+                        ? (int)(disp_elapsed * 1000 / disp_duration) : -1;
+        app_play(app.cur);
+    }
+}
+
 static void set_decoder(int dec)
 {
     BOOL changed = dec != app.decoder;
@@ -1906,13 +1917,7 @@ static void set_decoder(int dec)
     decoder_note = 75;
     dsp_share();
     sync_menus();
-    /* switch now: restart what's playing with the new decoder, and for a
-       file come back to the same place */
-    if (changed && (disp_state == PS_PLAYING || disp_state == PS_PAUSED) && app.pl.count > 0) {
-        pending_seek_pm = (!disp_stream && disp_seekable && disp_duration)
-                        ? (int)(disp_elapsed * 1000 / disp_duration) : -1;
-        app_play(app.cur);
-    }
+    if (changed) restart_current();
 }
 
 /* ASL requester for the MHI driver, starting in LIBS:MHI/ */
@@ -2291,9 +2296,17 @@ static void menu_pick(UWORD code)
             if (!app.ps.mhi_driver[0]) choose_mhi_driver();
             set_decoder(app.ps.mhi_driver[0] ? DEC_MHI : app.decoder);
             break;
-        case MI_MHI_DRIVER:
-            if (choose_mhi_driver()) set_decoder(DEC_MHI);
+        case MI_MHI_DRIVER: {
+            char before[sizeof(app.ps.mhi_driver)];
+            int was = app.decoder;
+            aw_strlcpy(before, app.ps.mhi_driver, sizeof(before));
+            if (choose_mhi_driver()) {
+                set_decoder(DEC_MHI);
+                /* already on MHI, but another driver: switch to it now */
+                if (was == DEC_MHI && strcmp(before, app.ps.mhi_driver)) restart_current();
+            }
             break;
+        }
         case MI_DSPVIS:     set_dspvis((it->Flags & CHECKED) ? 1 : 0); break;
         case MI_MODE_SPECTRUM: case MI_MODE_MIRROR: case MI_MODE_SCOPE:
             set_mode((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_MODE_SPECTRUM); break;
