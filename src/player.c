@@ -867,12 +867,16 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             }
             {
                 ULONG t = ticks50(), ok = mhi_queue_buffer(b, h, bufs[i], n);
-                if (!queued && !started) t_q1 = ticks50() - t;
+                t = ticks50() - t;
+                if (!started && t > t_q1) t_q1 = t;     /* the slowest one before playing */
                 if (!ok) break;
             }
             seq[i] = next_seq++;
             queued++;
             busy = 1;
+            /* mhimdev takes one buffer at once, but holds up the next ones
+               until it plays: start it now, queue the rest after */
+            if (mdev && !started) break;
         }
 
         /* mhimdev: play from the first buffer on (it seems to hold up each
@@ -897,7 +901,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             tsec(q1, t_q1);
             tsec(sp, t_spec);
             ObtainSemaphore(&ps->lock);
-            sprintf(ps->mhi_times, "open %s dec %s queue %s (1st %s spec %s) play %s s", o, d, q, q1, sp, p);
+            sprintf(ps->mhi_times, "open %s dec %s queue %s (max %s spec %s) play %s s", o, d, q, q1, sp, p);
             ReleaseSemaphore(&ps->lock);
             set_state(pl, PS_PLAYING, NULL);
             started = 1;
