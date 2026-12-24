@@ -130,11 +130,41 @@ static ULONG msg_word(const AARMessage *m, int i)
 static BOOL take_msg(struct ARMGfx *g, AARMessage *m)
 {
     AARServiceReq r;
+    r.size = sizeof(r);
     while (AARServiceNext(g->h, &r) == AAR_OK) {
         r.result = AAR_E_NOSYS;
         AARServiceReply(g->h, &r);
     }
     return AARGetMessage(g->h, m) == AAR_OK;
+}
+
+/* waits for the app's HELO and maps the block it names */
+static BOOL map_block(struct ARMGfx *g)
+{
+    AARMessage m;
+    int t;
+    for (t = 0; t < 250; t++) {
+        if (take_msg(g, &m) && msg_word(&m, 0) == AWA_HELO) break;
+        Delay(1);
+    }
+    if (t >= 250 || !msg_word(&m, 2)) return FALSE;
+    g->map.size = sizeof(g->map);
+    if (AARSharedMap(g->h, msg_word(&m, 1), msg_word(&m, 2), 0, &g->map) != AAR_OK) return FALSE;
+    g->blk = (volatile UBYTE *)g->map.base;
+    g->bytes = g->map.bytes;
+    return TRUE;
+}
+
+/* a window that needs more than the block has: the app gets a bigger one */
+static BOOL grow_block(struct ARMGfx *g, ULONG bytes)
+{
+    AARMessage m;
+    if (bytes > (AWA_MAX_MIB << 20)) return FALSE;
+    AARSharedUnmap(g->h, &g->map);
+    g->blk = NULL;
+    g->bytes = 0;
+    msg_put(&m, AWA_SIZE, bytes, 0);
+    return AARSendMessage(g->h, &m) == AAR_OK && map_block(g);
 }
 
 void armgfx_close(struct ARMGfx *g)
@@ -160,8 +190,6 @@ struct ARMGfx *armgfx_open(char *err, int errsize)
     struct ARMGfx *g;
     ULONG reason = 0;
     LONG r;
-    int t;
-    AARMessage m;
 
     BPTR l = Lock((STRPTR)"PROGDIR:AmiWave.arm", ACCESS_READ);
     if (!l) { aw_strlcpy(err, "AmiWave.arm is missing", errsize); return NULL; }
@@ -180,24 +208,13 @@ struct ARMGfx *armgfx_open(char *err, int errsize)
     }
     r = AAROpen(&g->h, NULL, &reason);
     if (r != AAR_OK) { g->h = NULL; aw_strlcpy(err, "The ZZ9000 has no room for an app", errsize); goto fail; }
-    AARSetTags(g->h, AAR_TAG_SHARED_MIB, AWA_BLOCK_MIB + 4, TAG_DONE);
+    AARSetTags(g->h, AAR_TAG_SHARED_MIB, AWA_MAX_MIB, TAG_DONE);
     if (AARLoadFile(g->h, "PROGDIR:AmiWave.arm") != AAR_OK || AARStart(g->h, NULL, 0) != AAR_OK) {
         aw_strlcpy(err, "AmiWave.arm didn't start", errsize);
         goto fail;
     }
     /* the app answers with its block */
-    for (t = 0; t < 250; t++) {
-        if (take_msg(g, &m) && msg_word(&m, 0) == AWA_HELO) break;
-        Delay(1);
-    }
-    if (t >= 250) { aw_strlcpy(err, "AmiWave.arm doesn't answer", errsize); goto fail; }
-    g->map.size = sizeof(g->map);
-    if (AARSharedMap(g->h, msg_word(&m, 1), msg_word(&m, 2), 0, &g->map) != AAR_OK) {
-        aw_strlcpy(err, "Can't reach the app's memory", errsize);
-        goto fail;
-    }
-    g->blk = (volatile UBYTE *)g->map.base;
-    g->bytes = g->map.bytes;
+    if (!map_block(g)) { aw_strlcpy(err, "AmiWave.arm doesn't answer", errsize); goto fail; }
     return g;
 fail:
     armgfx_close(g);
@@ -222,11 +239,12 @@ BOOL armgfx_busy(struct ARMGfx *g) { return g && g->pending; }
 
 BOOL armgfx_start(struct ARMGfx *g, const struct HQState *st)
 {
-    volatile ULONG *hd = (volatile ULONG *)(g->blk + AWA_STATE_OFF);
-    ULONG has = 0;
+    volatile ULONG *hd;
+    ULONG has = 0, need = AWA_PIX_OFF + (ULONG)st->w * st->h * g->bpp;
     AARMessage m;
     if (!g->copy_ok) return FALSE;
-    if (AWA_PIX_OFF + (ULONG)st->w * st->h * g->bpp > g->bytes) return FALSE;
+    if (need > g->bytes && !grow_block(g, need)) return FALSE;
+    hd = (volatile ULONG *)(g->blk + AWA_STATE_OFF);
 
     hd[AWA_H_W] = st->w; hd[AWA_H_H] = st->h;
     hd[AWA_H_PIXFMT] = g->fmt; hd[AWA_H_BPP] = g->bpp;
@@ -305,9 +323,8 @@ BOOL armgfx_finish(struct ARMGfx *g, struct Window *win, int cx0, int cy0)
     }
     g->pending = 0;
     if (t >= 100) return FALSE;
-    AARSharedAcquire(g->h, &g->map, 0, AWA_PIX_OFF);
+    AARSharedAcquire(g->h, &g->map, 0, g->bytes);
     if (hd[AWA_H_STATUS] != 0) return FALSE;
-
 
     n = hd[AWA_H_NRECTS];
     if (n > AWA_MAX_RECTS) n = AWA_MAX_RECTS;

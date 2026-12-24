@@ -11,7 +11,7 @@
 #ifndef AW_AWARM_H
 #define AW_AWARM_H
 
-#define AWA_BLOCK_MIB   12              /* the shared block                    */
+#define AWA_MAX_MIB     16              /* the shared block, at most; it starts at 1 MiB */
 #define AWA_STATE_OFF   0x0000          /* header, then the parts below        */
 #define AWA_HQ_OFF      0x0400          /* struct HQState as the 68k has it    */
 #define AWA_VIZ_OFF     0x1000          /* struct Viz                           */
@@ -39,7 +39,8 @@ enum {
 };
 
 #define AWA_TAG(a, b, c, d) (((unsigned long)(a) << 24) | ((unsigned long)(b) << 16) | ((c) << 8) | (d))
-#define AWA_HELO AWA_TAG('H', 'E', 'L', 'O')   /* ARM: haddr, bytes        */
+#define AWA_HELO AWA_TAG('H', 'E', 'L', 'O')   /* ARM: haddr, bytes (0: no memory) */
+#define AWA_SIZE AWA_TAG('S', 'I', 'Z', 'E')   /* 68k: bytes; it has let go of the old block. Answer: HELO */
 #define AWA_DRAW AWA_TAG('D', 'R', 'A', 'W')   /* 68k: seq                 */
 #define AWA_DONE AWA_TAG('D', 'O', 'N', 'E')   /* ARM: seq, status         */
 #define AWA_QUIT AWA_TAG('Q', 'U', 'I', 'T')
