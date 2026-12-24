@@ -1500,7 +1500,9 @@ void player_quit(struct PlayerShared *ps)
 {
     if (!ps->player_task) return;
     player_command(ps, PC_QUIT, NULL);
-    Signal(ps->player_task, SIGBREAKF_CTRL_C);
+    Forbid();                      /* it may have gone already */
+    if (ps->player_task) Signal(ps->player_task, SIGBREAKF_CTRL_C);
+    Permit();
     while (ps->player_task)
         Wait(ps->gui_sigmask);
 }
