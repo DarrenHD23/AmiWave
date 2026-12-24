@@ -40,7 +40,7 @@ struct ARMGfx {
     ULONG fmt, bpp;
     BOOL copy_ok;
     struct Library *p96, *layers;
-    int w, h;
+    int fw, fh;
 };
 
 /* ---- small helpers: CyberGraphX, Picasso96, layers ---------------------- */
@@ -253,7 +253,7 @@ BOOL armgfx_start(struct ARMGfx *g, const struct HQState *st)
     msg_put(&m, AWA_DRAW, g->seq, 0);
     if (AARSendMessage(g->h, &m) != AAR_OK) return FALSE;
     g->pending = g->seq;
-    g->w = st->w; g->h = st->h;
+    g->fw = st->w; g->fh = st->h;
     return TRUE;
 }
 
@@ -263,7 +263,7 @@ static void copy_rect(struct ARMGfx *g, struct Window *win, int cx0, int cy0,
 {
     struct Layer *L = win->WLayer;
     struct AWClip *cr;
-    ULONG pitch = (ULONG)g->w * g->bpp;
+    ULONG pitch = (ULONG)g->fw * g->bpp;
     LONG ox = L->bounds.MinX + cx0, oy = L->bounds.MinY + cy0;
     LONG ax = ox + x, ay = oy + y, bx = ax + w - 1, by = ay + h - 1;
     if (bx > L->bounds.MaxX - win->BorderRight) bx = L->bounds.MaxX - win->BorderRight;
@@ -307,7 +307,7 @@ BOOL armgfx_finish(struct ARMGfx *g, struct Window *win, int cx0, int cy0)
     if (t >= 100) return FALSE;
     AARSharedAcquire(g->h, &g->map, 0, AWA_PIX_OFF);
     if (hd[AWA_H_STATUS] != 0) return FALSE;
-    if (g->w != win->GZZWidth && g->w != win->Width - win->BorderLeft - win->BorderRight) { /* resized meanwhile */ }
+
 
     n = hd[AWA_H_NRECTS];
     if (n > AWA_MAX_RECTS) n = AWA_MAX_RECTS;
