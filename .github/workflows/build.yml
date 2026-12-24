@@ -99,7 +99,7 @@ jobs:
 
       - name: Which AmiSSL headers
         run: |
-          m68k-amigaos-gcc -H -DAW_HAVE_AMISSL -idirafter /tmp/amissl/AmiSSL/Developer/include -Isrc -c src/tls.c -o /dev/null 2>&1 | grep -iE "amissl|openssl/ssl.h" | head -20 || true
+          m68k-amigaos-gcc -H -DAW_HAVE_AMISSL -I/tmp/amissl/AmiSSL/Developer/include -Isrc -c src/tls.c -o /dev/null 2>&1 | grep -iE "amissl|openssl/ssl.h" | head -20 || true
           find / -path /proc -prune -o -name "amissl*.h" -print 2>/dev/null | grep -v /tmp/amissl | head
 
       - name: Build and package

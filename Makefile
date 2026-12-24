@@ -102,7 +102,8 @@ AMISSL ?=
 ifneq ($(AMISSL),)
 ifneq ($(wildcard $(AMISSL)/include/openssl/ssl.h),)
 ifneq ($(filter $(TARGET),classic vampire emu68 os4),)
-  CFLAGS += -DAW_HAVE_AMISSL -idirafter $(AMISSL)/include
+  CFLAGS += -DAW_HAVE_AMISSL
+  AMISSL_INC = -I$(AMISSL)/include
 endif
 endif
 endif
@@ -124,6 +125,9 @@ $(EXE): $(OBJ)
 $(B)/MHITest: tools/mhitest.c src/mhi.c src/mhi.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/mhitest.c src/mhi.c
+
+# AmiSSL's own headers must win over the (older) ones in the toolchain
+$(B)/tls.o: CFLAGS += $(AMISSL_INC)
 
 $(B)/%.o: src/%.c src/*.h
 	@mkdir -p $(B)
