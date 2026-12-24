@@ -84,6 +84,11 @@ struct Player {
     struct Library      *mhi_base;   /* the MHI driver, while open */
     char                 mhi_path[256];
     ULONG                mhi_t0, mhi_t_open;     /* 1/50 s, for ps->mhi_times */
+    /* mhimdev's decoder, kept from track to track: a new one costs ~11 s
+       (dsp3210mpeg starts the DSP at its first buffer) */
+    APTR                 mhi_keep;
+    BYTE                 mhi_keep_sig;
+    UBYTE               *mhi_keep_bufs[8];
 };
 
 static ULONG ticks50(void)
@@ -703,6 +708,19 @@ static void mhi_failed(struct Player *pl, const char *what)
     ReleaseSemaphore(&pl->ps->lock);
 }
 
+/* lets go of a kept mhimdev decoder (another driver, another decoder, quit) */
+static void mhi_release(struct Player *pl)
+{
+    int i;
+    if (!pl->mhi_keep) return;
+    mhi_stop(pl->mhi_base, pl->mhi_keep);
+    Delay(3);
+    mhi_free_decoder(pl->mhi_base, pl->mhi_keep);
+    pl->mhi_keep = NULL;
+    FreeSignal(pl->mhi_keep_sig);
+    for (i = 0; i < 8; i++) { if (pl->mhi_keep_bufs[i]) FreeVec(pl->mhi_keep_bufs[i]); pl->mhi_keep_bufs[i] = NULL; }
+}
+
 /* opens the MHI driver chosen in the settings (kept open between tracks) */
 static BOOL want_mhi(struct Player *pl)
 {
@@ -711,10 +729,11 @@ static BOOL want_mhi(struct Player *pl)
     ObtainSemaphore(&pl->ps->lock);
     aw_strlcpy(path, pl->ps->mhi_driver, sizeof(path));
     ReleaseSemaphore(&pl->ps->lock);
-    if (pl->ps->decoder_pref != DEC_MHI || !path[0]) return FALSE;
+    if (pl->ps->decoder_pref != DEC_MHI || !path[0]) { mhi_release(pl); return FALSE; }
     pl->mhi_t0 = ticks50();
     pl->mhi_t_open = 0;
     if (pl->mhi_base && strcmp(path, pl->mhi_path) == 0) return TRUE;
+    mhi_release(pl);
     if (pl->mhi_base) { CloseLibrary(pl->mhi_base); pl->mhi_base = NULL; }
     /* a driver can take a while to start its hardware (mhimdev starts
        dsp3210mpeg.device and loads the DSP): say what we wait for */
@@ -791,10 +810,20 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
 
     *finished = 0;
     *failed = 0;
+    if (pl->mhi_keep) {
+        /* mhimdev's decoder from the last track: ready at once */
+        h = pl->mhi_keep;
+        sig = pl->mhi_keep_sig;
+        for (i = 0; i < MHI_NBUF; i++) { bufs[i] = pl->mhi_keep_bufs[i]; seq[i] = 0; sizes[i] = 0; }
+        pl->mhi_keep = NULL;
+        while (mhi_get_empty(b, h)) ;           /* anything left from before */
+        SetSignal(0, 1UL << sig);
+    } else {
     for (i = 0; i < MHI_NBUF; i++) { bufs[i] = AllocVec(MHI_BUFSZ, MEMF_PUBLIC); seq[i] = 0; sizes[i] = 0; }
     sig = AllocSignal(-1);
     for (i = 0; i < MHI_NBUF; i++) if (!bufs[i]) break;
-    if (sig >= 0 && i == MHI_NBUF) {
+    }
+    if (!h && sig >= 0 && i == MHI_NBUF) {
         int tries;
         mhi_failed(pl, ": getting a decoder...");
         notify(pl);
@@ -912,25 +941,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             if (c == PC_SEEK) {
                 if (pl->src.seekable && src_seek(&pl->src, pl->seek_pm) == 0) {
                     mhi_stop(b, h);                   /* the driver forgets every buffer */
-                    if (mdev) {
-                        /* mhimdev doesn't play again after MHIStop: start
-                           over with a new decoder */
-                        Delay(3);
-                        mhi_free_decoder(b, h);
-                        h = mhi_alloc_decoder(b, FindTask(NULL), 1UL << sig);
-                        if (!h) {
-                            mhi_failed(pl, " refused to go on after the seek");
-                            set_state(pl, PS_ERROR, "The MHI driver stopped after the seek");
-                            *failed = 1;
-                            result = PC_NONE;
-                            goto gone;
-                        }
-                        last_vol = -1;
-                        last_eq = -1;
-                        pl->mhi_t0 = ticks50();
-                        pl->mhi_t_open = 0;
-                        t_q1 = t_spec = 0;
-                    }
+                    while (mhi_get_empty(b, h)) ;     /* buffers from before the stop */
                     for (i = 0; i < MHI_NBUF; i++) seq[i] = 0;
                     queued = 0;
                     eof = 0;
@@ -954,7 +965,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             while ((e = mhi_get_empty(b, h)) != NULL) {
                 ULONG upto = 0;
                 for (i = 0; i < MHI_NBUF; i++) if (bufs[i] == e) upto = seq[i];
-                if (!upto) break;
+                if (!upto) continue;                /* one from before a stop */
                 for (i = 0; i < MHI_NBUF; i++)
                     if (seq[i] && seq[i] <= upto) { seq[i] = 0; queued--; done += sizes[i]; }
                 busy = 1;
@@ -1125,8 +1136,16 @@ out:
     /* a software interrupt the driver already caused may still run: give
        it a moment before the decoder's memory goes */
     Delay(3);
+    if (mdev && MHI_NBUF <= 8) {
+        /* keep it, with its buffers and signal, for the next track */
+        while (mhi_get_empty(b, h)) ;
+        pl->mhi_keep = h;
+        pl->mhi_keep_sig = sig;
+        for (i = 0; i < MHI_NBUF; i++) pl->mhi_keep_bufs[i] = bufs[i];
+        mp3spec_free(spec);
+        return result;
+    }
     mhi_free_decoder(b, h);
-gone:
     FreeSignal(sig);
     mp3spec_free(spec);
     for (i = 0; i < MHI_NBUF; i++) if (bufs[i]) FreeVec(bufs[i]);
@@ -1322,6 +1341,7 @@ static int play(struct Player *pl)
     pl->played_rate = 0;
     pl->rate = 0;
 
+    if (ps->decoder_pref != DEC_MHI) mhi_release(pl);
     if (ps->decoder_pref == DEC_MHI) {
         if (want_mhi(pl)) {
             int failed = 0;
@@ -1524,12 +1544,16 @@ static void player_entry(void)
             }
             if (c == PC_QUIT) break;
             if (c == PC_PLAY) pl->next_cmd = play(pl);
-            else if (c == PC_STOP) set_state(pl, PS_STOPPED, NULL);
+            else if (c == PC_STOP) {
+                /* another decoder chosen: give mhimdev's DSP back */
+                if (ps->decoder_pref != DEC_MHI) mhi_release(pl);
+                set_state(pl, PS_STOPPED, NULL);
+            }
         }
         ahi_stop(pl);
         ahi_close(pl);
         if (pl->ppc) ppcdec_close(pl->ppc);
-        if (pl->mhi_base) CloseLibrary(pl->mhi_base);
+        if (pl->mhi_base) { mhi_release(pl); CloseLibrary(pl->mhi_base); }
         if (ZZ9KBase) { CloseLibrary(ZZ9KBase); ZZ9KBase = NULL; }
         src_net_cleanup();
     }
