@@ -716,8 +716,9 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     }
     ReleaseSemaphore(&ps->lock);
 
-    /* MHI says volume 100 is 0 dB, but the Z3660/ZZ9000 drivers take 50 as
-       0 dB and 100 as +6 dB (which clips: static) */
+    /* MHI says volume 100 is 0 dB, but the Z3660 driver and older ZZ9000
+       ones take 50 as 0 dB and 100 as +6 dB (which clips: static). ZZ9000
+       drivers that report a volume control keep to MHI's scale. */
     {
         const char *nm = (const char *)(aw_uptr)mhi_query(b, MHIQ_DECODER_NAME);
         char both[200];
@@ -728,7 +729,8 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         strncat(both, ps->mhi_driver, sizeof(both) - strlen(both) - 1);
         for (k = 0; both[k]; k++) if (both[k] >= 'a' && both[k] <= 'z') both[k] -= 32;
         vol_full = 100;
-        if (strstr(both, "Z3660") || strstr(both, "ZZ9"))      /* Z3660, ZZ9000 (AX) */
+        if (strstr(both, "Z3660") ||
+            (strstr(both, "ZZ9") && mhi_query(b, MHIQ_VOLUME_CONTROL) != 1))      /* ZZ9000 (AX) */
             vol_full = 50;
     }
 
