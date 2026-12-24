@@ -16,6 +16,7 @@ struct Source {
     int   is_net;
     BPTR  fh;
     LONG  sock;
+    APTR  ssl;               /* https: the AmiSSL connection, else NULL */
 
     /* network ring buffer (audio bytes, metadata already removed) */
     UBYTE *ring;

@@ -56,6 +56,8 @@ static void aw_strlcpy(char *d, const char *s, long n) { strncpy(d, s, n - 1); d
 
 #define MAX_BODY  (1536L * 1024)
 
+int radio_https_ok;         /* AmiSSL is there: keep https:// stations too */
+
 /* ------------------------------------------------------------------ */
 /* JSON: just enough for radio-browser's array of station objects       */
 /* ------------------------------------------------------------------ */
@@ -228,6 +230,8 @@ int radio_parse(struct RadioResult *r, const char *body)
         keep = st.name[0] && (codec[0] == 0 || eq_i(codec, "MP3"));
         if (starts_i(url, "http://")) aw_strlcpy(st.url, url, sizeof(st.url));
         else if (starts_i(url2, "http://")) aw_strlcpy(st.url, url2, sizeof(st.url));
+        else if (radio_https_ok && starts_i(url, "https://")) aw_strlcpy(st.url, url, sizeof(st.url));
+        else if (radio_https_ok && starts_i(url2, "https://")) aw_strlcpy(st.url, url2, sizeof(st.url));
         else keep = 0;
         if (keep) {
             int i;

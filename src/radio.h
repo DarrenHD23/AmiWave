@@ -30,6 +30,9 @@ BOOL radio_search(int kind, const char *what, struct RadioResult *res, struct Ta
 BOOL radio_busy(void);
 void radio_stop(void);           /* stops a running search and waits */
 
+/* set when https:// stations can be played (AmiSSL is installed) */
+extern int radio_https_ok;
+
 /* the JSON reader (also used by the host test) */
 int radio_parse(struct RadioResult *r, const char *body);
 

@@ -33,6 +33,7 @@
 #include <string.h>
 
 #include "source.h"
+#include "tls.h"
 
 #ifdef __amigaos4__
 /* AmigaOS 4 replaced Seek() with 64-bit calls */
@@ -316,6 +317,7 @@ static int net_init(struct Source *s)
 
 void src_net_cleanup(void)
 {
+    tls_cleanup();          /* AmiSSL first: it uses our SocketBase */
     if (SocketBase) {
 #ifdef __amigaos4__
         if (ISocket) DropInterface((struct Interface *)ISocket);
@@ -354,26 +356,73 @@ struct Url {
     char host[128];
     char path[384];
     UWORD port;
+    int tls;                /* https:// */
 };
+
+/* ---- a connection: plain socket, or TLS over it ---- */
+
+/* >0 bytes, 0 closed, -1 nothing yet (try after waiting), -2 error */
+static LONG c_recv(LONG sock, APTR ssl, void *buf, LONG len)
+{
+    LONG n;
+    if (ssl) return tls_read(ssl, buf, len);
+    n = recv(sock, buf, len, 0);
+    if (n >= 0) return n;
+    return Errno() == AW_EWOULDBLOCK ? -1 : -2;
+}
+
+/* like sock_wait for reading, but TLS may already hold decrypted data */
+static int c_wait(LONG sock, APTR ssl, LONG seconds, ULONG sigmask)
+{
+    if (ssl && tls_pending(ssl) > 0) return 1;
+    return sock_wait(sock, 0, seconds, sigmask);
+}
+
+static void c_close(LONG sock, APTR ssl)
+{
+    if (ssl) tls_free(ssl);
+    CloseSocket(sock);
+}
+
+/* TLS handshake over a connected socket. The ssl, or NULL (error set;
+   *intr when a command interrupted it). */
+static APTR tls_start(struct Source *s, LONG sock, const char *host, ULONG sigmask, int *intr)
+{
+    APTR ssl;
+    int t;
+    *intr = 0;
+    if (!tls_init(s->error, sizeof(s->error))) return NULL;
+    ssl = tls_new(sock, host);
+    if (!ssl) { aw_strlcpy(s->error, "AmiSSL couldn't make a connection", sizeof(s->error)); return NULL; }
+    for (t = 0; t < 200; t++) {
+        int r = tls_handshake(ssl), w;
+        if (r == 1) return ssl;
+        if (r < 0) break;
+        w = sock_wait(sock, r == 2, CONNECT_TIMEOUT, sigmask);
+        if (w == SRC_INTR) { *intr = 1; tls_free(ssl); return NULL; }
+        if (w != 1) break;
+    }
+    tls_free(ssl);
+    aw_strlcpy(s->error, "Secure connection failed (https)", sizeof(s->error));
+    return NULL;
+}
 
 static int parse_url(const char *u, struct Url *url, char *err)
 {
     const char *p, *slash, *colon;
     int hl;
 
-    if (strnicmp_aw(u, "https://", 8) == 0) {
-        aw_strlcpy(err, "HTTPS streams are not supported - try http://", 128);
-        return 0;
-    }
-    if (strnicmp_aw(u, "http://", 7) != 0) {
+    url->tls = 0;
+    if (strnicmp_aw(u, "https://", 8) == 0) { url->tls = 1; p = u + 8; }
+    else if (strnicmp_aw(u, "http://", 7) == 0) p = u + 7;
+    else {
         aw_strlcpy(err, "Not an http:// address", 128);
         return 0;
     }
-    p = u + 7;
     slash = strchr(p, '/');
     if (!slash) slash = p + strlen(p);
     colon = memchr(p, ':', slash - p);
-    url->port = 80;
+    url->port = url->tls ? 443 : 80;
     hl = (colon ? colon : slash) - p;
     if (hl <= 0 || hl >= (int)sizeof(url->host)) {
         aw_strlcpy(err, "Bad address", 128);
@@ -440,10 +489,23 @@ static LONG tcp_connect(struct Source *s, struct Url *url, ULONG sigmask)
     return sock;
 }
 
-static int send_all(LONG sock, const char *buf, LONG len, ULONG sigmask)
+static int send_all(LONG sock, APTR ssl, const char *buf, LONG len, ULONG sigmask)
 {
     while (len > 0) {
-        LONG n = send(sock, (APTR)buf, len, 0);
+        LONG n;
+        if (ssl) {
+            n = tls_write(ssl, buf, len);
+            if (n == -1) {
+                int w = sock_wait(sock, 1, CONNECT_TIMEOUT, sigmask);
+                if (w != 1) return w == SRC_INTR ? SRC_INTR : SRC_ERR;
+                continue;
+            }
+            if (n < 0) return SRC_ERR;
+            buf += n;
+            len -= n;
+            continue;
+        }
+        n = send(sock, (APTR)buf, len, 0);
         if (n < 0) {
             if (Errno() == AW_EWOULDBLOCK) {
                 int w = sock_wait(sock, 1, CONNECT_TIMEOUT, sigmask);
@@ -576,10 +638,10 @@ static LONG pump(struct Source *s)
     for (;;) {
         LONG room = s->rsize - s->rcount, n;
         if (room < 4096 + 16) break;    /* leave room for one chunk */
-        n = recv(s->sock, tmp, sizeof(tmp), 0);
+        n = c_recv(s->sock, s->ssl, tmp, sizeof(tmp));
         if (n == 0) { s->eof = 1; return total ? total : SRC_EOF; }
         if (n < 0) {
-            if (Errno() == AW_EWOULDBLOCK) break;
+            if (n == -1) break;
             if (total) break;
             aw_strlcpy(s->error, "Connection lost", sizeof(s->error));
             return SRC_ERR;
@@ -660,10 +722,20 @@ static int net_open(struct Source *s, const char *location, ULONG sigmask)
         LONG sock, got = 0, hdrlen = 0, status;
         char *hend = NULL;
         int want_list;
+        APTR ssl = NULL;
 
         if (!parse_url(cur, &url, s->error)) break;
         sock = tcp_connect(s, &url, sigmask);
         if (sock < 0) { result = sock; break; }
+        if (url.tls) {
+            int intr;
+            ssl = tls_start(s, sock, url.host, sigmask, &intr);
+            if (!ssl) {
+                CloseSocket(sock);
+                result = intr ? SRC_INTR : SRC_ERR;
+                break;
+            }
+        }
 
         strcpy(req, "GET ");
         strncat(req, url.path, 400);
@@ -671,24 +743,24 @@ static int net_open(struct Source *s, const char *location, ULONG sigmask)
         strcat(req, url.host);
         strcat(req, "\r\nUser-Agent: AmiWave/" AW_VERSION " (AmigaOS)\r\n"
                     "Accept: */*\r\nIcy-MetaData: 1\r\nConnection: close\r\n\r\n");
-        if ((result = send_all(sock, req, strlen(req), sigmask)) != 1) {
+        if ((result = send_all(sock, ssl, req, strlen(req), sigmask)) != 1) {
             if (result != SRC_INTR) aw_strlcpy(s->error, "Can't send request", sizeof(s->error));
-            CloseSocket(sock);
+            c_close(sock, ssl);
             break;
         }
 
         /* read the response headers */
         for (;;) {
             LONG n;
-            int w = sock_wait(sock, 0, READ_TIMEOUT, sigmask);
+            int w = c_wait(sock, ssl, READ_TIMEOUT, sigmask);
             if (w != 1) {
                 result = (w == SRC_INTR) ? SRC_INTR : SRC_ERR;
                 if (w == 0) aw_strlcpy(s->error, "Server did not answer", sizeof(s->error));
                 break;
             }
-            n = recv(sock, buf + got, 8192 - got, 0);
+            n = c_recv(sock, ssl, buf + got, 8192 - got);
             if (n <= 0) {
-                if (n < 0 && Errno() == AW_EWOULDBLOCK) continue;
+                if (n == -1) continue;
                 break;
             }
             got += n;
@@ -700,7 +772,7 @@ static int net_open(struct Source *s, const char *location, ULONG sigmask)
             if (got >= 8192) break;
         }
         if (!hdrlen) {
-            CloseSocket(sock);
+            c_close(sock, ssl);
             if (result != SRC_INTR) {
                 if (!s->error[0]) aw_strlcpy(s->error, "Bad answer from server", sizeof(s->error));
                 result = SRC_ERR;
@@ -716,13 +788,13 @@ static int net_open(struct Source *s, const char *location, ULONG sigmask)
 
         if (status >= 300 && status < 400) {
             header_value(value, sizeof(value), buf, "Location");
-            CloseSocket(sock);
+            c_close(sock, ssl);
             if (!value[0]) { aw_strlcpy(s->error, "Bad redirect", sizeof(s->error)); break; }
             if (value[0] == '/') {          /* relative redirect */
                 char tmp[AW_URL];
-                strcpy(tmp, "http://");
+                strcpy(tmp, url.tls ? "https://" : "http://");
                 strcat(tmp, url.host);
-                if (url.port != 80) {
+                if (url.port != (url.tls ? 443 : 80)) {
                     char pb[8];
                     int pv = url.port, k = 6;
                     pb[7] = 0;
@@ -737,7 +809,7 @@ static int net_open(struct Source *s, const char *location, ULONG sigmask)
             continue;
         }
         if (status != 200) {
-            CloseSocket(sock);
+            c_close(sock, ssl);
             aw_strlcpy(s->error, "Server error ", sizeof(s->error));
             {
                 char num[8];
@@ -758,15 +830,15 @@ static int net_open(struct Source *s, const char *location, ULONG sigmask)
             for (;;) {
                 int w;
                 if (got >= 8192) break;
-                w = sock_wait(sock, 0, READ_TIMEOUT, sigmask);
+                w = c_wait(sock, ssl, READ_TIMEOUT, sigmask);
                 if (w != 1) break;
-                n = recv(sock, buf + got, 8192 - got, 0);
+                n = c_recv(sock, ssl, buf + got, 8192 - got);
                 if (n == 0) break;
-                if (n < 0) { if (Errno() == AW_EWOULDBLOCK) continue; break; }
+                if (n < 0) { if (n == -1) continue; break; }
                 got += n;
             }
             buf[got] = 0;
-            CloseSocket(sock);
+            c_close(sock, ssl);
             if (!playlist_first_url(buf + hdrlen, cur, sizeof(cur))) {
                 aw_strlcpy(s->error, "Playlist has no stream address", sizeof(s->error));
                 break;
@@ -775,7 +847,7 @@ static int net_open(struct Source *s, const char *location, ULONG sigmask)
         }
         if (stristr_aw(value, "aac") || stristr_aw(value, "ogg") || stristr_aw(value, "opus") ||
             stristr_aw(value, "flac")) {
-            CloseSocket(sock);
+            c_close(sock, ssl);
             aw_strlcpy(s->error, "Stream is not MP3 (", sizeof(s->error));
             value[60] = 0;
             strcat(s->error, value);
@@ -801,12 +873,13 @@ static int net_open(struct Source *s, const char *location, ULONG sigmask)
 
         s->ring = AllocVec(RING_SIZE, MEMF_ANY);
         if (!s->ring) {
-            CloseSocket(sock);
+            c_close(sock, ssl);
             aw_strlcpy(s->error, "Out of memory", sizeof(s->error));
             break;
         }
         s->rsize = RING_SIZE;
         s->sock = sock;
+        s->ssl = ssl;
         if (got > hdrlen) feed_raw(s, (UBYTE *)buf + hdrlen, got - hdrlen);
         result = 0;
         break;
@@ -865,7 +938,7 @@ LONG src_read(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask)
         if (r == SRC_ERR && s->rcount == 0) return SRC_ERR;
         if (s->rcount > 0) return ring_get(s, buf, len);
         if (s->eof) return SRC_EOF;
-        r = sock_wait(s->sock, 0, READ_TIMEOUT, sigmask);
+        r = c_wait(s->sock, s->ssl, READ_TIMEOUT, sigmask);
         if (r == SRC_INTR) return SRC_INTR;
         if (r == 0) {
             aw_strlcpy(s->error, "Stream timed out", sizeof(s->error));
@@ -883,7 +956,7 @@ LONG src_prefill(struct Source *s, ULONG sigmask)
     LONG r;
     if (!s->is_net) return 0;
     if (s->eof) return SRC_EOF;
-    r = sock_wait(s->sock, 0, 1, sigmask);
+    r = c_wait(s->sock, s->ssl, 1, sigmask);
     if (r == SRC_INTR) return SRC_INTR;
     if (r < 0) return SRC_ERR;
     r = pump(s);
@@ -899,7 +972,8 @@ LONG src_buffered(struct Source *s)
 void src_close(struct Source *s)
 {
     if (s->fh) { Close(s->fh); s->fh = 0; }
-    if (s->sock >= 0 && SocketBase) { CloseSocket(s->sock); }
+    if (s->sock >= 0 && SocketBase) c_close(s->sock, s->ssl);
+    s->ssl = NULL;
     s->sock = -1;
     if (s->ring) { FreeVec(s->ring); s->ring = NULL; }
 }

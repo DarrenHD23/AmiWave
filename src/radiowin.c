@@ -206,6 +206,13 @@ BOOL radiowin_open(void)
     }
     if (sig < 0) sig = AllocSignal(-1);
     if (sig < 0) return FALSE;
+#ifdef AW_HAVE_AMISSL
+    {   /* list https:// stations too when AmiSSL is installed */
+        struct Library *m = OpenLibrary((STRPTR)"amisslmaster.library", 5);
+        radio_https_ok = m != NULL;
+        if (m) CloseLibrary(m);
+    }
+#endif
     if (!shown) shown = AllocVec(sizeof(struct RadioResult), MEMF_PUBLIC | MEMF_CLEAR);
     if (!incoming) incoming = AllocVec(sizeof(struct RadioResult), MEMF_PUBLIC | MEMF_CLEAR);
     if (!nodes) nodes = AllocVec(sizeof(struct Node) * RADIO_MAX, MEMF_PUBLIC | MEMF_CLEAR);

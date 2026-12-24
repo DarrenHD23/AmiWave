@@ -94,9 +94,12 @@ jobs:
             echo "could not download the CyberGraphX devkit - skipping"
           fi
 
+      - name: AmiSSL SDK (https)
+        run: sh tools/getamissl.sh /tmp/amissl
+
       - name: Build and package
         run: |
-          make -j2 TARGET=classic dist
+          make -j2 TARGET=classic AMISSL=/tmp/amissl/AmiSSL/Developer dist
           # The 68060 traps on 64-bit MULx.L / DIVx.L (register pair operands).
           # Show which multiply / divide forms each build of the renderer uses.
           for t in "-m68020-60" "-m68020-60 -mtune=68030" "-m68020" "-m68060" "-mcpu=68060" "-m68040"; do
@@ -146,9 +149,12 @@ jobs:
             x86_64-aros-gcc -v 2>&1 | tail -3
             echo | x86_64-aros-gcc -E -v - 2>&1 | sed -n '/search starts/,/End of/p'
           fi
+      - name: AmiSSL SDK (https)
+        if: matrix.target != 'morphos' && matrix.target != 'aros'
+        run: sh tools/getamissl.sh /tmp/amissl
       - name: Build and package
         run: |
-          make -j2 TARGET=${{ matrix.target }} dist
+          make -j2 TARGET=${{ matrix.target }} AMISSL=/tmp/amissl/AmiSSL/Developer dist
           ls -la build/${{ matrix.target }}/AmiWave AmiWave-${{ matrix.target }}.*
       - uses: actions/upload-artifact@v4
         with:
