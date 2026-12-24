@@ -1695,6 +1695,11 @@ void app_playlist_changed(void)
     render();
 }
 
+void app_favs_changed(void)
+{
+    render();               /* the star */
+}
+
 static void play_pause(void)
 {
     switch (disp_state) {
@@ -1737,6 +1742,7 @@ static void toggle_fav(void)
         pl_add(&app.favs, it->location, it->name);
     }
     pl_save(&app.favs, FAVS_FILE);
+    radiowin_favs_changed();
 }
 
 static void set_volume(int v)
@@ -1979,7 +1985,7 @@ static void set_mode(int m)
 /* ------------------------------------------------------------------ */
 
 enum {
-    MI_ABOUT = 1, MI_PLAYLIST, MI_ADDFILES, MI_QUIT,
+    MI_ABOUT = 1, MI_PLAYLIST, MI_RADIO, MI_ADDFILES, MI_QUIT,
     MI_PLAYPAUSE, MI_STOP, MI_NEXT, MI_PREV, MI_FAV, MI_VOLUP, MI_VOLDOWN,
     MI_DEC_AUTO, MI_DEC_68K, MI_DEC_PPC, MI_DEC_MHI, MI_MHI_DRIVER,
     MI_DSPVIS,
@@ -1997,6 +2003,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"About AmiWave...",   (STRPTR)"?", 0, 0, (APTR)MI_ABOUT },
     {  NM_ITEM, NM_BARLABEL,                      0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Playlist...",        (STRPTR)"P", 0, 0, (APTR)MI_PLAYLIST },
+    {  NM_ITEM, (STRPTR)"Radio stations...",  (STRPTR)"R", 0, 0, (APTR)MI_RADIO },
     {  NM_ITEM, (STRPTR)"Add files...",       (STRPTR)"O", 0, 0, (APTR)MI_ADDFILES },
     {  NM_ITEM, NM_BARLABEL,                      0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"Quit",               (STRPTR)"Q", 0, 0, (APTR)MI_QUIT },
@@ -2185,6 +2192,7 @@ static void menu_pick(UWORD code)
         switch ((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it)) {
         case MI_ABOUT:      about(); break;
         case MI_PLAYLIST:   if (app.plwin) plwin_close(); else plwin_open(); break;
+        case MI_RADIO:      radiowin_open(); break;
         case MI_ADDFILES:   plwin_open(); plwin_add_files(); break;
         case MI_QUIT:       quit = TRUE; break;
         case MI_PLAYPAUSE:  play_pause(); break;
@@ -2366,6 +2374,7 @@ static void handle_window(void)
             case 'b': case 'B': next_track(-1); break;
             case 's': case 'S': app_stop(); break;
             case 'p': case 'P': case 'l': case 'L': press(B_LIST); break;
+            case 'r': case 'R': radiowin_open(); break;
             case 'm': case 'M': press(B_MODE); break;
             case 't': case 'T': press(B_THEME); break;
             case 'f': case 'F': toggle_fav(); break;
@@ -2689,7 +2698,8 @@ int main(int argc, char **argv)
         ULONG winsig = 1UL << app.win->UserPort->mp_SigBit;
         ULONG timsig = 1UL << timerport->mp_SigBit;
         ULONG plsig = plwin_sigmask();
-        ULONG sigs = Wait(winsig | timsig | plsig | app.ps.gui_sigmask | SIGBREAKF_CTRL_C);
+        ULONG rsig = radiowin_sigmask();
+        ULONG sigs = Wait(winsig | timsig | plsig | rsig | app.ps.gui_sigmask | SIGBREAKF_CTRL_C);
 
         if (sigs & SIGBREAKF_CTRL_C) quit = TRUE;
         if (sigs & app.ps.gui_sigmask) status_changed();
@@ -2697,6 +2707,7 @@ int main(int argc, char **argv)
         if (reopen_pending) reopen_main_window();
         if (quit) break;
         if (plsig && (sigs & plsig)) plwin_handle();
+        if (rsig && (sigs & rsig)) radiowin_handle(sigs);
         if (sigs & timsig) {
             if (CheckIO((struct IORequest *)timereq)) {
                 WaitIO((struct IORequest *)timereq);
@@ -2732,6 +2743,7 @@ out:
     if (app.ps.player_task) player_quit(&app.ps);
     plwin_close();
     plwin_cleanup();
+    radiowin_cleanup();
     if (timereq) {
         if (timer_pending) {
             AbortIO((struct IORequest *)timereq);

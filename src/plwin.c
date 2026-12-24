@@ -24,7 +24,7 @@
 #include "app.h"
 
 enum { G_LIST = 1, G_URL, G_ADDURL, G_ADDFILES, G_REMOVE, G_CLEAR, G_PLAY,
-       G_LOAD, G_SAVE, G_FAVS, G_UP, G_DOWN };
+       G_LOAD, G_SAVE, G_FAVS, G_UP, G_DOWN, G_RADIO };
 
 static APTR vi;
 static struct Gadget *glist, *g_list, *g_url;
@@ -165,6 +165,14 @@ BOOL plwin_open(void)
     ng.ng_LeftEdge += bw + gap;
     ng.ng_GadgetText = (UBYTE *)"Clear";
     ng.ng_GadgetID = G_CLEAR;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+
+    /* row 3 */
+    ng.ng_TopEdge += bh + gap;
+    ng.ng_LeftEdge = x0;
+    ng.ng_Width = iw - 12;
+    ng.ng_GadgetText = (UBYTE *)"Find radio stations...";
+    ng.ng_GadgetID = G_RADIO;
     g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
 
     if (!g) {
@@ -393,6 +401,7 @@ void plwin_handle(void)
                 break;
             case G_ADDURL:   add_url(); break;
             case G_ADDFILES: plwin_add_files(); break;
+            case G_RADIO:    radiowin_open(); break;
             case G_REMOVE:   remove_selected(); break;
             case G_UP:       move_selected(-1); break;
             case G_DOWN:     move_selected(1); break;

@@ -32,6 +32,7 @@ struct App {
     struct Screen *scr;
     struct Window *win;       /* main window */
     struct Window *plwin;     /* playlist window, NULL when closed */
+    struct Window *radiowin;  /* radio station window, NULL when closed */
 };
 
 extern struct App app;
@@ -44,6 +45,7 @@ extern struct App app;
 void app_play(LONG index);
 void app_stop(void);
 void app_playlist_changed(void);   /* redraw / fix cur after edits */
+void app_favs_changed(void);       /* the favourites changed elsewhere */
 
 /* plwin.c */
 BOOL  plwin_open(void);
@@ -53,5 +55,13 @@ ULONG plwin_sigmask(void);
 void  plwin_update(void);          /* list or current item changed */
 void  plwin_cleanup(void);         /* free the file requester etc. */
 void  plwin_add_files(void);       /* file requester, adds to the playlist */
+
+/* radiowin.c */
+BOOL  radiowin_open(void);
+void  radiowin_close(void);
+void  radiowin_handle(ULONG sigs);  /* its window or its search finished */
+ULONG radiowin_sigmask(void);
+void  radiowin_favs_changed(void);
+void  radiowin_cleanup(void);       /* stops a search, frees everything */
 
 #endif
