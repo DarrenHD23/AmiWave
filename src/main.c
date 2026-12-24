@@ -173,7 +173,7 @@ static BOOL hq_active;
 static uint32_t *hq_fb;
 static int hq_force_full = 1;   /* next HQ frame: redraw the whole window */
 static struct PPCGfx *ppc_gfx;  /* smooth drawing on the PowerPC, when open */
-static struct AWMeter *meter;   /* for DSPMeter and ARMMeter */
+static struct AWMeter *meter;   /* for DSPMonitor and ARMMonitor */
 static struct ARMGfx *arm_gfx;  /* smooth drawing on the ZZ9000's ARM, when open */
 static BOOL arm_failed, arm_scr_ok;
 static struct Window *arm_win;
@@ -1677,7 +1677,7 @@ static void update_vis_levels(void)
                 static long lg8[VIS_MAX_BARS];
                 static ULONG last_measure;
                 int r;
-                /* now and then, time one DSP frame for DSPMeter */
+                /* now and then, time one DSP frame for DSPMonitor */
                 if (meter && (!meter->dsp_us_per_frame || tick_count - last_measure > 25 * 30)) {
                     ULONG us;
                     eclock();
@@ -2798,7 +2798,7 @@ int main(int argc, char **argv)
 
     if (newargs > 0) app_play(first_new);
 
-    /* numbers for DSPMeter and ARMMeter */
+    /* numbers for DSPMonitor and ARMMonitor */
     meter = AllocVec(sizeof(*meter), MEMF_PUBLIC | MEMF_CLEAR);
     if (meter) {
         InitSemaphore(&meter->sem);

@@ -134,10 +134,10 @@ $(EXE): $(OBJ)
 	$(CC) $(LDFLAGS) -o $@ $(OBJ) $(LIBS)
 
 # the load meters (classic builds)
-$(B)/DSPMeter: tools/meter.c src/meter.h
+$(B)/DSPMonitor: tools/meter.c src/meter.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(LDFLAGS) -DMETER_DSP -o $@ tools/meter.c
-$(B)/ARMMeter: tools/meter.c src/meter.h
+$(B)/ARMMonitor: tools/meter.c src/meter.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(AAR_INC) $(LDFLAGS) -DMETER_ARM -o $@ tools/meter.c
 
@@ -170,8 +170,8 @@ dist: $(EXE)
 	cp $(EXE) $(DIST)/AmiWave/AmiWave
 	if [ "$(TARGET)" = classic ]; then \
 	  $(MAKE) TARGET=$(TARGET) $(B)/MHITest && cp $(B)/MHITest $(DIST)/AmiWave/ || echo "note: MHITest not built"; \
-	  $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/DSPMeter && cp $(B)/DSPMeter $(DIST)/AmiWave/ || echo "note: DSPMeter not built"; \
-	  if [ -n "$(AAR_INC)" ]; then $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/ARMMeter && cp $(B)/ARMMeter $(DIST)/AmiWave/ || echo "note: ARMMeter not built"; fi; \
+	  $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/DSPMonitor && cp $(B)/DSPMonitor $(DIST)/AmiWave/ || echo "note: DSPMonitor not built"; \
+	  if [ -n "$(AAR_INC)" ]; then $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/ARMMonitor && cp $(B)/ARMMonitor $(DIST)/AmiWave/ || echo "note: ARMMonitor not built"; fi; \
 	  cp AmiWave.ppc $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.ppc not built (make ppc)"; \
 	  cp AmiWave.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.dsp not built (dsp/build.sh)"; \
 	  cp AmiWave.arm $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.arm not built (arm/Makefile)"; \

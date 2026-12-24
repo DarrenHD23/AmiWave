@@ -1,5 +1,5 @@
 /*
- * AmiWave - numbers for the DSPMeter and ARMMeter tools, published under a
+ * AmiWave - numbers for the DSPMonitor and ARMMonitor tools, published under a
  * public semaphore while AmiWave runs. Readers: Forbid(), FindSemaphore(),
  * read, Permit() - or ObtainSemaphoreShared on it.
  */

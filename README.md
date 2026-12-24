@@ -108,16 +108,17 @@ zz9000-drivers):
   ZZ9000 drivers package is installed: AmiWave uses whatever AmiSSL 5 is
   installed, so nothing else is needed.
 
-## Meters
+## Monitors
 
 Two small IdleWOS-style windows come with the classic archive; start them
 from Workbench or a Shell, close the window to quit:
 
-- **DSPMeter**: how busy AmiWave keeps the AA3000+'s DSP3210 with the DSP
+- **DSPMonitor** (window "DSP Monitor"): how busy AmiWave keeps the AA3000+'s DSP3210 with the DSP
   visualiser (AmiWave times one DSP frame now and then and counts the
   frames). The DSP driver can't report load, so when another program has the
-  DSP the bar shows hatched with "In use by another program".
-- **ARMMeter**: the load of the ZZ9000's app core, from the CPU time
+  DSP the bar shows hatched: "Decoding MP3 (dsp3210mpeg)" or "In use by
+  another program".
+- **ARMMonitor** (window "ARM Monitor"): the load of the ZZ9000's app core, from the CPU time
   `aar.library` reports for every ARM app on the card (AmiWave's renderer
   included).
 

@@ -1,10 +1,10 @@
 /*
- * DSPMeter / ARMMeter - small load meters in the spirit of IdleWOS.
+ * DSP Monitor / ARM Monitor - small load meters in the spirit of IdleWOS.
  *
- *   DSPMeter: the AA3000+'s DSP3210. How busy AmiWave keeps it (AmiWave
+ *   DSPMonitor: the AA3000+'s DSP3210. How busy AmiWave keeps it (AmiWave
  *             publishes the frames it hands the DSP and how long one takes);
  *             "in use" when another program has the DSP.
- *   ARMMeter: the ZZ9000's app core (BlitterStudio firmware 3): the CPU time
+ *   ARMMonitor: the ZZ9000's app core (BlitterStudio firmware 3): the CPU time
  *             of every ARM app on the card, from aar.library.
  *
  * Built twice from this file: -DMETER_DSP or -DMETER_ARM.
@@ -30,12 +30,14 @@
 #include <libraries/aar_zz9000.h>
 struct Library *AARBase;
 static aar_client_ext_zz9000 *ext;
-#define TITLE "ARMMeter"
+#define TITLE "ARM Monitor"
+#define VERNAME "ARMMonitor"
 #else
-#define TITLE "DSPMeter"
+#define TITLE "DSP Monitor"
+#define VERNAME "DSPMonitor"
 #endif
 
-static const char version[] = "$VER: " TITLE " 1.0 (23.12.2026) part of AmiWave";
+static const char version[] = "$VER: " VERNAME " 1.0 (23.12.2026) part of AmiWave";
 
 #define HIST 120
 static UBYTE hist[HIST];
