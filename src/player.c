@@ -867,15 +867,24 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         }
 
         if (!started && queued > 0 && (queued >= MHI_NBUF / 2 || eof)) {
-            char o[12], d[12], q[12];
+            char o[12], d[12], q[12], p[12];
+            ULONG tq = ticks50(), tp;
+            BYTE pri;
             clock_run = 0;
+            /* a driver may work for a long time in MHIPlay (mhimdev starts
+               the DSP there); below the GUI's priority that doesn't stop
+               AmiWave's window, as long as the driver lets others run */
+            pri = SetTaskPri(FindTask(NULL), -1);
             mhi_play(b, h);
+            SetTaskPri(FindTask(NULL), pri);
+            tp = ticks50();
             /* how long each step took, for Show timings */
             tsec(o, pl->mhi_t_open & 0xffff);
             tsec(d, pl->mhi_t_open >> 16);
-            tsec(q, ticks50() - pl->mhi_t0);
+            tsec(q, tq - pl->mhi_t0 - (pl->mhi_t_open & 0xffff) - (pl->mhi_t_open >> 16));
+            tsec(p, tp - tq);
             ObtainSemaphore(&ps->lock);
-            sprintf(ps->mhi_times, "open %s dec %s play %s s", o, d, q);
+            sprintf(ps->mhi_times, "open %s dec %s queue %s play %s s", o, d, q, p);
             ReleaseSemaphore(&ps->lock);
             set_state(pl, PS_PLAYING, NULL);
             started = 1;
