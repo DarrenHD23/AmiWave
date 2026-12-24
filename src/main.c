@@ -44,6 +44,7 @@
 #include "dspvis.h"
 #include "ppcdecoder.h"
 #include "armgfx.h"
+#include "meter.h"
 #include "mhi.h"
 #include "hqrender.h"
 #include "viz.h"
@@ -172,6 +173,7 @@ static BOOL hq_active;
 static uint32_t *hq_fb;
 static int hq_force_full = 1;   /* next HQ frame: redraw the whole window */
 static struct PPCGfx *ppc_gfx;  /* smooth drawing on the PowerPC, when open */
+static struct AWMeter *meter;   /* for DSPMeter and ARMMeter */
 static struct ARMGfx *arm_gfx;  /* smooth drawing on the ZZ9000's ARM, when open */
 static BOOL arm_failed, arm_scr_ok;
 static struct Window *arm_win;
@@ -1390,6 +1392,7 @@ static void arm_collect(void)
     if (!armgfx_busy(arm_gfx)) return;
     t0 = eclock();
     if (!armgfx_finish(arm_gfx, app.win, CX0, CY0)) { arm_stop("the card stopped answering"); return; }
+    if (meter) meter->arm_frames++;
     t_acc_draw += eclock() - t0;
     t_frames++;
 }
@@ -1672,7 +1675,17 @@ static void update_vis_levels(void)
             for (i = 0; i < VIS_SAMPLES; i++) vis_window[i] = ps->vis[idx][off + i];
             if (dspvis_active()) {
                 static long lg8[VIS_MAX_BARS];
-                int r = dspvis_frame(vis_window, vis.edge, vis.nbars, lg8);
+                static ULONG last_measure;
+                int r;
+                /* now and then, time one DSP frame for DSPMeter */
+                if (meter && (!meter->dsp_us_per_frame || tick_count - last_measure > 25 * 30)) {
+                    ULONG us;
+                    eclock();
+                    us = dspvis_measure(vis_window, vis.edge, vis.nbars, eclock, eclock_freq);
+                    if (us) meter->dsp_us_per_frame = us;
+                    last_measure = tick_count;
+                }
+                r = dspvis_frame(vis_window, vis.edge, vis.nbars, lg8);
                 if (r > 0) {
                     vis_update_levels(&vis, lg8);
                     dsp_results++;
@@ -2772,6 +2785,15 @@ int main(int argc, char **argv)
 
     if (newargs > 0) app_play(first_new);
 
+    /* numbers for DSPMeter and ARMMeter */
+    meter = AllocVec(sizeof(*meter), MEMF_PUBLIC | MEMF_CLEAR);
+    if (meter) {
+        InitSemaphore(&meter->sem);
+        meter->sem.ss_Link.ln_Name = (char *)AW_METER_NAME;
+        meter->version = AW_METER_VERSION;
+        AddSemaphore(&meter->sem);
+    }
+
     start_timer();
     rc = 0;
 
@@ -2795,6 +2817,11 @@ int main(int argc, char **argv)
                 timer_pending = FALSE;
                 tick_count++;
                 timing_roll();
+                if (meter) {
+                    meter->dsp_active = dspvis_active();
+                    meter->dsp_frames = dspvis_done_frames;
+                    meter->arm_active = arm_gfx && app.armgfx && arm_scr_ok;
+                }
                 ppc_collect();          /* the frame the PPC drew since the last tick */
                 arm_collect();
                 /* nothing playing: after 3 seconds (everything has fallen)
@@ -2818,6 +2845,13 @@ int main(int argc, char **argv)
     }
 
 out:
+    if (meter) {
+        RemSemaphore(&meter->sem);
+        ObtainSemaphore(&meter->sem);       /* anyone still reading is done */
+        ReleaseSemaphore(&meter->sem);
+        FreeVec(meter);
+        meter = NULL;
+    }
     dspvis_close();
 #ifdef __mc68000__
     if (aw_layers) CloseLibrary(aw_layers);

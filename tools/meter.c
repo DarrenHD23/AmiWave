@@ -1,0 +1,238 @@
+/*
+ * DSPMeter / ARMMeter - small load meters in the spirit of IdleWOS.
+ *
+ *   DSPMeter: the AA3000+'s DSP3210. How busy AmiWave keeps it (AmiWave
+ *             publishes the frames it hands the DSP and how long one takes);
+ *             "in use" when another program has the DSP.
+ *   ARMMeter: the ZZ9000's app core (BlitterStudio firmware 3): the CPU time
+ *             of every ARM app on the card, from aar.library.
+ *
+ * Built twice from this file: -DMETER_DSP or -DMETER_ARM.
+ * Start from Workbench or a Shell; close the window to quit.
+ */
+#include <exec/types.h>
+#include <exec/memory.h>
+#include <exec/execbase.h>
+#include <dos/dos.h>
+#include <intuition/intuition.h>
+#include <intuition/screens.h>
+#include <graphics/gfxmacros.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <proto/intuition.h>
+#include <proto/graphics.h>
+#include <string.h>
+#include <stdio.h>
+#include "meter.h"
+
+#ifdef METER_ARM
+#include <proto/aar.h>
+#include <libraries/aar_zz9000.h>
+struct Library *AARBase;
+static aar_client_ext_zz9000 *ext;
+#define TITLE "ARMMeter"
+#else
+#define TITLE "DSPMeter"
+#endif
+
+static const char version[] = "$VER: " TITLE " 1.0 (23.12.2026) part of AmiWave";
+
+#define HIST 120
+static UBYTE hist[HIST];
+static int hpos;
+
+static ULONG now_ms(void)
+{
+    struct DateStamp ds;
+    DateStamp(&ds);
+    return (ULONG)ds.ds_Minute * 60000UL + (ULONG)ds.ds_Tick * 20UL;   /* wraps daily: fine for deltas */
+}
+
+/* ---- what to show: pct 0..100, or -1 for "busy, unknown"; text ---- */
+
+#ifdef METER_DSP
+static ULONG last_frames, last_ms;
+static int measure(char *text)
+{
+    struct Device *dev;
+    struct AWMeter *m;
+    ULONG opens = 0, active = 0, frames = 0, us = 0, ms = now_ms(), dt;
+    int pct = 0;
+
+    Forbid();
+    dev = (struct Device *)FindName(&SysBase->DeviceList, (STRPTR)"dsp3210.device");
+    if (dev) opens = dev->dd_Library.lib_OpenCnt;
+    m = (struct AWMeter *)FindSemaphore((STRPTR)AW_METER_NAME);
+    if (m && m->version >= 1) { active = m->dsp_active; frames = m->dsp_frames; us = m->dsp_us_per_frame; }
+    Permit();
+
+    dt = ms - last_ms;
+    if (!dev) { strcpy(text, "No DSP3210 driver"); pct = 0; }
+    else if (active) {
+        ULONG f = frames - last_frames;
+        if (dt && us) pct = (int)((unsigned long long)f * us / 10UL / dt);
+        if (pct > 100) pct = 100;
+        if (us) sprintf(text, "AmiWave %d%%  (%lu us/frame)", pct, (unsigned long)us);
+        else sprintf(text, "AmiWave: measuring...");
+    } else if (opens) { strcpy(text, "In use by another program"); pct = -1; }
+    else strcpy(text, "Idle");
+    last_frames = frames;
+    last_ms = ms;
+    return pct;
+}
+#endif
+
+#ifdef METER_ARM
+static ULONG last_cpu, last_ms;
+static int first = 1;
+static int measure(char *text)
+{
+    AARZZ9000List info;
+    ULONG cursor = 0, cpu = 0, ms = now_ms(), dt, apps = 0, aw = 0, best = 0;
+    char top[24] = "";
+    int pct = 0;
+
+    if (!ext || !ext->list) { strcpy(text, "No ZZ9000 app runtime"); return 0; }
+    for (;;) {
+        memset(&info, 0, sizeof(info));
+        info.size = sizeof(info);
+        if (ext->list(cursor, &info) != 1) break;
+        cpu += info.cpu_ms;
+        apps++;
+        if (!strcmp((char *)info.name, "AmiWave")) aw = 1;
+        if (info.cpu_ms >= best) { best = info.cpu_ms; strncpy(top, (char *)info.name, 20); top[20] = 0; }
+        cursor = info.index + 1;
+        if (apps > 64) break;
+    }
+    dt = ms - last_ms;
+    if (!first && dt && cpu >= last_cpu) pct = (int)((cpu - last_cpu) * 100UL / dt);
+    if (pct > 100) pct = 100;
+    first = 0;
+    last_cpu = cpu;
+    last_ms = ms;
+    if (!apps) strcpy(text, "No ARM apps running");
+    else sprintf(text, "%d%%  %lu app%s%s%s", pct, (unsigned long)apps, apps == 1 ? "" : "s",
+                 aw ? "  (AmiWave)" : top[0] ? "  " : "", aw ? "" : top);
+    return pct;
+}
+#endif
+
+/* ---- drawing ---------------------------------------------------------- */
+
+static void bevel(struct RastPort *rp, UWORD *pens, int x0, int y0, int x1, int y1, int in)
+{
+    SetAPen(rp, pens[in ? SHADOWPEN : SHINEPEN]);
+    Move(rp, x0, y1); Draw(rp, x0, y0); Draw(rp, x1, y0);
+    SetAPen(rp, pens[in ? SHINEPEN : SHADOWPEN]);
+    Move(rp, x1, y0 + 1); Draw(rp, x1, y1); Draw(rp, x0 + 1, y1);
+}
+
+static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
+{
+    struct RastPort *rp = w->RPort;
+    int x0 = w->BorderLeft + 4, y0 = w->BorderTop + 3;
+    int x1 = w->Width - w->BorderRight - 5, y1 = w->Height - w->BorderBottom - 4;
+    int fh = rp->TxHeight, by0 = y0, by1 = y0 + fh + 3, gy0 = by1 + 4, gy1 = y1 - fh - 4;
+    int bw = x1 - x0 - 1, i;
+    char num[8];
+
+    SetAPen(rp, pens[BACKGROUNDPEN]);
+    RectFill(rp, x0, y0, x1, y1);
+
+    /* the bar */
+    bevel(rp, pens, x0, by0, x1, by1, 1);
+    if (pct < 0) {                     /* busy, but how much is unknown */
+        static UWORD pat[2] = { 0xAAAA, 0x5555 };
+        SetAfPt(rp, pat, 1);
+        SetAPen(rp, pens[FILLPEN]);
+        RectFill(rp, x0 + 1, by0 + 1, x1 - 1, by1 - 1);
+        SetAfPt(rp, NULL, 0);
+        strcpy(num, "?");
+    } else {
+        int fw = bw * pct / 100;
+        if (fw > 0) { SetAPen(rp, pens[FILLPEN]); RectFill(rp, x0 + 1, by0 + 1, x0 + fw, by1 - 1); }
+        sprintf(num, "%d%%", pct);
+    }
+    SetAPen(rp, pens[TEXTPEN]);
+    SetDrMd(rp, JAM1);
+    Move(rp, x0 + (x1 - x0 - TextLength(rp, (STRPTR)num, strlen(num))) / 2, by0 + 2 + rp->TxBaseline);
+    Text(rp, (STRPTR)num, strlen(num));
+
+    /* the last two minutes */
+    if (gy1 > gy0 + 4) {
+        int gh = gy1 - gy0 - 1, n = x1 - x0 - 1;
+        bevel(rp, pens, x0, gy0, x1, gy1, 1);
+        SetAPen(rp, pens[FILLPEN]);
+        for (i = 0; i < n; i++) {
+            int k = (hpos - n + i + HIST * 4) % HIST, v = hist[k];
+            if (i >= HIST) break;
+            if (v) { Move(rp, x0 + 1 + i, gy1 - 1); Draw(rp, x0 + 1 + i, gy1 - 1 - (gh - 1) * v / 100); }
+        }
+    }
+
+    /* the words */
+    SetAPen(rp, pens[TEXTPEN]);
+    Move(rp, x0, y1 - rp->TxHeight + rp->TxBaseline + 1);
+    {
+        int len = strlen(text);
+        while (len > 0 && TextLength(rp, (STRPTR)text, len) > x1 - x0) len--;
+        Text(rp, (STRPTR)text, len);
+    }
+}
+
+int main(void)
+{
+    struct Screen *scr;
+    struct DrawInfo *dri;
+    struct Window *w;
+    int quit = 0, tick = 0;
+    char text[64] = "";
+
+#ifdef METER_ARM
+    AARBase = OpenLibrary((STRPTR)AAR_LIB_NAME, AAR_LIB_VERSION);
+    if (AARBase) ext = (aar_client_ext_zz9000 *)AARExt(AAR_PLATFORM_ZZ9000, AAR_EXT_ZZ9000_CLIENT);
+#endif
+    scr = LockPubScreen(NULL);
+    if (!scr) return 20;
+    dri = GetScreenDrawInfo(scr);
+    w = OpenWindowTags(NULL,
+        WA_Title, (ULONG)TITLE,
+        WA_PubScreen, (ULONG)scr,
+        WA_InnerWidth, 200,
+        WA_InnerHeight, scr->RastPort.TxHeight * 2 + 40,
+        WA_DragBar, TRUE, WA_DepthGadget, TRUE, WA_CloseGadget, TRUE,
+        WA_SimpleRefresh, TRUE, WA_NoCareRefresh, TRUE,
+        WA_IDCMP, IDCMP_CLOSEWINDOW,
+        TAG_DONE);
+    UnlockPubScreen(NULL, scr);
+    if (!w || !dri) {
+        if (w) CloseWindow(w);
+        if (dri) FreeScreenDrawInfo(scr, dri);
+        return 20;
+    }
+    SetFont(w->RPort, dri->dri_Font);
+
+    while (!quit) {
+        struct IntuiMessage *im;
+        while ((im = (struct IntuiMessage *)GetMsg(w->UserPort)) != NULL) {
+            if (im->Class == IDCMP_CLOSEWINDOW) quit = 1;
+            ReplyMsg((struct Message *)im);
+        }
+        if (SetSignal(0, 0) & SIGBREAKF_CTRL_C) quit = 1;
+        if (quit) break;
+        if (tick++ % 4 == 0) {          /* once a second */
+            int pct = measure(text);
+            hist[hpos] = pct < 0 ? 100 : (UBYTE)pct;
+            hpos = (hpos + 1) % HIST;
+            draw(w, dri->dri_Pens, pct, text);
+        }
+        Delay(12);
+    }
+    CloseWindow(w);
+    FreeScreenDrawInfo(scr, dri);
+#ifdef METER_ARM
+    if (AARBase) CloseLibrary(AARBase);
+#endif
+    (void)version;
+    return 0;
+}

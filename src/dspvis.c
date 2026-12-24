@@ -160,6 +160,28 @@ BOOL dspvis_active(void)
     return running;
 }
 
+ULONG dspvis_done_frames;
+
+/* how long the DSP takes for one frame: hand it one and watch (once) */
+ULONG dspvis_measure(const short *samples, const int *edges, int nbands, ULONG (*clock)(void), ULONG clock_hz)
+{
+    long lg8[MAXBANDS];
+    ULONG t0, t;
+    int k;
+    if (!running || !clock || !clock_hz) return 0;
+    for (k = 0; k < 60 && pending; k++) { dspvis_frame(samples, edges, nbands, lg8); Delay(1); }
+    if (pending) return 0;
+    dspvis_frame(samples, edges, nbands, lg8);       /* starts one */
+    t0 = clock();
+    for (;;) {
+        ULONG st = read_status();
+        t = clock() - t0;
+        if ((st == ST_DONE && vout->seq == seq) || st == ST_DEAD) break;
+        if (t > clock_hz / 20) return 0;            /* 50 ms: something is wrong */
+    }
+    return (ULONG)((unsigned long long)t * 1000000UL / clock_hz);
+}
+
 /* is the DSP free? 1 free, 0 someone has it, -1 no dsp3210.device */
 int dsp_probe(void)
 {
@@ -317,6 +339,7 @@ int dspvis_frame(const short *samples, const int *edges, int nbands, long *lg8)
         st = read_status();
         if (st == ST_DONE && vout->seq == seq) {
             for (i = 0; i < nbands; i++) lg8[i] = power_to_lg8(vout->bands[i]);
+            dspvis_done_frames++;
             pending = FALSE;
             busy_frames = 0;
             got = 1;
@@ -357,6 +380,8 @@ BOOL dspvis_open(char *err)
 void dspvis_close(void) {}
 BOOL dspvis_active(void) { return FALSE; }
 int dsp_probe(void) { return -1; }
+ULONG dspvis_done_frames;
+ULONG dspvis_measure(const short *s, const int *e, int n, ULONG (*c)(void), ULONG hz) { (void)s; (void)e; (void)n; (void)c; (void)hz; return 0; }
 int dspvis_frame(const short *samples, const int *edges, int nbands, long *lg8)
 {
     (void)samples; (void)edges; (void)nbands; (void)lg8;
