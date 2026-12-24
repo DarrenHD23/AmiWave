@@ -91,7 +91,8 @@ window, **P**, or Project ▸ Playlist...
 
 On 68k Amigas (classic, Vampire and Emu68 builds) AmiWave can hand the MP3
 data to an **MHI** driver, which decodes it in hardware and plays it on its
-own output: for example `mhiz3660.library` for the Z3660, or the Prisma
+own output: for example `mhiz3660.library` for the Z3660, `mhizz9000.library`
+for the MNT ZZ9000 with its ZZ9000AX sound module, or the Prisma
 Megamix's driver.
 
 - **Settings ▸ MHI driver...** opens a file requester in `LIBS:MHI/`; pick

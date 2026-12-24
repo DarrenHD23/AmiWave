@@ -500,8 +500,15 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
        0 dB and 100 as +6 dB (which clips: static) */
     {
         const char *nm = (const char *)(aw_uptr)mhi_query(b, MHIQ_DECODER_NAME);
+        char both[200];
+        int k;
+        /* the driver's own name and its file name, in capitals */
+        aw_strlcpy(both, nm ? nm : "", 100);
+        strcat(both, " ");
+        strncat(both, ps->mhi_driver, sizeof(both) - strlen(both) - 1);
+        for (k = 0; both[k]; k++) if (both[k] >= 'a' && both[k] <= 'z') both[k] -= 32;
         vol_full = 100;
-        if (nm && (strstr(nm, "Z3660") || strstr(nm, "ZZ9000") || strstr(nm, "ZZ9")))
+        if (strstr(both, "Z3660") || strstr(both, "ZZ9"))      /* Z3660, ZZ9000 (AX) */
             vol_full = 50;
     }
 
