@@ -6,11 +6,13 @@
 
 #include <exec/types.h>
 #include <dos/dos.h>
+#include <dos/dosextens.h>
 #include "mp3info.h"
 
 #define SRC_EOF    0
 #define SRC_ERR   (-1)
 #define SRC_INTR  (-2)
+#define SRC_WAIT  (-3)          /* src_poll: nothing yet */
 
 struct Source {
     int   is_net;
@@ -42,6 +44,13 @@ struct Source {
     struct Mp3Info mi;
     int   seekable;
 
+    /* local files: src_poll's read under way (68k) */
+    UBYTE *abuf;
+    LONG  alen, apos;
+    struct DosPacket *apkt;
+    struct MsgPort *aport;
+    int   apending, async_off;
+
     char  error[128];
 };
 
@@ -53,6 +62,10 @@ int  src_open(struct Source *s, const char *location, ULONG sigmask);
    of sigmask arrives. Returns >0, SRC_EOF, SRC_ERR or SRC_INTR. */
 LONG src_read(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask);
 
+/* Like src_read, but the disk or the network works on while the caller does
+   something else: with wait 0 it returns SRC_WAIT when nothing is there yet. */
+LONG src_poll(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask, int wait);
+
 /* Network only: wait up to 1 s for more data to fill the buffer.
    Returns bytes buffered (check s->eof), SRC_ERR or SRC_INTR. */
 LONG src_prefill(struct Source *s, ULONG sigmask);
@@ -61,6 +74,8 @@ LONG src_buffered(struct Source *s);
 
 /* files: jump to permille/1000 of the track. Returns 0 or SRC_ERR. */
 int  src_seek(struct Source *s, int permille);
+/* files: jump to a file offset. Returns 0 or SRC_ERR. */
+int  src_seek_to(struct Source *s, LONG off);
 void src_close(struct Source *s);
 
 /* set while a decoder for FLAC and Ogg Vorbis is in use (the ZZ9000) */

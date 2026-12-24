@@ -23,6 +23,7 @@
 #include "ppcdecoder.h"
 #include "mhi.h"
 #include "zz9k.h"
+#include "cardin.h"
 #include "dspvis.h"
 #include "mp3spec.h"
 
@@ -339,34 +340,46 @@ static int handle_cmd_playing(struct Player *pl, int c)
     }
 }
 
-/* Jumps to pl->seek_pm in a local file. Audio already queued is dropped;
-   the caller resets its decoder. Returns 1 if the file moved. */
-static int do_seek(struct Player *pl)
+/* the clock after a jump to ms */
+static void seek_done(struct Player *pl, ULONG ms)
 {
     struct PlayerShared *ps = pl->ps;
-    ULONG ms;
-    if (pl->src.is_net || !pl->src.seekable) return 0;
-    ahi_stop(pl);
-    if (src_seek(&pl->src, pl->seek_pm) != 0) return 0;
-    ms = (ULONG)((unsigned long long)pl->src.mi.duration_ms * pl->seek_pm / 1000);
     pl->played = (ULONG)((unsigned long long)ms * (pl->rate ? pl->rate : 44100) / 1000);
     ObtainSemaphore(&ps->lock);
     ps->elapsed = ms / 1000;
     if (ps->state == PS_PAUSED) ps->state = PS_PLAYING;
     ReleaseSemaphore(&ps->lock);
     notify(pl);
+}
+
+/* Jumps to pl->seek_pm in a local file. Audio already queued is dropped;
+   the caller resets its decoder. Returns 1 if the file moved. */
+static int do_seek(struct Player *pl)
+{
+    if (pl->src.is_net || !pl->src.seekable) return 0;
+    ahi_stop(pl);
+    if (src_seek(&pl->src, pl->seek_pm) != 0) return 0;
+    seek_done(pl, (ULONG)((unsigned long long)pl->src.mi.duration_ms * pl->seek_pm / 1000));
     return 1;
 }
 
 /* ---- the ZZ9000: decoded on the card's ARM, played through AHI --------- */
 
-#define ZZ_STAGE  32768UL            /* compressed data, one feed at a time */
 #define ZZ_PCM    (128UL * 1024)     /* decoded PCM, read back over Zorro   */
-#define ZZ_INPUT  (256UL * 1024)     /* the card's own compressed ring      */
+#define ZZ_INPUT  (64UL * 1024)      /* the card's own compressed ring      */
+#define ZZ_INPUT_FLAC (256UL * 1024) /* it must hold a whole FLAC frame     */
 
-static BOOL zz_open(struct Player *pl, char *why)
+struct ZZDec {
+    ZZ9KShared stage, pcm, input;
+    ULONG session;                  /* 0: none */
+    ZZ9KStreamResult r;             /* of the last call that worked */
+    ULONG seen, off, ack;           /* PCM bytes taken, ring offset, not acknowledged yet */
+    ULONG fed;
+    ULONG width;                    /* bytes per sample */
+};
+
+static BOOL zz_open(char *why)
 {
-    (void)pl;
     if (ZZ9KBase) return TRUE;
     ZZ9KBase = OpenLibrary((STRPTR)"zz9k.library", 0);
     if (!ZZ9KBase) { aw_strlcpy(why, "no zz9k.library (ZZ9000 drivers)", 64); return FALSE; }
@@ -379,199 +392,289 @@ static BOOL zz_open(struct Player *pl, char *why)
     return TRUE;
 }
 
-/* copies `bytes` of the PCM ring from `off` (wrapping) into the AHI
-   buffers as stereo; returns the new offset */
-static ULONG zz_take(struct Player *pl, ZZ9KShared *pcm, ULONG off, ULONG bytes, ULONG ch)
+static void zz_free(ZZ9KShared *b)
+{
+    int t;
+    if (!b->handle) return;
+    /* busy: a closed session still lets go of it */
+    for (t = 0; t < 25 && zz9k_free_shared(b->handle) == ZZ9K_BUSY; t++) Delay(1);
+    memset(b, 0, sizeof(*b));
+}
+
+/* On Zorro III there is room for the full size. A Zorro II card has only 16
+   or 80 KB the Amiga can see, shared by everything that uses the card. */
+static BOOL zz_alloc(struct ZZDec *z, int codec)
+{
+    ULONG size;
+    if (zz9k_alloc_shared(codec == ZZ9K_CODEC_FLAC ? ZZ_INPUT_FLAC : ZZ_INPUT, 16,
+                          ZZ9K_ALLOC_CARD_ONLY, &z->input) != ZZ9K_OK) {
+        z->input.handle = 0;
+        return FALSE;
+    }
+    for (size = ZZ_PCM; size >= 8192; size /= 2) {
+        if (zz9k_alloc_shared(size, 16, ZZ9K_ALLOC_HOST_WINDOW, &z->pcm) != ZZ9K_OK) z->pcm.handle = 0;
+        else if (zz9k_alloc_shared(size / 4, 16, ZZ9K_ALLOC_HOST_WINDOW, &z->stage) != ZZ9K_OK) z->stage.handle = 0;
+        else if (z->pcm.data && z->stage.data) return TRUE;
+        zz_free(&z->stage);
+        zz_free(&z->pcm);
+    }
+    return FALSE;
+}
+
+static void zz_close(struct ZZDec *z)
+{
+    ZZ9KStreamResult r;
+    int t;
+    if (!z->session) return;
+    for (t = 0; t < 25 && zz9k_stream_close(z->session, 0, &r) == ZZ9K_BUSY; t++) Delay(1);
+    z->session = 0;
+}
+
+static int zz_begin(struct ZZDec *z, int codec, int bits)
+{
+    ZZ9KStreamBeginEx b;
+    int c, t;
+    memset(&b, 0, sizeof(b));
+    z->width = bits > 16 ? 4 : 2;
+    b.codec = codec;
+    b.input_ring_handle = z->input.handle; b.input_ring_capacity = z->input.length;
+    b.pcm_ring_handle = z->pcm.handle;     b.pcm_ring_capacity = z->pcm.length;
+    b.output_format = bits > 16 ? ZZ9K_FMT_S32BE : ZZ9K_FMT_S16BE;
+    b.high_water_bytes = z->pcm.length / 4;
+    /* the card lets go of the last session's decoder in the background */
+    for (t = 0; ; t++) {
+        c = codec == ZZ9K_CODEC_MP3 ? zz9k_stream_begin(&b, &z->r) : zz9k_stream_begin_ex(&b, &z->r);
+        if ((c != ZZ9K_BUSY && c != ZZ9K_NO_MEMORY) || t >= 25) break;
+        Delay(1);
+    }
+    if (c != ZZ9K_OK) return c;
+    z->session = z->r.session;
+    z->off = z->r.pcm_read % z->pcm.length;
+    z->seen = z->ack = z->fed = 0;
+    return ZZ9K_OK;
+}
+
+static ULONG zz_channels(struct ZZDec *z) { return z->r.channels == 1 ? 1 : 2; }
+
+/* the PCM that is waiting, in whole frames */
+static ULONG zz_avail(struct ZZDec *z)
+{
+    ULONG n = z->r.bytes_produced - z->seen;
+    return z->r.sample_rate ? n - n % (z->width * zz_channels(z)) : 0;
+}
+
+/* copies PCM from the ring into the AHI buffer as 16-bit stereo, at most
+   until that is full (which sends it) */
+static void zz_take(struct Player *pl, struct ZZDec *z, ULONG bytes)
 {
     static WORD tmp[2048];
+    ULONG ch = zz_channels(z), step = z->width / 2, unit = z->width * ch;
+    if (bytes > (AUDIO_FRAMES - pl->fill) * unit) bytes = (AUDIO_FRAMES - pl->fill) * unit;
+    z->seen += bytes;
+    z->ack += bytes;
     while (bytes) {
-        ULONG n = bytes, first, frames, i;
+        ULONG n = bytes, first, i, frames;
+        WORD *o = pl->buf[pl->cur] + pl->fill * 2;
+        const WORD *p = tmp;
         if (n > sizeof(tmp)) n = sizeof(tmp);
-        first = pcm->length - off;
+        first = z->pcm.length - z->off;
         if (first > n) first = n;
-        CopyMem((APTR)((volatile UBYTE *)pcm->data + off), tmp, first);
-        if (n > first) CopyMem((APTR)pcm->data, (UBYTE *)tmp + first, n - first);
-        off = (off + n) % pcm->length;
+        CopyMem((APTR)((volatile UBYTE *)z->pcm.data + z->off), tmp, first);
+        if (n > first) CopyMem((APTR)z->pcm.data, (UBYTE *)tmp + first, n - first);
+        z->off = (z->off + n) % z->pcm.length;
         bytes -= n;
-        frames = n / (2 * ch);
-        for (i = 0; i < frames; i++) {
-            WORD *o = pl->buf[pl->cur] + pl->fill * 2;
-            if (ch == 2) { o[0] = tmp[i * 2]; o[1] = tmp[i * 2 + 1]; }
-            else o[0] = o[1] = tmp[i];
-            if (++pl->fill == AUDIO_FRAMES) ahi_send(pl);
-        }
+        frames = n / unit;
+        /* 32-bit samples: the upper word */
+        for (i = 0; i < frames; i++, p += step * ch, o += 2) { o[0] = p[0]; o[1] = ch == 2 ? p[step] : p[0]; }
+        pl->fill += frames;
     }
-    return off;
+    if (pl->fill == AUDIO_FRAMES) ahi_send(pl);
+}
+
+/* a command to jump in the file; the caller begins a new session. 0: can't */
+static int zz_seek(struct Player *pl, struct CardIn *in)
+{
+    if (in->codec == ZZ9K_CODEC_MP3) {
+        if (!do_seek(pl)) return 0;
+        cardin_moved(in);
+        return 1;
+    }
+    if (!in->seekable) return 0;
+    ahi_stop(pl);
+    seek_done(pl, cardin_seek(in, pl->seek_pm));
+    return 1;
 }
 
 static int run_zz9k(struct Player *pl, int *finished, int *failed)
 {
+    static const char *const names[] = { "ZZ9000", "ZZ9000 FLAC", "ZZ9000 Ogg" };
     struct PlayerShared *ps = pl->ps;
-    ZZ9KShared stage, pcm, input;
-    ZZ9KStreamBeginEx b;
-    ZZ9KStreamResult r;
-    ZZ9KStreamFeed f;
-    ULONG seen = 0, off = 0, ch = 2, codec = ZZ9K_CODEC_MP3;
-    LONG staged = 0;
-    int result = PC_NONE, open = 0, eof = 0, started = 0, c;
+    struct CardIn in;
+    struct ZZDec z;
+    LONG staged, n;
+    int result = PC_NONE, begun = 0, started = 0, c;
+    int ending, eof_due, relink, bad, idle, busy;
     char why[64];
 
     *finished = *failed = 0;
-    memset(&stage, 0, sizeof(stage)); memset(&pcm, 0, sizeof(pcm)); memset(&input, 0, sizeof(input));
-    if (!zz_open(pl, why)) goto refuse;
-    if (zz9k_alloc_shared(ZZ_STAGE, 16, ZZ9K_ALLOC_HOST_WINDOW, &stage) != ZZ9K_OK || !stage.data ||
-        zz9k_alloc_shared(ZZ_PCM, 16, ZZ9K_ALLOC_HOST_WINDOW, &pcm) != ZZ9K_OK || !pcm.data ||
-        zz9k_alloc_shared(ZZ_INPUT, 16, ZZ9K_ALLOC_CARD_ONLY, &input) != ZZ9K_OK) {
-        aw_strlcpy(why, "no card memory for the stream", sizeof(why));
-        goto refuse;
-    }
-
-    /* the first block tells MP3 from FLAC and Ogg Vorbis */
-    staged = src_read(&pl->src, (UBYTE *)stage.data, ZZ_STAGE, CMD_SIGS);
+    memset(&z, 0, sizeof(z));
+    n = cardin_open(&in, &pl->src, CMD_SIGS);
     update_info(pl);
-    if (staged == SRC_INTR) { result = take_cmd(pl); goto out; }
-    if (staged < 0) { set_state(pl, PS_ERROR, pl->src.error); goto out; }
-    {
-        volatile UBYTE *s = (volatile UBYTE *)stage.data;
-        if (staged >= 4 && s[0] == 'f' && s[1] == 'L' && s[2] == 'a' && s[3] == 'C') codec = ZZ9K_CODEC_FLAC;
-        else if (staged >= 4 && s[0] == 'O' && s[1] == 'g' && s[2] == 'g' && s[3] == 'S') codec = ZZ9K_CODEC_VORBIS;
+    if (n == SRC_INTR) { result = take_cmd(pl); goto out; }
+    if (n < 0) { set_state(pl, PS_ERROR, pl->src.error); *failed = 1; goto out; }
+
+    aw_strlcpy(why, "no card memory for the stream", sizeof(why));
+    if (!zz_open(why) || !zz_alloc(&z, in.codec)) goto refuse;
+    if (in.codec != ZZ9K_CODEC_MP3) {
+        ZZ9KServiceInfo si;
+        if (ZZ9KBase->lib_Revision < ZZ9K_REV_STREAM_EX || zz9k_query_service(ZZ9K_SERVICE_AUDIO, &si) != ZZ9K_OK ||
+            !(si.flags & (in.codec == ZZ9K_CODEC_FLAC ? ZZ9K_SVC_FLAC : ZZ9K_SVC_VORBIS))) {
+            aw_strlcpy(why, in.codec == ZZ9K_CODEC_FLAC ? "firmware without FLAC" : "firmware without Ogg Vorbis", sizeof(why));
+            goto refuse;
+        }
     }
 
 begin:
-    memset(&b, 0, sizeof(b));
-    memset(&r, 0, sizeof(r));
-    b.codec = codec;
-    b.input_ring_handle = input.handle; b.input_ring_capacity = input.length;
-    b.pcm_ring_handle = pcm.handle;     b.pcm_ring_capacity = pcm.length;
-    b.output_format = ZZ9K_FMT_S16BE;
-    if (codec == ZZ9K_CODEC_MP3) {
-        b.high_water_bytes = ZZ_STAGE;
-        c = zz9k_stream_begin(&b, &r);
-    } else {
-        ZZ9KServiceInfo si;
-        if (ZZ9KBase->lib_Revision < ZZ9K_REV_STREAM_EX || zz9k_query_service(ZZ9K_SERVICE_AUDIO, &si) != ZZ9K_OK ||
-            !(si.flags & (codec == ZZ9K_CODEC_FLAC ? ZZ9K_SVC_FLAC : ZZ9K_SVC_VORBIS))) {
-            set_state(pl, PS_ERROR, codec == ZZ9K_CODEC_FLAC ? "This ZZ9000 firmware can't play FLAC" : "This ZZ9000 firmware can't play Ogg Vorbis");
-            *failed = 1;
-            goto out;
-        }
-        c = zz9k_stream_begin_ex(&b, &r);
-    }
-    if (c != ZZ9K_OK) {
-        if (open == 0 && codec == ZZ9K_CODEC_MP3) { aw_strlcpy(why, "the card refused the stream", sizeof(why)); goto refuse; }
+    if (zz_begin(&z, in.codec, in.bits) != ZZ9K_OK) {
+        aw_strlcpy(why, "the card refused the stream", sizeof(why));
+        if (!begun) goto refuse;
         set_state(pl, PS_ERROR, "The ZZ9000 refused the stream");
         *failed = 1;
         goto out;
     }
-    open = 1;
-    seen = 0;
-    off = r.pcm_read % pcm.length;
-    ObtainSemaphore(&ps->lock);
-    aw_strlcpy(ps->decoder, codec == ZZ9K_CODEC_FLAC ? "ZZ9000 FLAC" : codec == ZZ9K_CODEC_VORBIS ? "ZZ9000 Ogg" : "ZZ9000",
-               sizeof(ps->decoder));
-    if (codec != ZZ9K_CODEC_MP3) { ps->seekable = 0; ps->duration = 0; }
-    ReleaseSemaphore(&ps->lock);
-    notify(pl);
+    if (!begun) {
+        ObtainSemaphore(&ps->lock);
+        aw_strlcpy(ps->decoder, names[in.codec - ZZ9K_CODEC_MP3], sizeof(ps->decoder));
+        if (in.codec != ZZ9K_CODEC_MP3) {
+            ps->seekable = in.seekable;
+            ps->duration = (in.duration_ms + 500) / 1000;
+        }
+        ReleaseSemaphore(&ps->lock);
+        notify(pl);
+        begun = 1;
+    }
+    staged = 0;
+    ending = eof_due = relink = bad = idle = busy = 0;
 
+    /* One small step at a time, never waiting for the card or the source
+       while there is something to play, so commands are seen at once. */
     for (;;) {
-        int tries;
+        ZZ9KStreamResult t;
+        ULONG had = z.r.bytes_produced + z.r.bytes_consumed;
+        int moved = 0;
+
         if (SetSignal(0, 0) & CMD_SIGS) {
             c = take_cmd(pl);
             if (c == PC_PAUSE && pl->src.is_net) c = PC_STOP;
             c = handle_cmd_playing(pl, c);
             if (c == PC_SEEK) {
-                if (codec == ZZ9K_CODEC_MP3 && do_seek(pl)) {
-                    zz9k_stream_close(r.session, 0, &r);
-                    open = 0;
-                    eof = 0;
-                    staged = 0;
-                    goto begin;
-                }
+                if (zz_seek(pl, &in)) { zz_close(&z); goto begin; }
                 c = 0;
             }
-            if (c) { result = (c == PC_STOP) ? PC_NONE : c; break; }
+            if (c) { result = (c == PC_STOP) ? PC_NONE : c; goto out; }
         }
 
-        if (!staged && !eof) {
-            staged = src_read(&pl->src, (UBYTE *)stage.data, ZZ_STAGE, CMD_SIGS);
+        if (!staged && !ending) {
+            n = cardin_read(&in, (UBYTE *)z.stage.data, z.stage.length, CMD_SIGS,
+                            !zz_avail(&z) && (z.r.flags & ZZ9K_RES_NEED_INPUT));
             update_info(pl);
-            if (staged == SRC_INTR) { staged = 0; continue; }
-            if (staged == SRC_ERR) { ahi_drain(pl); set_state(pl, PS_ERROR, pl->src.error); *failed = 1; break; }
-            if (staged == 0) eof = 1;
+            if (n == SRC_INTR) continue;
+            if (n > 0) staged = n;
+            else if (n != SRC_WAIT) {
+                ending = 1;
+                relink = n == CARDIN_NEWLINK;
+                bad = n == SRC_ERR;
+                /* a Vorbis stream shows its own end, and the card takes an
+                   EOF without one for damage */
+                eof_due = in.codec != ZZ9K_CODEC_VORBIS;
+            }
         }
 
-        /* hand it over; while the PCM ring is full, play some and try again */
-        f.session = r.session; f.src_handle = stage.handle; f.src_offset = 0;
-        f.src_length = staged > 0 ? (ULONG)staged : 0;
-        f.flags = staged > 0 ? 0 : ZZ9K_FEED_EOF;
-        for (tries = 0; tries < 200; tries++) {
-            ULONG avail;
-            if (zz9k_stream_feed(&f, &r) != ZZ9K_OK) { tries = -1; break; }
-            if (r.sample_rate && (!started || r.sample_rate != pl->rate)) {
-                if (pl->fill) ahi_send(pl);
-                pl->rate = r.sample_rate;
-                ch = r.channels == 1 ? 1 : 2;
-                ObtainSemaphore(&ps->lock);
-                ps->samplerate = pl->rate;
-                ReleaseSemaphore(&ps->lock);
-                if (!started) set_state(pl, PS_PLAYING, NULL);
-                started = 1;
-            }
-            avail = r.bytes_produced - seen;
-            avail -= avail % (2 * ch);
-            if (avail && started) {
-                off = zz_take(pl, &pcm, off, avail, ch);
-                seen += avail;
-                if (zz9k_stream_read(r.session, avail, 0, &r) != ZZ9K_OK) { tries = -1; break; }
-            }
-            if (!(r.flags & ZZ9K_RES_BACKPRESSURE)) break;
+        /* hand it over when it fits (a full ring takes nothing) */
+        if (eof_due || (staged && (!zz_avail(&z) ||
+                                   z.fed - z.r.bytes_consumed + staged <= z.input.length))) {
+            ZZ9KStreamFeed f;
+            f.session = z.session; f.src_handle = z.stage.handle; f.src_offset = 0;
+            f.src_length = staged;
+            f.flags = eof_due ? ZZ9K_FEED_EOF : 0;
+            c = zz9k_stream_feed(&f, &t);
+            if (c == ZZ9K_OK) {
+                z.r = t;
+                busy = 0;
+                if (eof_due) eof_due = 0;
+                else if (!(t.flags & ZZ9K_RES_BACKPRESSURE)) { z.fed += staged; staged = 0; moved = 1; }
+            } else if (c != ZZ9K_BUSY || ++busy > 250) goto broken;
         }
-        if (tries < 0 || tries >= 200) {
-            ahi_stop(pl);
-            set_state(pl, PS_ERROR, "The ZZ9000 stopped decoding");
-            *failed = 1;
-            break;
-        }
-        staged = 0;
 
-        if (eof) {
-            /* everything is in: read out the rest */
-            int guard;
-            for (guard = 0; guard < 400 && !(r.flags & ZZ9K_RES_DONE); guard++) {
-                ULONG avail;
-                if (zz9k_stream_read(r.session, 0, 0, &r) != ZZ9K_OK) break;
-                avail = r.bytes_produced - seen;
-                avail -= avail % (2 * ch);
-                if (avail) {
-                    off = zz_take(pl, &pcm, off, avail, ch);
-                    seen += avail;
-                    zz9k_stream_read(r.session, avail, 0, &r);
-                } else
-                    Delay(1);
-            }
-            *finished = 1;
+        if (z.r.sample_rate && (!started || z.r.sample_rate != pl->rate)) {
+            if (pl->fill) ahi_send(pl);
+            pl->rate = z.r.sample_rate;
+            ObtainSemaphore(&ps->lock);
+            ps->samplerate = pl->rate;
+            ReleaseSemaphore(&ps->lock);
+            if (!started) set_state(pl, PS_PLAYING, NULL);
+            started = 1;
+        }
+
+        if (zz_avail(&z)) { zz_take(pl, &z, zz_avail(&z)); moved = 1; }
+
+        /* give the room back; the card decodes on in the same call */
+        if (z.ack || ending || !(z.r.flags & ZZ9K_RES_NEED_INPUT)) {
+            c = zz9k_stream_read(z.session, z.ack, 0, &t);
+            if (c == ZZ9K_OK) { z.r = t; z.ack = 0; busy = 0; }
+            else if (c != ZZ9K_BUSY || ++busy > 250) goto broken;
+        }
+
+        if (ending && !eof_due && !z.ack && !zz_avail(&z) &&
+            ((z.r.flags & ZZ9K_RES_DONE) ||
+             (in.codec == ZZ9K_CODEC_VORBIS && (z.r.flags & ZZ9K_RES_NEED_INPUT)) || idle > 50))
             break;
+        if (moved || had != z.r.bytes_produced + z.r.bytes_consumed) idle = 0;
+        else {
+            if (++idle > 500) { c = ZZ9K_OK; goto broken; }
+            Delay(1);
         }
     }
-out:
-    if (open) zz9k_stream_close(r.session, 0, &r);
-    if (input.handle) zz9k_free_shared(input.handle);
-    if (pcm.handle) zz9k_free_shared(pcm.handle);
-    if (stage.handle) zz9k_free_shared(stage.handle);
-    return result;
+
+    if (relink) { zz_close(&z); goto begin; }
+    if (bad) {
+        ahi_drain(pl);
+        set_state(pl, PS_ERROR, pl->src.error);
+        *failed = 1;
+    } else
+        *finished = 1;
+    goto out;
+
+broken:
+    set_state(pl, PS_ERROR, c == ZZ9K_UNSUPPORTED ? "The ZZ9000 can't decode this kind of file"
+                                                  : "The ZZ9000 stopped decoding");
+    *failed = 1;
+    goto out;
 
 refuse:
-    /* fall back to the 68k, with the reason on the status line */
-    ObtainSemaphore(&ps->lock);
-    aw_strlcpy(ps->mhi_note, "ZZ9000: ", sizeof(ps->mhi_note));
-    strncat(ps->mhi_note, why, sizeof(ps->mhi_note) - 10);
-    ReleaseSemaphore(&ps->lock);
-    *failed = 2;
-    if (input.handle) zz9k_free_shared(input.handle);
-    if (pcm.handle) zz9k_free_shared(pcm.handle);
-    if (stage.handle) zz9k_free_shared(stage.handle);
-    /* the bytes already read are lost to the 68k decoder: start over */
-    return PC_NONE;
+    if (in.codec == ZZ9K_CODEC_MP3) {
+        /* fall back to the 68k, with the reason on the status line; the
+           bytes already read are lost to it, so it starts over */
+        ObtainSemaphore(&ps->lock);
+        aw_strlcpy(ps->mhi_note, "ZZ9000: ", sizeof(ps->mhi_note));
+        strncat(ps->mhi_note, why, sizeof(ps->mhi_note) - 10);
+        ReleaseSemaphore(&ps->lock);
+        *failed = 2;
+    } else {
+        /* only the card plays these */
+        char msg[AW_STR];
+        aw_strlcpy(msg, in.codec == ZZ9K_CODEC_FLAC ? "Can't play FLAC: " : "Can't play Ogg: ", AW_STR);
+        strncat(msg, why, AW_STR - strlen(msg) - 1);
+        set_state(pl, PS_ERROR, msg);
+        *failed = 1;
+    }
+out:
+    zz_close(&z);
+    zz_free(&z.stage);
+    zz_free(&z.pcm);
+    zz_free(&z.input);
+    cardin_close(&in);
+    return result;
 }
 
 /* ---- MHI hardware decoding -------------------------------------------- */
@@ -745,8 +848,9 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     }
     ReleaseSemaphore(&ps->lock);
 
-    /* MHI says volume 100 is 0 dB, but the Z3660/ZZ9000 drivers take 50 as
-       0 dB and 100 as +6 dB (which clips: static) */
+    /* MHI says volume 100 is 0 dB, but the Z3660 driver and older ZZ9000
+       ones take 50 as 0 dB and 100 as +6 dB (which clips: static). ZZ9000
+       drivers that report a volume control keep to MHI's scale. */
     {
         const char *nm = (const char *)(aw_uptr)mhi_query(b, MHIQ_DECODER_NAME);
         char both[200];
@@ -757,7 +861,8 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         strncat(both, ps->mhi_driver, sizeof(both) - strlen(both) - 1);
         for (k = 0; both[k]; k++) if (both[k] >= 'a' && both[k] <= 'z') both[k] -= 32;
         vol_full = 100;
-        if (strstr(both, "Z3660") || strstr(both, "ZZ9"))      /* Z3660, ZZ9000 (AX) */
+        if (strstr(both, "Z3660") ||
+            (strstr(both, "ZZ9") && mhi_query(b, MHIQ_VOLUME_CONTROL) != 1))      /* ZZ9000 (AX) */
             vol_full = 50;
     }
 
@@ -1477,7 +1582,9 @@ void player_quit(struct PlayerShared *ps)
 {
     if (!ps->player_task) return;
     player_command(ps, PC_QUIT, NULL);
-    Signal(ps->player_task, SIGBREAKF_CTRL_C);
+    Forbid();                      /* it may have gone already */
+    if (ps->player_task) Signal(ps->player_task, SIGBREAKF_CTRL_C);
+    Permit();
     while (ps->player_task)
         Wait(ps->gui_sigmask);
 }

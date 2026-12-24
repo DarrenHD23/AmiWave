@@ -283,14 +283,119 @@ static void read_tags(struct Source *s)
     Seek(s->fh, start, OFFSET_BEGINNING);
 }
 
+/* ---- files: reads that run while the player does something else ---- */
+
+#define ABUF_SIZE 32768L
+
+/* waits for a read under way and forgets what was read ahead */
+static void async_cancel(struct Source *s)
+{
+    if (s->apending) {
+        while (!GetMsg(s->aport)) WaitPort(s->aport);
+        s->apending = 0;
+    }
+    s->alen = s->apos = 0;
+}
+
+static void async_free(struct Source *s)
+{
+    async_cancel(s);
+#if defined(__mc68000__)
+    if (s->apkt) FreeDosObject(DOS_STDPKT, s->apkt);
+#endif
+    if (s->aport) DeleteMsgPort(s->aport);
+    if (s->abuf) FreeVec(s->abuf);
+    s->apkt = NULL;
+    s->aport = NULL;
+    s->abuf = NULL;
+}
+
+static LONG file_read(struct Source *s, UBYTE *buf, LONG len)
+{
+    LONG n = Read(s->fh, buf, len);
+    if (n < 0) {
+        aw_strlcpy(s->error, "Read error", sizeof(s->error));
+        return SRC_ERR;
+    }
+    return n;
+}
+
+#if defined(__mc68000__)
+static void async_start(struct Source *s)
+{
+    struct FileHandle *fh = (struct FileHandle *)BADDR(s->fh);
+    s->apkt->dp_Type = ACTION_READ;
+    s->apkt->dp_Arg1 = fh->fh_Arg1;
+    s->apkt->dp_Arg2 = (LONG)s->abuf;
+    s->apkt->dp_Arg3 = ABUF_SIZE;
+    SendPkt(s->apkt, fh->fh_Type, s->aport);
+    s->apending = 1;
+}
+
+static LONG file_poll(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask, int wait)
+{
+    LONG n;
+    if (!s->abuf && !s->async_off) {
+        s->abuf = AllocVec(ABUF_SIZE, MEMF_PUBLIC);
+        s->aport = CreateMsgPort();
+        s->apkt = AllocDosObject(DOS_STDPKT, NULL);
+        if (!s->abuf || !s->aport || !s->apkt || !((struct FileHandle *)BADDR(s->fh))->fh_Type) {
+            async_free(s);
+            s->async_off = 1;
+        }
+    }
+    if (s->async_off) return file_read(s, buf, len);
+
+    if (s->apos >= s->alen) {
+        if (!s->apending) async_start(s);
+        while (!GetMsg(s->aport)) {
+            ULONG got;
+            if (!wait) return SRC_WAIT;
+            got = Wait((1UL << s->aport->mp_SigBit) | sigmask);
+            if (got & sigmask) {
+                SetSignal(got & sigmask, got & sigmask);    /* the caller looks at it */
+                return SRC_INTR;
+            }
+        }
+        s->apending = 0;
+        s->apos = 0;
+        s->alen = s->apkt->dp_Res1;
+        if (s->alen < 0) {
+            s->alen = 0;
+            aw_strlcpy(s->error, "Read error", sizeof(s->error));
+            return SRC_ERR;
+        }
+        if (s->alen == 0) return SRC_EOF;
+    }
+    n = s->alen - s->apos;
+    if (n > len) n = len;
+    CopyMem(s->abuf + s->apos, buf, n);
+    s->apos += n;
+    if (s->apos >= s->alen) async_start(s);         /* read on meanwhile */
+    return n;
+}
+#else
+static LONG file_poll(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask, int wait)
+{
+    (void)sigmask; (void)wait;
+    return file_read(s, buf, len);
+}
+#endif
+
+int src_seek_to(struct Source *s, LONG off)
+{
+    if (s->is_net) return SRC_ERR;
+    async_cancel(s);
+    return Seek(s->fh, off, OFFSET_BEGINNING) < 0 ? SRC_ERR : 0;
+}
+
 int src_seek(struct Source *s, int permille)
 {
     LONG off;
     if (s->is_net || !s->seekable) return SRC_ERR;
     off = s->audio_start + (LONG)mp3_seek_offset(&s->mi, permille);
     if (off >= s->audio_end) off = s->audio_end - 1;
-    if (Seek(s->fh, off, OFFSET_BEGINNING) < 0) return SRC_ERR;
-    return 0;
+    return src_seek_to(s, off);
 }
 
 /* ------------------------------------------------------------------ */
@@ -932,23 +1037,15 @@ int src_open(struct Source *s, const char *location, ULONG sigmask)
     return 0;
 }
 
-LONG src_read(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask)
+static LONG net_poll(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask, int wait)
 {
-    if (!s->is_net) {
-        LONG n = Read(s->fh, buf, len);
-        if (n < 0) {
-            aw_strlcpy(s->error, "Read error", sizeof(s->error));
-            return SRC_ERR;
-        }
-        return n;
-    }
-
     for (;;) {
         LONG r = 0;
         if (!s->eof) r = pump(s);
         if (r == SRC_ERR && s->rcount == 0) return SRC_ERR;
         if (s->rcount > 0) return ring_get(s, buf, len);
         if (s->eof) return SRC_EOF;
+        if (!wait) return SRC_WAIT;
         r = c_wait(s->sock, s->ssl, READ_TIMEOUT, sigmask);
         if (r == SRC_INTR) return SRC_INTR;
         if (r == 0) {
@@ -960,6 +1057,16 @@ LONG src_read(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask)
             return SRC_ERR;
         }
     }
+}
+
+LONG src_read(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask)
+{
+    return s->is_net ? net_poll(s, buf, len, sigmask, 1) : file_read(s, buf, len);
+}
+
+LONG src_poll(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask, int wait)
+{
+    return s->is_net ? net_poll(s, buf, len, sigmask, wait) : file_poll(s, buf, len, sigmask, wait);
 }
 
 LONG src_prefill(struct Source *s, ULONG sigmask)
@@ -982,6 +1089,7 @@ LONG src_buffered(struct Source *s)
 
 void src_close(struct Source *s)
 {
+    async_free(s);
     if (s->fh) { Close(s->fh); s->fh = 0; }
     if (s->sock >= 0 && SocketBase) c_close(s->sock, s->ssl);
     s->ssl = NULL;

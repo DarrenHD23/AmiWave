@@ -15,29 +15,29 @@ AAR_NOTE(256u * 1024u, 0, 0, 0)
 void *memset(void *, int, size_t);
 void *memcpy(void *, const void *, size_t);
 
-/* ---- heap: first fit over memory grown from the app heap ---------------- */
+/* ---- heap: first fit, grown from the app heap as the window needs it ---- */
 
 struct HBlk { uint32_t size, pad[3]; };
 static uint8_t *heap_base;
 static uint32_t heap_size;
 
-static int heap_init(uint32_t want)
+/* adds a free block of at least `want` bytes at the end; it only ever grows
+   here, so the new memory follows the old */
+static int heap_more(uint32_t want)
 {
-    void *base = 0, *old = 0;
-    uint64_t bytes = 0;
-    aar_heap_range(&base, &bytes);
-    if (bytes < want) {
-        uint32_t step = (uint32_t)((want - bytes + AAR_HEAP_GRANULE - 1u) & ~(uint64_t)(AAR_HEAP_GRANULE - 1u));
-        if (aar_heap_grow(step, &old) != AAR_OK) return 0;
-        bytes += step;
-    }
-    heap_base = (uint8_t *)(((uintptr_t)base + 15u) & ~(uintptr_t)15u);
-    heap_size = ((uint32_t)bytes - (uint32_t)(heap_base - (uint8_t *)base)) & ~15u;
-    ((struct HBlk *)heap_base)->size = heap_size;
+    uint32_t step = (want + 16u + AAR_HEAP_GRANULE - 1u) & ~(uint32_t)(AAR_HEAP_GRANULE - 1u), size;
+    void *old = 0;
+    uint8_t *end;
+    if (aar_heap_grow(step, &old) != AAR_OK) return 0;
+    if (!heap_base) heap_base = (uint8_t *)(((uintptr_t)old + 15u) & ~(uintptr_t)15u);
+    end = heap_base + heap_size;
+    size = (uint32_t)((uint8_t *)old + step - end) & ~15u;
+    ((struct HBlk *)end)->size = size;
+    heap_size += size;
     return 1;
 }
 
-void *malloc(size_t n)
+static void *heap_find(size_t n)
 {
     uint8_t *p = heap_base, *end = heap_base + heap_size;
     uint32_t need = (uint32_t)((n + sizeof(struct HBlk) + 15u) & ~15u);
@@ -59,6 +59,13 @@ void *malloc(size_t n)
     return 0;
 }
 
+void *malloc(size_t n)
+{
+    void *p = heap_find(n);
+    if (!p && heap_more((uint32_t)n + 2u * sizeof(struct HBlk))) p = heap_find(n);
+    return p;
+}
+
 void *calloc(size_t n, size_t s) { void *p = malloc(n * s); if (p) memset(p, 0, n * s); return p; }
 void free(void *ptr) { if (ptr) ((struct HBlk *)((uint8_t *)ptr - sizeof(struct HBlk)))->size &= ~1u; }
 size_t strlen(const char *s) { const char *p = s; while (*p) p++; return (size_t)(p - s); }
@@ -74,8 +81,9 @@ static uint32_t get_be32(const uint8_t *m) { return ((uint32_t)m[0] << 24) | ((u
 
 /* ---- the frame --------------------------------------------------------------- */
 
-static volatile uint8_t *blk;
-static uint32_t blk_bytes;
+static volatile uint8_t *blk;   /* the 68k's state */
+static uint8_t *pix;            /* the converted pixels */
+static uint32_t pix_bytes;
 static uint32_t *fb;            /* the renderer's own ARGB picture */
 static uint32_t fb_w, fb_h;
 static struct HQState st;
@@ -151,7 +159,7 @@ static uint32_t draw(void)
         rd(h, AWA_H_VIZ_BANDS) != VIZ_BANDS)
         return 1;
     if (!w || !ht || w > 4096u || ht > 4096u || bpp < 2u || bpp > 4u ||
-        AWA_PIX_OFF + w * ht * bpp > blk_bytes)
+        w * ht * bpp > pix_bytes)
         return 3;
     if (w != fb_w || ht != fb_h) {
         free(fb);
@@ -198,61 +206,85 @@ static uint32_t draw(void)
     add_rect(st.dirty2_x, st.dirty2_y, st.dirty2_w, st.dirty2_h);
     for (i = 0; i < (uint32_t)st.nrects; i++) add_rect(st.rects[i].x, st.rects[i].y, st.rects[i].w, st.rects[i].h);
 
-    /* convert what changed into the screen's format */
+    /* one box around what changed, converted into the screen's format */
     {
-        uint32_t k, pitch = w * bpp;
+        uint32_t k, n = 0, x0 = w, y0 = ht, x1 = 0, y1 = 0, bw, bh, pitch, row;
         for (k = 0; k < (uint32_t)nrect; k++) {
-            uint32_t x = rect[k][0], y = rect[k][1], rw = rect[k][2], rh = rect[k][3], row;
+            uint32_t x = rect[k][0], y = rect[k][1], rw = rect[k][2], rh = rect[k][3];
             if (x >= w || y >= ht) continue;
             if (x + rw > w) rw = w - x;
             if (y + rh > ht) rh = ht - y;
-            for (row = 0; row < rh; row++)
-                convert((uint8_t *)(blk + AWA_PIX_OFF + (y + row) * pitch + x * bpp), fb + (y + row) * w + x, rw, fmt);
+            if (x < x0) x0 = x;
+            if (y < y0) y0 = y;
+            if (x + rw > x1) x1 = x + rw;
+            if (y + rh > y1) y1 = y + rh;
+            wr(h, AWA_H_RECTS + (int)n * 2, (x << 16) | y);
+            wr(h, AWA_H_RECTS + (int)n * 2 + 1, (rw << 16) | rh);
+            n++;
         }
+        if (!n) x0 = y0 = 0;
+        bw = x1 - x0; bh = y1 - y0; pitch = bw * bpp;
+        for (row = 0; row < bh; row++) convert(pix + row * pitch, fb + (y0 + row) * w + x0, bw, fmt);
+        if (n) aar_publish(pix, (uint64_t)bh * pitch);
         wr(h, AWA_H_PITCH, pitch);
-        wr(h, AWA_H_NRECTS, (uint32_t)nrect);
-        for (k = 0; k < (uint32_t)nrect; k++) {
-            wr(h, AWA_H_RECTS + (int)k * 2, ((uint32_t)rect[k][0] << 16) | rect[k][1]);
-            wr(h, AWA_H_RECTS + (int)k * 2 + 1, ((uint32_t)rect[k][2] << 16) | rect[k][3]);
-        }
+        wr(h, AWA_H_BOX, (x0 << 16) | y0);
+        wr(h, AWA_H_BOX2, (bw << 16) | bh);
+        wr(h, AWA_H_NRECTS, n);
     }
     return 0;
 }
 
-int aar_main(int argc, char **argv)
+static void send(uint32_t tag, uint32_t a, uint32_t b)
+{
+    uint8_t m[AAR_MSG_BYTES];
+    memset(m, 0, sizeof(m));
+    put_be32(m, tag);
+    put_be32(m + 4, a);
+    put_be32(m + 8, b);
+    while (aar_msg_send(m) == AAR_E_BUSY && !aar_should_stop()) aar_sleep_us(500u);
+}
+
+/* a shared block for the 68k, named in HELO (0 bytes: no memory) */
+static void *new_block(uint32_t bytes, uint32_t *got)
 {
     aar_shared s;
+    memset(&s, 0, sizeof(s));
+    if (aar_shared_alloc(bytes, 4096u, 0u, &s) != AAR_OK) memset(&s, 0, sizeof(s));
+    *got = (uint32_t)s.bytes;
+    send(AWA_HELO, s.haddr, *got);
+    return s.ptr;
+}
+
+/* bigger pixels, in whole MiB; the 68k no longer uses the old ones */
+static void new_pixels(uint32_t bytes)
+{
+    if (pix) aar_shared_free(pix);
+    pix = (uint8_t *)new_block((bytes + 0xfffffu) & ~0xfffffu, &pix_bytes);
+}
+
+int aar_main(int argc, char **argv)
+{
     uint8_t m[AAR_MSG_BYTES];
+    uint32_t got;
     (void)argc; (void)argv;
 
-    if (!heap_init(48u << 20)) return 2;
-    if (aar_shared_alloc((uint64_t)AWA_BLOCK_MIB << 20, 4096u, 0u, &s) != AAR_OK) return 3;
-    blk = (volatile uint8_t *)s.ptr;
-    blk_bytes = (uint32_t)s.bytes;
-    wr(blk, AWA_H_MAGIC, AWA_TAG('A', 'W', 'A', 'R'));
-    aar_publish((const void *)blk, 64u);
-
-    memset(m, 0, sizeof(m));
-    put_be32(m, AWA_HELO);
-    put_be32(m + 4, s.haddr);
-    put_be32(m + 8, blk_bytes);
-    while (aar_msg_send(m) == AAR_E_BUSY) aar_sleep_us(1000u);
-
+    blk = (volatile uint8_t *)new_block(AWA_STATE_BYTES, &got);
+    if (!blk) return 0;
     for (;;) {
-        if (aar_msg_wait(2000000u) != AAR_OK) continue;
+        int w = aar_msg_wait(2000000u);
+        if (w == AAR_E_TIMEDOUT) continue;
+        if (w != AAR_OK) return 0;          /* asked to stop */
         while (aar_msg_poll(m) == 1) {
             uint32_t tag = get_be32(m), seq = get_be32(m + 4), r;
             if (tag == AWA_QUIT) return 0;
+            if (tag == AWA_SIZE) { new_pixels(seq); continue; }
             if (tag != AWA_DRAW) continue;
+            aar_acquire((const void *)blk, (uint64_t)AWA_STATE_BYTES);
             r = draw();
             wr(blk, AWA_H_STATUS, r);
             wr(blk, AWA_H_DONE, seq);
-            aar_publish((const void *)blk, (uint64_t)AWA_PIX_OFF);
-            memset(m, 0, sizeof(m));
-            put_be32(m, AWA_DONE);
-            put_be32(m + 4, seq);
-            put_be32(m + 8, r);
-            while (aar_msg_send(m) == AAR_E_BUSY) aar_sleep_us(500u);
+            aar_publish((const void *)blk, (uint64_t)AWA_STATE_BYTES);
+            send(AWA_DONE, seq, r);
         }
     }
 }

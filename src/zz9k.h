@@ -42,12 +42,14 @@ typedef struct {
     char name[21];
 } ZZ9KServiceInfo;
 
-enum { ZZ9K_OK = 0, ZZ9K_BUSY = 2, ZZ9K_UNSUPPORTED = 3 };
+enum { ZZ9K_OK = 0, ZZ9K_BUSY = 2, ZZ9K_UNSUPPORTED = 3, ZZ9K_NO_MEMORY = 6 };
 enum { ZZ9K_CODEC_MP3 = 1, ZZ9K_CODEC_FLAC = 2, ZZ9K_CODEC_VORBIS = 3 };
 #define ZZ9K_FMT_S16BE         2
+#define ZZ9K_FMT_S32BE         4       /* FLAC deeper than 16 bits, left-aligned */
 #define ZZ9K_ALLOC_HOST_WINDOW (1UL << 0)
 #define ZZ9K_ALLOC_CARD_ONLY   (1UL << 1)
 #define ZZ9K_FEED_EOF          (1UL << 0)
+#define ZZ9K_RES_NEED_INPUT    (1UL << 0)
 #define ZZ9K_RES_DONE          (1UL << 2)
 #define ZZ9K_RES_BACKPRESSURE  (1UL << 3)
 #define ZZ9K_SERVICE_AUDIO     0x0500
@@ -58,6 +60,8 @@ enum { ZZ9K_CODEC_MP3 = 1, ZZ9K_CODEC_FLAC = 2, ZZ9K_CODEC_VORBIS = 3 };
 
 extern struct Library *ZZ9KBase;
 
+/* A stream call that fails clears its result, session included: keep the
+   last good one. */
 int zz9k_query_service(ULONG id, ZZ9KServiceInfo *info);
 int zz9k_alloc_shared(ULONG length, ULONG align, ULONG flags, ZZ9KShared *buf);
 int zz9k_free_shared(ULONG handle);

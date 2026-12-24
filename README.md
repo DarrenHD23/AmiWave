@@ -81,7 +81,7 @@ directory, the same one Battery Buddy uses:
   and *Your favourites* lists them. They are the same favourites as the
   main window's star.
 
-Only stations AmiWave can play are listed: MP3 streams over plain http://.
+Only stations AmiWave can play are listed: MP3 streams (https:// needs AmiSSL).
 The search runs in the background, so the player keeps going meanwhile.
 
 The **playlist window** opens with the ♪ icon at the top right of the main
@@ -95,13 +95,15 @@ zz9000-drivers):
 - **Settings ▸ MP3 decoder ▸ ZZ9000 card (MP3, FLAC, Ogg)**: the card's ARM
   decodes, AmiWave reads the sound back and plays it through AHI (the
   ZZ9000AX), so the visualiser shows the real spectrum. FLAC and Ogg Vorbis
-  files and streams play too (firmware with those decoders). The status line
-  says `ZZ9000`, `ZZ9000 FLAC` or `ZZ9000 Ogg`; if the card can't take a track
-  it plays on the 68k and says why.
+  files and streams play too (firmware with those decoders), with their length
+  and seeking in files; FLAC may have up to 24 bits. The status line says
+  `ZZ9000`, `ZZ9000 FLAC` or `ZZ9000 Ogg`; if the card can't take an MP3 it
+  plays on the 68k and says why. FLAC and Ogg only play on the card.
 - **Settings ▸ Draw on the ZZ9000** (on by default): the smooth graphics run
   as a native ARM app (`AmiWave.arm`, beside the program) on the card's second
   core, and the card copies the changed parts straight into the screen, so
-  nothing crosses the Zorro bus. Needs `aar.library` and `mmu.library` 41+
+  nothing crosses the Zorro bus (while another window covers part of what
+  changes, the 68k copies it). Needs `aar.library` and `mmu.library` 41+
   (from the ZZ9000 drivers), a Zorro III card and a Picasso96 screen on it.
   The timings line then shows `ARM wait`.
 - **https://** gets the card's crypto acceleration when the AmiSSL from the
@@ -167,8 +169,9 @@ Megamix's driver.
 For PowerPC decoding: WarpOS (`powerpc.library` 14 or newer). PowerUP-only
 systems use the 68k decoder.
 
-Only plain `http://` streams are supported; most stations offer one. HTTPS,
-AAC and Ogg streams are not supported.
+Streams can be `http://`, or `https://` on 68k and AmigaOS 4 with AmiSSL 5
+installed. They must be MP3; with the ZZ9000 decoder, Ogg Vorbis works too. AAC
+and Opus streams are not supported.
 
 ## Menus
 

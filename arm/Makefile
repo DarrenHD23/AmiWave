@@ -6,6 +6,9 @@ AAR_FREESTANDING := 1
 APP := AmiWave
 SRCS := awarm.c ../src/hqrender.c ../src/rgbgfx.c ../src/viz.c ../src/fontdata.c
 CFLAGS += -I../src -Wno-error -w -std=gnu11 -O2
+# awarm.c has its own malloc, calloc and strlen: without these GCC makes
+# calloc's malloc + memset into a call to calloc, which never returns
+CFLAGS += -fno-builtin-malloc -fno-tree-loop-distribute-patterns
 include $(AAR_SDK)/mk/aar.mk
 
 ../AmiWave.arm: build/a32/AmiWave.elf

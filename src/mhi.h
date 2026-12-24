@@ -28,6 +28,7 @@
 #define MHIQ_BASS_CONTROL 30
 #define MHIQ_PREFACTOR_CONTROL 33
 #define MHIQ_10_BAND_EQ   35
+#define MHIQ_VOLUME_CONTROL 40
 
 /* the parameter for band 0..9 of the 10-band equaliser (MHI SDK) */
 #define MHI_EQ_BANDS 10
