@@ -63,9 +63,28 @@ jobs:
           name: dsp-module
           path: AmiWave.dsp
 
+  # The ZZ9000 ARM renderer (an AAR app) and the AAR client headers.
+  arm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain and AAR SDK
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-arm-none-eabi >/dev/null
+          sh tools/getaar.sh /tmp/aar
+      - name: Build AmiWave.arm
+        run: |
+          make -C arm AAR_SDK=/tmp/aar
+          cp arm/build/a32/AmiWave.elf AmiWave.arm
+          ls -la AmiWave.arm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arm-module
+          path: AmiWave.arm
+
   # The classic 68k build carries the PPC and DSP modules.
   build:
-    needs: [ppc, dsp]
+    needs: [ppc, dsp, arm]
     runs-on: ubuntu-latest
     container: amigadev/crosstools:m68k-amigaos
     steps:
@@ -78,6 +97,10 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: dsp-module
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: arm-module
 
       - name: Toolchain
         run: |
@@ -94,8 +117,10 @@ jobs:
             echo "could not download the CyberGraphX devkit - skipping"
           fi
 
-      - name: AmiSSL SDK (https)
-        run: sh tools/getamissl.sh /tmp/amissl
+      - name: AmiSSL SDK (https) and AAR headers
+        run: |
+          sh tools/getamissl.sh /tmp/amissl
+          sh tools/getaar.sh /tmp/aar
 
       - name: Which AmiSSL headers
         run: |
@@ -104,7 +129,7 @@ jobs:
 
       - name: Build and package
         run: |
-          make -j2 TARGET=classic AMISSL=/tmp/amissl/AmiSSL/Developer dist
+          make -j2 TARGET=classic AMISSL=/tmp/amissl/AmiSSL/Developer AAR=/tmp/aar dist
           # The 68060 traps on 64-bit MULx.L / DIVx.L (register pair operands).
           # Show which multiply / divide forms each build of the renderer uses.
           for t in "-m68020-60" "-m68020-60 -mtune=68030" "-m68020" "-m68060" "-mcpu=68060" "-m68040"; do

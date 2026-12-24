@@ -91,7 +91,7 @@ LDFLAGS  = $(CPU) $(SYS) $(STRIP)
 SRC = src/main.c src/player.c src/source.c src/playlist.c src/plwin.c src/vis.c \
       src/ppcdecoder.c src/dspvis.c src/rgbgfx.c src/hqrender.c src/fontdata.c \
       src/viz.c src/mp3info.c src/mhi.c src/mp3spec.c src/l3spec.c \
-      src/radio.c src/radiowin.c src/tls.c src/zz9k.c
+      src/radio.c src/radiowin.c src/tls.c src/zz9k.c src/armgfx.c
 MAD = libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huffman.c \
       libmad/layer12.c libmad/layer3.c libmad/stream.c libmad/synth.c \
       libmad/timer.c libmad/version.c
@@ -104,6 +104,18 @@ ifneq ($(wildcard $(AMISSL)/include/openssl/ssl.h),)
 ifneq ($(filter $(TARGET),classic vampire emu68 os4),)
   CFLAGS += -DAW_HAVE_AMISSL
   AMISSL_INC = -I$(AMISSL)/include
+endif
+endif
+endif
+
+# Drawing on the ZZ9000's ARM (classic build): the AAR SDK's client headers
+# (github.com/BlitterStudio/aar, MIT). The ARM app itself is arm/Makefile.
+AAR ?=
+ifneq ($(AAR),)
+ifneq ($(wildcard $(AAR)/client/include/proto/aar.h),)
+ifeq ($(TARGET),classic)
+  CFLAGS += -DAW_HAVE_AAR
+  AAR_INC = -I$(AAR)/client/include -I$(AAR)/include
 endif
 endif
 endif
@@ -128,6 +140,7 @@ $(B)/MHITest: tools/mhitest.c src/mhi.c src/mhi.h
 
 # AmiSSL's own headers must win over the (older) ones in the toolchain
 $(B)/tls.o: CFLAGS += $(AMISSL_INC)
+$(B)/armgfx.o: CFLAGS += $(AAR_INC)
 
 $(B)/%.o: src/%.c src/*.h
 	@mkdir -p $(B)
@@ -151,6 +164,7 @@ dist: $(EXE)
 	  $(MAKE) TARGET=$(TARGET) $(B)/MHITest && cp $(B)/MHITest $(DIST)/AmiWave/ || echo "note: MHITest not built"; \
 	  cp AmiWave.ppc $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.ppc not built (make ppc)"; \
 	  cp AmiWave.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.dsp not built (dsp/build.sh)"; \
+	  cp AmiWave.arm $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.arm not built (arm/Makefile)"; \
 	fi
 	cp README.md $(DIST)/AmiWave/AmiWave.readme
 	cp extras/AmiWave.info $(DIST)/AmiWave/AmiWave.info 2>/dev/null || true

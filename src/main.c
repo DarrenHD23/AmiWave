@@ -43,6 +43,7 @@
 #include "tables.h"
 #include "dspvis.h"
 #include "ppcdecoder.h"
+#include "armgfx.h"
 #include "mhi.h"
 #include "hqrender.h"
 #include "viz.h"
@@ -171,6 +172,9 @@ static BOOL hq_active;
 static uint32_t *hq_fb;
 static int hq_force_full = 1;   /* next HQ frame: redraw the whole window */
 static struct PPCGfx *ppc_gfx;  /* smooth drawing on the PowerPC, when open */
+static struct ARMGfx *arm_gfx;  /* smooth drawing on the ZZ9000's ARM, when open */
+static BOOL arm_failed, arm_scr_ok;
+static struct Window *arm_win;
 static BOOL ppc_gfx_failed;     /* don't keep retrying */
 static LONG hq_fb_size;
 static BOOL reopen_pending;
@@ -1007,6 +1011,7 @@ static void build_texts(const char **title, const char **artist, char *status)
             char a[12], b[12], c[12];
             fmt_ms(a, t_draw_us); fmt_ms(b, t_copy_us); fmt_ms(c, t_fft_us);
             sprintf(status + strlen(status), "   %s %s  copy %s  fft %s ms  %lu fps  %lu%%",
+                    (arm_gfx && app.armgfx && arm_scr_ok && hq_active) ? "ARM wait" :
                     (ppc_gfx && app.ppcgfx && hq_active) ? "PPC wait" : "draw",
                     a, b, c, (unsigned long)t_fps, (unsigned long)t_load);
             if (strcmp(disp_decoder, "DSP decoding") == 0) strcat(status, "  DSP dec");
@@ -1364,6 +1369,31 @@ static void ppc_failed(void)
     hq_force_full = 1;
 }
 
+static void arm_stop(const char *why)
+{
+    armgfx_close(arm_gfx);
+    arm_gfx = NULL;
+    arm_failed = TRUE;
+    arm_win = NULL;
+    if (why) {
+        aw_strlcpy(dsp_note, "ZZ9000 drawing off: ", sizeof(dsp_note));
+        strncat(dsp_note, why, sizeof(dsp_note) - 22);
+        decoder_note = 125;
+    }
+    hq_force_full = 1;
+}
+
+/* the frame the ARM drew since the last tick: the card copies it in */
+static void arm_collect(void)
+{
+    ULONG t0;
+    if (!armgfx_busy(arm_gfx)) return;
+    t0 = eclock();
+    if (!armgfx_finish(arm_gfx, app.win, CX0, CY0)) { arm_stop("the card stopped answering"); return; }
+    t_acc_draw += eclock() - t0;
+    t_frames++;
+}
+
 static void ppc_collect(void)
 {
     struct HQState d;
@@ -1390,6 +1420,7 @@ static void render_hq(int ahead)
     LONG need = (LONG)lay.w * lay.h * 4;
 
     ppc_collect();                  /* the PPC must be done with hq_fb */
+    arm_collect();
     if (need > hq_fb_size) {
         if (hq_fb) FreeVec(hq_fb);
         hq_fb = AllocVec(need, MEMF_ANY);
@@ -1444,6 +1475,36 @@ static void render_hq(int ahead)
     else st.play_icon = HQI_PLAY;
     st.fav = current_is_fav();
     st.mode_icon = mode_icon();
+
+    /* the ZZ9000's ARM, when the window is on that card's screen */
+    if (app.armgfx && !arm_gfx && !arm_failed) {
+        char err[96];
+        arm_gfx = armgfx_open(err, sizeof(err));
+        arm_win = NULL;
+        if (!arm_gfx) {
+            arm_failed = TRUE;
+            if (strncmp(err, "No aar", 6) != 0 && strncmp(err, "ARM drawing needs", 17) != 0) {
+                aw_strlcpy(dsp_note, "ZZ9000 drawing off: ", sizeof(dsp_note));
+                strncat(dsp_note, err, sizeof(dsp_note) - 22);
+                decoder_note = 125;
+            }
+        }
+    }
+    if (arm_gfx && app.armgfx) {
+        if (arm_win != app.win) {
+            arm_win = app.win;
+            arm_scr_ok = armgfx_screen_ok(arm_gfx, app.win);
+            st.force_full = 1;
+        }
+        if (arm_scr_ok) {
+            t0 = eclock();
+            if (!armgfx_start(arm_gfx, &st)) { arm_stop("the frame didn't fit"); st.force_full = 1; }
+            else {
+                if (!ahead) arm_collect();          /* clicks: show it now */
+                return;
+            }
+        }
+    }
 
     if (app.ppcgfx && !ppc_gfx && !ppc_gfx_failed) {
         char err[128];
@@ -1996,7 +2057,7 @@ enum {
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
-    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_PPCGFX, MI_DIRECT,
+    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_PPCGFX, MI_DIRECT, MI_ARMGFX,
     MI_EQ0, MI_EQ_LAST = MI_EQ0 + NEQ - 1
 };
 
@@ -2080,6 +2141,7 @@ static struct NewMenu newmenu[] = {
     {   NM_SUB, (STRPTR)"12 per second (saves CPU)", 0, CHECKIT, MX(2, 1), (APTR)MI_FPS_12 },
     {  NM_ITEM, (STRPTR)"Draw on the PowerPC",  0, CHECKIT | MENUTOGGLE | ONLY_PPC, 0, (APTR)MI_PPCGFX },
     {  NM_ITEM, (STRPTR)"Write straight to the screen", 0, CHECKIT | MENUTOGGLE | ONLY_68K, 0, (APTR)MI_DIRECT },
+    {  NM_ITEM, (STRPTR)"Draw on the ZZ9000",   0, CHECKIT | MENUTOGGLE | ONLY_68K, 0, (APTR)MI_ARMGFX },
     {  NM_ITEM, (STRPTR)"Show timings",         (STRPTR)"I", CHECKIT | MENUTOGGLE, 0, (APTR)MI_TIMINGS },
 
     {   NM_END, 0, 0, 0, 0, 0 }
@@ -2121,6 +2183,7 @@ static void sync_menus(void)
     check_item(menustrip, MI_TIMINGS, app.timings != 0);
     check_item(menustrip, MI_PPCGFX, app.ppcgfx != 0);
     check_item(menustrip, MI_DIRECT, app.direct != 0);
+    check_item(menustrip, MI_ARMGFX, app.armgfx != 0);
     for (i = 0; i < NEQ; i++) check_item(menustrip, MI_EQ0 + i, app.ps.mhi_eq == i);
     for (i = 0; i < NTHEMES; i++) check_item(menustrip, MI_THEME_0 + i, app.theme == i);
     check_item(menustrip, MI_WS_BORDERLESS, app.winstyle == WS_BORDERLESS);
@@ -2240,6 +2303,14 @@ static void menu_pick(UWORD code)
         case MI_VIS_OFF: set_visoff(); break;
         case MI_FPS_25: set_slowfps(0); break;
         case MI_PPCGFX: set_ppcgfx((it->Flags & CHECKED) ? 1 : 0); break;
+        case MI_ARMGFX:
+            app.armgfx = (it->Flags & CHECKED) ? 1 : 0;
+            arm_failed = FALSE;
+            if (!app.armgfx && arm_gfx) arm_stop(NULL);
+            arm_failed = FALSE;
+            hq_force_full = 1;
+            render();
+            break;
         case MI_DIRECT: {
             const char *f = direct_format();
             app.direct = (it->Flags & CHECKED) ? 1 : 0;
@@ -2436,8 +2507,9 @@ static void load_prefs(void)
     char line[320];
     if (!fh) return;
     if (FGets(fh, (STRPTR)line, sizeof(line))) {
-        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 250, dec = 0, dv = 1, ws = 0, hq = 1, vo = 0, sf = 0, ti = 0, pg = 1, eq = 0, di = 1;
-        if (sscanf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec, &dv, &ws, &hq, &vo, &sf, &ti, &pg, &eq, &di) >= 3) {
+        int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 250, dec = 0, dv = 1, ws = 0, hq = 1, vo = 0, sf = 0, ti = 0, pg = 1, eq = 0, di = 1, ag = 1;
+        if (sscanf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d", &t, &m, &v, &x, &y, &w, &h, &dec, &dv, &ws, &hq, &vo, &sf, &ti, &pg, &eq, &di, &ag) >= 3) {
+            app.armgfx = ag ? 1 : 0;
             app.direct = di ? 1 : 0;
             app.ps.mhi_eq = (eq >= 0 && eq < NEQ) ? eq : 0;
             app.ppcgfx = pg ? 1 : 0;
@@ -2468,9 +2540,9 @@ static void save_prefs(void)
     BPTR fh = Open((STRPTR)PREFS_FILE, MODE_NEWFILE);
     char line[200];
     if (!fh) return;
-    sprintf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
+    sprintf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
             app.win ? app.win->LeftEdge : -1, app.win ? app.win->TopEdge : -1,
-            app.win ? CW : 480, app.win ? CH : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps, app.timings, app.ppcgfx, app.ps.mhi_eq, app.direct);
+            app.win ? CW : 480, app.win ? CH : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps, app.timings, app.ppcgfx, app.ps.mhi_eq, app.direct, app.armgfx);
     FPuts(fh, (STRPTR)line);
     FPuts(fh, (STRPTR)"mhi=");
     FPuts(fh, (STRPTR)app.ps.mhi_driver);
@@ -2595,6 +2667,8 @@ static void close_main_window(void)
     hq_free();
     ppcgfx_close(ppc_gfx);
     ppc_gfx = NULL;
+    armgfx_close(arm_gfx);
+    arm_gfx = NULL;
     CloseWindow(app.win);
     app.win = NULL;
 }
@@ -2627,6 +2701,7 @@ int main(int argc, char **argv)
     app.hq = 1;
     app.ppcgfx = 1;
     app.direct = 1;
+    app.armgfx = 1;
     pl_init(&app.pl);
     pl_init(&app.favs);
     InitSemaphore(&app.ps.lock);
@@ -2721,6 +2796,7 @@ int main(int argc, char **argv)
                 tick_count++;
                 timing_roll();
                 ppc_collect();          /* the frame the PPC drew since the last tick */
+                arm_collect();
                 /* nothing playing: after 3 seconds (everything has fallen)
                    the visualiser stands still and costs nothing */
                 if (disp_state == PS_PLAYING) idle_ticks = 0;
