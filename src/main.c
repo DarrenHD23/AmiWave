@@ -425,8 +425,8 @@ static void do_layout(void)
     }
     lay.text_x = m;
     lay.title_y = h * 3 / 100;
-    lay.title_px = h * 115 / 1000;
-    lay.artist_px = h * 75 / 1000;
+    lay.title_px = h * 103 / 1000;
+    lay.artist_px = h * 67 / 1000;
     lay.artist_y = lay.title_y + lay.title_px * 108 / 100;
 
     /* the visualiser: its own band, full width */
@@ -458,7 +458,7 @@ static void do_layout(void)
     right = bl ? w - m - h * 10 / 100 : w - m;      /* the resize grip has the corner */
     lay.vol_r = h * 4 / 100 < 5 ? 5 : h * 4 / 100;
     lay.vol_x1 = right;
-    lay.vol_x0 = right - (w * 13 / 100 > h * 30 / 100 ? h * 30 / 100 : w * 13 / 100);
+    lay.vol_x0 = right - (w * 20 / 100 > h * 45 / 100 ? h * 45 / 100 : w * 20 / 100);
     lay.vol_icon_x = lay.vol_x0 - lay.vol_r * 2 - h * 2 / 100;
     lay.pb_x0 = m;
     lay.pb_x1 = lay.vol_icon_x - lay.vol_r - h * 5 / 100;
