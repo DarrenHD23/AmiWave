@@ -14,6 +14,7 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 
+#include <stdio.h>
 #include <string.h>
 
 #include "shared.h"
@@ -81,7 +82,17 @@ struct Player {
     int                  seek_pm;
     struct Library      *mhi_base;   /* the MHI driver, while open */
     char                 mhi_path[256];
+    ULONG                mhi_t0, mhi_t_open;     /* 1/50 s, for ps->mhi_times */
 };
+
+static ULONG ticks50(void)
+{
+    struct DateStamp ds;
+    DateStamp(&ds);
+    return (ULONG)ds.ds_Days * 4320000UL + (ULONG)ds.ds_Minute * 3000UL + (ULONG)ds.ds_Tick;
+}
+
+static void tsec(char *d, ULONG t) { sprintf(d, "%lu.%lu", (unsigned long)(t / 50), (unsigned long)((t % 50) / 5)); }
 
 static struct PlayerShared *g_ps;
 static struct Player *g_pl;
@@ -598,6 +609,8 @@ static BOOL want_mhi(struct Player *pl)
     aw_strlcpy(path, pl->ps->mhi_driver, sizeof(path));
     ReleaseSemaphore(&pl->ps->lock);
     if (pl->ps->decoder_pref != DEC_MHI || !path[0]) return FALSE;
+    pl->mhi_t0 = ticks50();
+    pl->mhi_t_open = 0;
     if (pl->mhi_base && strcmp(path, pl->mhi_path) == 0) return TRUE;
     if (pl->mhi_base) { CloseLibrary(pl->mhi_base); pl->mhi_base = NULL; }
     /* a driver can take a while to start its hardware (mhimdev starts
@@ -608,6 +621,7 @@ static BOOL want_mhi(struct Player *pl)
     ReleaseSemaphore(&pl->ps->lock);
     notify(pl);
     pl->mhi_base = OpenLibrary((STRPTR)path, 0);
+    pl->mhi_t_open = ticks50() - pl->mhi_t0;
     if (!pl->mhi_base && !strchr(path, ':') && !strchr(path, '/')) {
         /* a bare name: look in LIBS:MHI/ like the other MHI players */
         char full[300] = "LIBS:MHI/";
@@ -706,6 +720,11 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         return PC_NONE;
     }
 
+    {
+        ULONG dec = ticks50() - pl->mhi_t0;
+        dec = dec > pl->mhi_t_open ? dec - pl->mhi_t_open : 0;
+        pl->mhi_t_open |= dec << 16;    /* decoder time in the upper half */
+    }
     ObtainSemaphore(&ps->lock);
     {   /* say which driver plays: "DSP decoding" for dsp3210mpeg's
            mhimdev, otherwise "MHI" and the driver's name */
@@ -848,8 +867,16 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         }
 
         if (!started && queued > 0 && (queued >= MHI_NBUF / 2 || eof)) {
+            char o[12], d[12], q[12];
             clock_run = 0;
             mhi_play(b, h);
+            /* how long each step took, for Show timings */
+            tsec(o, pl->mhi_t_open & 0xffff);
+            tsec(d, pl->mhi_t_open >> 16);
+            tsec(q, ticks50() - pl->mhi_t0);
+            ObtainSemaphore(&ps->lock);
+            sprintf(ps->mhi_times, "open %s dec %s play %s s", o, d, q);
+            ReleaseSemaphore(&ps->lock);
             set_state(pl, PS_PLAYING, NULL);
             started = 1;
             dry = 0;

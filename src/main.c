@@ -240,6 +240,8 @@ static ULONG disp_elapsed, disp_bitrate, disp_rate;
 static BOOL disp_stream;
 static char disp_decoder[24];
 static char disp_mhi_note[64];
+static char disp_mhi_times[48];
+static ULONG gui_stall;                 /* the longest gap between GUI ticks lately, 1/50 s */
 
 static int pressed = -1, hover_press = -1;
 static int dragging, resizing;
@@ -1017,6 +1019,13 @@ static void build_texts(const char **title, const char **artist, char *status)
                     (ppc_gfx && app.ppcgfx && hq_active) ? "PPC wait" : "draw",
                     a, b, c, (unsigned long)t_fps, (unsigned long)t_load);
             if (strcmp(disp_decoder, "DSP decoding") == 0) strcat(status, "  DSP dec");
+            if (app.decoder == DEC_MHI && disp_mhi_times[0]) {
+                strcat(status, "  MHI ");
+                strcat(status, disp_mhi_times);
+            }
+            if (gui_stall >= 25)
+                sprintf(status + strlen(status), "  GUI stuck %lu.%lu s", (unsigned long)(gui_stall / 50),
+                        (unsigned long)((gui_stall % 50) / 5));
         } else {
         if (disp_bitrate) sprintf(status + strlen(status), "   %lu kbps", (unsigned long)disp_bitrate);
         if (disp_rate) sprintf(status + strlen(status), "   %lu.%lu kHz",
@@ -1852,6 +1861,7 @@ static void status_changed(void)
     disp_stream = ps->is_stream;
     aw_strlcpy(disp_decoder, ps->decoder, sizeof(disp_decoder));
     aw_strlcpy(disp_mhi_note, ps->mhi_note, sizeof(disp_mhi_note));
+    aw_strlcpy(disp_mhi_times, ps->mhi_times, sizeof(disp_mhi_times));
     finished = ps->finished;
     ps->finished = 0;
     ps->title[0] = 0;          /* only take new titles */
@@ -2830,6 +2840,16 @@ int main(int argc, char **argv)
                 timer_pending = FALSE;
                 tick_count++;
                 timing_roll();
+                {   /* a long gap between ticks: the GUI (or the whole Amiga) was stuck */
+                    static ULONG last, since;
+                    struct DateStamp ds;
+                    ULONG now;
+                    DateStamp(&ds);
+                    now = (ULONG)ds.ds_Days * 4320000UL + (ULONG)ds.ds_Minute * 3000UL + (ULONG)ds.ds_Tick;
+                    if (last && now - last > gui_stall) { gui_stall = now - last; since = 0; }
+                    if (gui_stall && ++since > 25 * 60) gui_stall = 0;     /* shown for a minute */
+                    last = now;
+                }
                 if (meter) {
                     meter->dsp_active = dspvis_active();
                     meter->dsp_frames = dspvis_done_frames;
