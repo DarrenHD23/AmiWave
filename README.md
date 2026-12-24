@@ -214,7 +214,11 @@ change. If it still takes too much CPU:
       copy ENV:MHIMDEV ENVARC:
 
   The archive's `MHITest` tool (run it from a Shell) checks whether an MHI
-  driver will start, and shows that setting.
+  driver will start, and shows that setting. It also times how long the
+  driver takes to open, to give the first decoder and to close, and says
+  whether the whole Amiga was stopped meanwhile. mhimdev starts
+  dsp3210mpeg.device and loads the DSP when it opens, which can take several
+  seconds; AmiWave's status line says "starting the driver..." until then.
 - **Settings ▸ Show timings** (key `I`) puts the time per frame in the status
   line: `draw` (building the picture), `copy` (getting it to the screen),
   `fft` (the spectrum maths), the frames drawn per second, and how much of the

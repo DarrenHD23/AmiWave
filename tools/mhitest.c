@@ -12,6 +12,7 @@
  */
 #include <exec/types.h>
 #include <exec/libraries.h>
+#include <exec/execbase.h>
 #include <exec/tasks.h>
 #include <dos/dos.h>
 #include <dos/dostags.h>
@@ -28,6 +29,38 @@ static volatile int child_result;
 static struct Task *parent;
 static BYTE done_sig;
 static int child_opens;
+
+/* timing: wall clock in 1/50 s, and a ticker process that counts while
+   other tasks can run, so a frozen system (Forbid) shows as missing ticks */
+static volatile ULONG ticker_count;
+static volatile int ticker_stop, ticker_gone;
+
+static ULONG ticks_now(void)
+{
+    struct DateStamp ds;
+    DateStamp(&ds);
+    return (ULONG)ds.ds_Days * 4320000UL + (ULONG)ds.ds_Minute * 3000UL + (ULONG)ds.ds_Tick;
+}
+
+static void ticker(void)
+{
+    while (!ticker_stop) { Delay(1); ticker_count++; }
+    Forbid();
+    ticker_gone = 1;
+}
+
+static void timed(const char *what, ULONG t0, ULONG c0)
+{
+    ULONG dt = ticks_now() - t0, ran = ticker_count - c0;
+    printf("  %-34s %lu.%02lu s", what, dt / 50, (dt % 50) * 2);
+    if (dt >= 25) {
+        ULONG frozen = dt > ran ? dt - ran : 0;
+        if (frozen * 4 >= dt * 3) printf(" - the whole Amiga was stopped");
+        else if (frozen * 4 >= dt) printf(" - the Amiga was stopped %lu.%01lu s of it", frozen / 50, (frozen % 50) / 5);
+        else printf(" - other programs kept running");
+    }
+    printf("\n");
+}
 
 static int try_alloc(struct Library *b, const char *how)
 {
@@ -129,10 +162,27 @@ int main(int argc, char **argv)
 {
     struct Library *b;
     const char *s;
+    ULONG t0, c0;
+    struct Process *tp;
     libname = argc > 1 ? argv[1] : "LIBS:MHI/mhimdev.library";
     printf("MHITest: %s\n", libname);
+    {
+        const char *f = strrchr(libname, '/'), *c = strrchr(libname, ':');
+        struct Library *in;
+        if (!f || (c && c > f)) f = c;
+        f = f ? f + 1 : libname;
+        Forbid();
+        in = (struct Library *)FindName(&SysBase->LibList, (STRPTR)f);
+        Permit();
+        printf("  %s\n", in ? "already in memory" : "not in memory yet (loads from disk)");
+    }
+    tp = CreateNewProcTags(NP_Entry, (ULONG)ticker, NP_Name, (ULONG)"MHITest ticker",
+                           NP_Priority, 0, TAG_DONE);
+    Delay(5);
+    t0 = ticks_now(); c0 = ticker_count;
     b = OpenLibrary((STRPTR)libname, 0);
-    if (!b) { printf("  the driver doesn't open\n"); return 10; }
+    timed("opening the driver took", t0, c0);
+    if (!b) { printf("  the driver doesn't open\n"); goto end; }
     printf("  version %d.%d, open count %d\n", b->lib_Version, b->lib_Revision, b->lib_OpenCnt);
     s = (const char *)mhi_query(b, MHIQ_DECODER_NAME);
     if (s) printf("  decoder name: %s\n", s);
@@ -151,7 +201,9 @@ int main(int argc, char **argv)
     done_sig = AllocSignal(-1);
     shared_base = b;
 
+    t0 = ticks_now(); c0 = ticker_count;
     try_alloc(b, "1. from this Shell:");
+    timed("   (the first decoder took)", t0, c0);
     if (done_sig >= 0) {
         try_child(0, "2. from a new process:");
         try_child(1, "3. new process opening the driver:");
@@ -164,6 +216,10 @@ int main(int argc, char **argv)
         play_test(b, argv[2], 6, 64, "C. 6 s, volume set to 64 (as AmiWave at 64%)");
     }
     if (done_sig >= 0) FreeSignal(done_sig);
+    t0 = ticks_now(); c0 = ticker_count;
     CloseLibrary(b);
-    return 0;
+    timed("closing the driver took", t0, c0);
+end:
+    if (tp) { ticker_stop = 1; while (!ticker_gone) Delay(2); }
+    return b ? 0 : 10;
 }

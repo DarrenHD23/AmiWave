@@ -600,6 +600,13 @@ static BOOL want_mhi(struct Player *pl)
     if (pl->ps->decoder_pref != DEC_MHI || !path[0]) return FALSE;
     if (pl->mhi_base && strcmp(path, pl->mhi_path) == 0) return TRUE;
     if (pl->mhi_base) { CloseLibrary(pl->mhi_base); pl->mhi_base = NULL; }
+    /* a driver can take a while to start its hardware (mhimdev starts
+       dsp3210mpeg.device and loads the DSP): say what we wait for */
+    mhi_failed(pl, ": starting the driver...");
+    ObtainSemaphore(&pl->ps->lock);
+    pl->ps->decoder[0] = 0;
+    ReleaseSemaphore(&pl->ps->lock);
+    notify(pl);
     pl->mhi_base = OpenLibrary((STRPTR)path, 0);
     if (!pl->mhi_base && !strchr(path, ':') && !strchr(path, '/')) {
         /* a bare name: look in LIBS:MHI/ like the other MHI players */
@@ -671,6 +678,8 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     for (i = 0; i < MHI_NBUF; i++) if (!bufs[i]) break;
     if (sig >= 0 && i == MHI_NBUF) {
         int tries;
+        mhi_failed(pl, ": getting a decoder...");
+        notify(pl);
         /* a driver may need a moment to get its hardware back (the DSP was
            just let go of, or the last track's decoder is still closing) */
         for (tries = 0; tries < 6 && !(h = mhi_alloc_decoder(b, FindTask(NULL), 1UL << sig)); tries++)
