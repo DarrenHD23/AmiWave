@@ -241,7 +241,7 @@ static ULONG disp_elapsed, disp_bitrate, disp_rate;
 static BOOL disp_stream;
 static char disp_decoder[24];
 static char disp_mhi_note[64];
-static char disp_mhi_times[72];
+static char disp_mhi_times[100];
 static ULONG gui_stall;                 /* the longest gap between GUI ticks lately, 1/50 s */
 
 static int pressed = -1, hover_press = -1;
@@ -1104,7 +1104,7 @@ static void draw_text(void)
 {
     WORD x = lay.text_x, maxw = text_maxw(x);
     WORD y = lay.title_y;
-    char status[200];
+    char status[320];
     const char *title, *artist;
 
     build_texts(&title, &artist, status);
@@ -1459,7 +1459,7 @@ static void render_hq(int ahead)
     ULONG t0, t1;
     static int lit[VIS_MAX_BARS], pk[VIS_MAX_BARS];
     struct HQState st;
-    char status[200];
+    char status[320];
     const char *title, *artist;
     int i;
     LONG need = (LONG)lay.w * lay.h * 4;

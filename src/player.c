@@ -797,6 +797,11 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     ULONG t_q1 = 0, t_spec = 0;         /* 1/50 s: the first MHIQueueBuffer, the spectra */
     ULONG tail = 0;                     /* polls since the last buffer went to the driver */
     unsigned long long done = 0;        /* audio bytes played (returned by the driver) */
+    unsigned long long qbytes = 0;      /* audio bytes given to the driver */
+    ULONG returned = 0;                 /* buffers the driver gave back */
+    ULONG play_t0 = 0, pause_t0 = 0;    /* 1/50 s: when playing started (less pauses) */
+    char times0[100];                   /* ps->mhi_times without the live part */
+    int mtail = 0;
     ULONG base_ms = 0;
     BYTE sig;
     APTR h = NULL;
@@ -926,11 +931,13 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             if (c == PC_PAUSE) {
                 if (pl->src.is_net) { result = PC_NONE; break; }   /* live: stop */
                 mhi_pause(b, h);
+                pause_t0 = ticks50();
                 set_state(pl, PS_PAUSED, NULL);
                 do {
                     Wait(CMD_SIGS);
                     c = take_cmd(pl);
                 } while (c == PC_NONE);
+                play_t0 += ticks50() - pause_t0;      /* the pause doesn't count */
                 if (c == PC_RESUME || c == PC_PAUSE) {
                     clock_run = 0;
                     mhi_play(b, h);
@@ -946,6 +953,8 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                     queued = 0;
                     eof = 0;
                     done = 0;
+                    qbytes = 0;
+                    mtail = 0;
                     base_ms = (ULONG)((unsigned long long)pl->src.mi.duration_ms * pl->seek_pm / 1000);
                     started = 0;
                     if (spec) mp3spec_reset(spec, 0);
@@ -967,7 +976,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 for (i = 0; i < MHI_NBUF; i++) if (bufs[i] == e) upto = seq[i];
                 if (!upto) continue;                /* one from before a stop */
                 for (i = 0; i < MHI_NBUF; i++)
-                    if (seq[i] && seq[i] <= upto) { seq[i] = 0; queued--; done += sizes[i]; }
+                    if (seq[i] && seq[i] <= upto) { seq[i] = 0; queued--; done += sizes[i]; returned++; }
                 busy = 1;
             }
         }
@@ -1008,6 +1017,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             }
             seq[i] = next_seq++;
             queued++;
+            qbytes += (ULONG)n;
             busy = 1;
             /* mhimdev takes one buffer at once, but holds up the next ones
                until it plays: start it now, queue the rest after */
@@ -1036,10 +1046,12 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             tsec(q1, t_q1);
             tsec(sp, t_spec);
             ObtainSemaphore(&ps->lock);
-            sprintf(ps->mhi_times, "open %s dec %s queue %s (max %s spec %s) play %s s", o, d, q, q1, sp, p);
+            sprintf(times0, "open %s dec %s queue %s (max %s spec %s) play %s s", o, d, q, q1, sp, p);
+            aw_strlcpy(ps->mhi_times, times0, sizeof(ps->mhi_times));
             ReleaseSemaphore(&ps->lock);
             set_state(pl, PS_PLAYING, NULL);
             started = 1;
+            play_t0 = ticks50();
             dry = 0;
         }
         if (ps->volume != last_vol) {
@@ -1054,6 +1066,31 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 ms = base_ms + (ULONG)(done * pl->src.mi.duration_ms / pl->src.mi.bytes);
             else
                 ms = base_ms + (ULONG)(ps->bitrate ? done * 8 / ps->bitrate : 0);
+            if (mdev && started) {
+                /* mhimdev gives buffers back late or not at all: count the
+                   time since it started playing, but never past the data
+                   it has been given */
+                ULONG run = (ticks50() - play_t0) * 20, qms;
+                if (pl->src.seekable && pl->src.mi.bytes)
+                    qms = (ULONG)(qbytes * pl->src.mi.duration_ms / pl->src.mi.bytes);
+                else
+                    qms = (ULONG)(ps->bitrate ? qbytes * 8 / ps->bitrate : 0);
+                if (run > qms) run = qms;
+                ms = base_ms + run;
+                /* the whole file given and played out: the track is over */
+                if (eof && run >= qms) {
+                    if (++mtail > 25) { *finished = 1; break; }
+                }
+                {   /* show what the driver holds, for Show timings */
+                    static ULONG lastsec;
+                    if (ms / 1000 != lastsec) {
+                        lastsec = ms / 1000;
+                        ObtainSemaphore(&ps->lock);
+                        sprintf(ps->mhi_times, "%s  holds %d/%d back %lu", times0, queued, MHI_NBUF, (unsigned long)returned);
+                        ReleaseSemaphore(&ps->lock);
+                    }
+                }
+            }
             if (ms / 1000 != ps->elapsed) {
                 ObtainSemaphore(&ps->lock);
                 ps->elapsed = ms / 1000;
