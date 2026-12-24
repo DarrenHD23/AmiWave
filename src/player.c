@@ -807,6 +807,25 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             if (c == PC_SEEK) {
                 if (pl->src.seekable && src_seek(&pl->src, pl->seek_pm) == 0) {
                     mhi_stop(b, h);                   /* the driver forgets every buffer */
+                    if (mdev) {
+                        /* mhimdev doesn't play again after MHIStop: start
+                           over with a new decoder */
+                        Delay(3);
+                        mhi_free_decoder(b, h);
+                        h = mhi_alloc_decoder(b, FindTask(NULL), 1UL << sig);
+                        if (!h) {
+                            mhi_failed(pl, " refused to go on after the seek");
+                            set_state(pl, PS_ERROR, "The MHI driver stopped after the seek");
+                            *failed = 1;
+                            result = PC_NONE;
+                            goto gone;
+                        }
+                        last_vol = -1;
+                        last_eq = -1;
+                        pl->mhi_t0 = ticks50();
+                        pl->mhi_t_open = 0;
+                        t_q1 = t_spec = 0;
+                    }
                     for (i = 0; i < MHI_NBUF; i++) seq[i] = 0;
                     queued = 0;
                     eof = 0;
@@ -1002,6 +1021,7 @@ out:
        it a moment before the decoder's memory goes */
     Delay(3);
     mhi_free_decoder(b, h);
+gone:
     FreeSignal(sig);
     mp3spec_free(spec);
     for (i = 0; i < MHI_NBUF; i++) if (bufs[i]) FreeVec(bufs[i]);
