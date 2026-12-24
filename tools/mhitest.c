@@ -184,6 +184,18 @@ static void life_test(struct Library *b, const char *file)
     if (!h) { printf("  the new decoder was REFUSED\n"); goto out; }
     Seek(fh, 0, OFFSET_BEGINNING);
     run_part(b, h, fh, 8, "C. another new decoder, 8 s");
+    /* what AmiWave sends: volume, and a flat equaliser if the driver has one */
+    mhi_stop(b, h);
+    mhi_set_param(b, h, MHIP_VOLUME, 87);
+    if (mhi_query(b, MHIQ_10_BAND_EQ) == 1) {
+        int k;
+        for (k = 0; k < MHI_EQ_BANDS; k++) mhi_set_param(b, h, mhi_eq_band[k], 50);
+    }
+    if (mhi_query(b, MHIQ_PREFACTOR_CONTROL) == 1) mhi_set_param(b, h, MHIP_PREFACTOR, 50);
+    printf("  (10-band EQ %s, prefactor %s)\n", mhi_query(b, MHIQ_10_BAND_EQ) == 1 ? "yes" : "no",
+           mhi_query(b, MHIQ_PREFACTOR_CONTROL) == 1 ? "yes" : "no");
+    Seek(fh, 0, OFFSET_BEGINNING);
+    run_part(b, h, fh, 8, "D. the same decoder with AmiWave's settings (volume 87, flat EQ), 8 s");
 out:
     if (h) { mhi_stop(b, h); Delay(3); mhi_free_decoder(b, h); }
     if (fh) Close(fh);

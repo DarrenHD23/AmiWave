@@ -918,6 +918,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         int c, busy = 0;
 
         /* the equaliser preset (0 .. 50 flat .. 100 is taken as -12 .. +12 dB) */
+        if (mdev && ps->mhi_eq != last_eq) last_eq = ps->mhi_eq;   /* mhimdev: leave its sound alone */
         if (ps->mhi_eq != last_eq && ps->mhi_eq >= 0 && ps->mhi_eq < NEQ) {
             const signed char *g = mhi_eq_preset[ps->mhi_eq];
             int k, boost = 0;
@@ -1079,7 +1080,11 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         }
         if (ps->volume != last_vol) {
             last_vol = ps->volume;
-            mhi_set_param(b, h, MHIP_VOLUME, (ULONG)last_vol * vol_full / 64);
+            {
+                ULONG v = (ULONG)last_vol * vol_full / 64;
+                if (v > 100) v = 100;
+                mhi_set_param(b, h, MHIP_VOLUME, v);
+            }
         }
 
         /* elapsed time from the bytes played */
