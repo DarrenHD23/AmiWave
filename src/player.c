@@ -708,6 +708,14 @@ static void mhi_failed(struct Player *pl, const char *what)
     ReleaseSemaphore(&pl->ps->lock);
 }
 
+/* takes back what a driver has finished with, without keeping any of it;
+   bounded, in case a driver hands the same buffer back again and again */
+static void mhi_drain(struct Library *b, APTR h)
+{
+    int n;
+    for (n = 0; n < 32 && mhi_get_empty(b, h); n++) ;
+}
+
 /* lets go of a kept mhimdev decoder (another driver, another decoder, quit) */
 static void mhi_release(struct Player *pl)
 {
@@ -823,7 +831,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         sig = pl->mhi_keep_sig;
         for (i = 0; i < MHI_NBUF; i++) { bufs[i] = pl->mhi_keep_bufs[i]; seq[i] = 0; sizes[i] = 0; }
         pl->mhi_keep = NULL;
-        while (mhi_get_empty(b, h)) ;           /* anything left from before */
+        mhi_drain(b, h);                        /* anything left from before */
         SetSignal(0, 1UL << sig);
     } else {
     for (i = 0; i < MHI_NBUF; i++) { bufs[i] = AllocVec(MHI_BUFSZ, MEMF_PUBLIC); seq[i] = 0; sizes[i] = 0; }
@@ -950,7 +958,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             if (c == PC_SEEK) {
                 if (pl->src.seekable && src_seek(&pl->src, pl->seek_pm) == 0) {
                     mhi_stop(b, h);                   /* the driver forgets every buffer */
-                    while (mhi_get_empty(b, h)) ;     /* buffers from before the stop */
+                    mhi_drain(b, h);                  /* buffers from before the stop */
                     for (i = 0; i < MHI_NBUF; i++) seq[i] = 0;
                     queued = 0;
                     eof = 0;
@@ -973,7 +981,8 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         /* buffers the driver has finished with: that one and all before it */
         {
             APTR e;
-            while ((e = mhi_get_empty(b, h)) != NULL) {
+            int guard = MHI_NBUF * 2;           /* a driver that keeps answering doesn't hang us */
+            while (guard-- > 0 && (e = mhi_get_empty(b, h)) != NULL) {
                 ULONG upto = 0;
                 for (i = 0; i < MHI_NBUF; i++) if (bufs[i] == e) upto = seq[i];
                 if (!upto) continue;                /* one from before a stop */
@@ -1189,7 +1198,7 @@ out:
     Delay(3);
     if (mdev && MHI_NBUF <= 8) {
         /* keep it, with its buffers and signal, for the next track */
-        while (mhi_get_empty(b, h)) ;
+        mhi_drain(b, h);
         pl->mhi_keep = h;
         pl->mhi_keep_sig = sig;
         for (i = 0; i < MHI_NBUF; i++) pl->mhi_keep_bufs[i] = bufs[i];
