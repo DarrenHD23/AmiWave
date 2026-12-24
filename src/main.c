@@ -241,7 +241,7 @@ static ULONG disp_elapsed, disp_bitrate, disp_rate;
 static BOOL disp_stream;
 static char disp_decoder[24];
 static char disp_mhi_note[64];
-static char disp_mhi_times[48];
+static char disp_mhi_times[72];
 static ULONG gui_stall;                 /* the longest gap between GUI ticks lately, 1/50 s */
 
 static int pressed = -1, hover_press = -1;
@@ -425,8 +425,8 @@ static void do_layout(void)
     }
     lay.text_x = m;
     lay.title_y = h * 3 / 100;
-    lay.title_px = h * 14 / 100;
-    lay.artist_px = h * 9 / 100;
+    lay.title_px = h * 115 / 1000;
+    lay.artist_px = h * 75 / 1000;
     lay.artist_y = lay.title_y + lay.title_px * 108 / 100;
 
     /* the visualiser: its own band, full width */

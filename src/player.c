@@ -671,7 +671,8 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     LONG sizes[MHI_NBUF];
     ULONG seq[MHI_NBUF], next_seq = 1;  /* 0: not queued */
     int i, queued = 0, eof = 0, result = PC_NONE, last_vol = -1, started = 0, dry = 0, vol_full = 100;
-    int last_eq = -1, eq10 = 0, eq3 = 0, has_pre = 0;
+    int last_eq = -1, eq10 = 0, eq3 = 0, has_pre = 0, mdev = 0;
+    ULONG t_q1 = 0, t_spec = 0;         /* 1/50 s: the first MHIQueueBuffer, the spectra */
     ULONG tail = 0;                     /* polls since the last buffer went to the driver */
     unsigned long long done = 0;        /* audio bytes played (returned by the driver) */
     ULONG base_ms = 0;
@@ -735,7 +736,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         for (k = 0; nm[k]; k++) if (nm[k] >= 'A' && nm[k] <= 'Z') nm[k] += 32;
         f = nm;
         if (strncmp(f, "mhi", 3) == 0 && f[3]) f += 3;     /* mhiz3660 -> z3660 */
-        if (strstr(nm, "mdev") || strstr(nm, "dsp")) aw_strlcpy(ps->decoder, "DSP decoding", sizeof(ps->decoder));
+        if (strstr(nm, "mdev") || strstr(nm, "dsp")) { aw_strlcpy(ps->decoder, "DSP decoding", sizeof(ps->decoder)); mdev = 1; }
         else {
             aw_strlcpy(ps->decoder, "MHI ", sizeof(ps->decoder));
             aw_strlcpy(ps->decoder + 4, f, sizeof(ps->decoder) - 4);
@@ -859,15 +860,25 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 }
             }
             sizes[i] = n;
-            if (spec) mp3spec_feed(spec, bufs[i], n);
-            if (!mhi_queue_buffer(b, h, bufs[i], n)) break;
+            {
+                ULONG t = ticks50();
+                if (spec) mp3spec_feed(spec, bufs[i], n);
+                if (!started) t_spec += ticks50() - t;
+            }
+            {
+                ULONG t = ticks50(), ok = mhi_queue_buffer(b, h, bufs[i], n);
+                if (!queued && !started) t_q1 = ticks50() - t;
+                if (!ok) break;
+            }
             seq[i] = next_seq++;
             queued++;
             busy = 1;
         }
 
-        if (!started && queued > 0 && (queued >= MHI_NBUF / 2 || eof)) {
-            char o[12], d[12], q[12], p[12];
+        /* mhimdev: play from the first buffer on (it seems to hold up each
+           buffer queued before MHIPlay) */
+        if (!started && queued > 0 && (queued >= MHI_NBUF / 2 || eof || mdev)) {
+            char o[12], d[12], q[12], p[12], q1[12], sp[12];
             ULONG tq = ticks50(), tp;
             BYTE pri;
             clock_run = 0;
@@ -883,8 +894,10 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             tsec(d, pl->mhi_t_open >> 16);
             tsec(q, tq - pl->mhi_t0 - (pl->mhi_t_open & 0xffff) - (pl->mhi_t_open >> 16));
             tsec(p, tp - tq);
+            tsec(q1, t_q1);
+            tsec(sp, t_spec);
             ObtainSemaphore(&ps->lock);
-            sprintf(ps->mhi_times, "open %s dec %s queue %s play %s s", o, d, q, p);
+            sprintf(ps->mhi_times, "open %s dec %s queue %s (1st %s spec %s) play %s s", o, d, q, q1, sp, p);
             ReleaseSemaphore(&ps->lock);
             set_state(pl, PS_PLAYING, NULL);
             started = 1;
