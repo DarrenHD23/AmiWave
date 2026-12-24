@@ -178,6 +178,8 @@ dist: $(EXE)
 	fi
 	cp README.md $(DIST)/AmiWave/AmiWave.readme
 	cp extras/AmiWave.info $(DIST)/AmiWave/AmiWave.info 2>/dev/null || true
+	[ ! -f $(DIST)/AmiWave/DSPMonitor ] || cp extras/DSPMonitor.info $(DIST)/AmiWave/DSPMonitor.info
+	[ ! -f $(DIST)/AmiWave/ARMMonitor ] || cp extras/ARMMonitor.info $(DIST)/AmiWave/ARMMonitor.info
 	cp extras/drawer.info $(DIST)/AmiWave.info 2>/dev/null || true
 	cd $(DIST) && (lha ao5 ../../AmiWave-$(TARGET).lha AmiWave AmiWave.info >/dev/null 2>&1 || \
 	               lha a ../../AmiWave-$(TARGET).lha AmiWave >/dev/null 2>&1 || true)

@@ -4,7 +4,50 @@ import struct, math
 
 W, H = 56, 30
 
+FONT = {   # 3x5 letters
+    'D': ["110", "101", "101", "101", "110"], 'S': ["011", "100", "010", "001", "110"],
+    'P': ["110", "101", "110", "100", "100"], 'A': ["010", "101", "111", "101", "101"],
+    'R': ["110", "101", "110", "101", "101"], 'M': ["101", "111", "111", "101", "101"],
+}
+
+def chip(label, selected=False):
+    """A chip with pins, its name, and a load gauge under it."""
+    px = [[0] * W for _ in range(H)]
+    x0, x1, y0, y1 = 12, 43, 3, 19
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            px[y][x] = 1
+    for x in range(x0 + 2, x1 - 1, 3):          # pins top and bottom
+        px[y0 - 1][x] = px[y0 - 2][x] = 2
+        px[y1 + 1][x] = px[y1 + 2][x] = 2
+    for y in range(y0 + 2, y1 - 1, 3):          # pins left and right
+        px[y][x0 - 1] = px[y][x0 - 2] = 2
+        px[y][x1 + 1] = px[y][x1 + 2] = 2
+    tx = x0 + (x1 - x0 + 1 - (len(label) * 4 - 1)) // 2
+    for ch in label:                            # the name, 2x tall
+        g = FONT[ch]
+        for r in range(5):
+            for c in range(3):
+                if g[r][c] == "1":
+                    for k in range(2):
+                        px[y0 + 4 + r * 2 + k - 1][tx + c] = 2
+        tx += 4
+    # gauge: black frame, blue fill to 60 %
+    gy0, gy1, gx0, gx1 = 23, 28, 6, 49
+    for x in range(gx0, gx1 + 1):
+        px[gy0][x] = px[gy1][x] = 1
+    for y in range(gy0, gy1 + 1):
+        px[y][gx0] = px[y][gx1] = 1
+    for y in range(gy0 + 1, gy1):
+        for x in range(gx0 + 1, gx0 + 1 + (gx1 - gx0 - 1) * 6 // 10):
+            px[y][x] = 3
+    if selected:
+        px = [[{0: 0, 1: 3, 2: 2, 3: 1}[c] for c in row] for row in px]
+    return px
+
 def picture(selected=False):
+    if KIND:
+        return chip(KIND, selected)
     px = [[0] * W for _ in range(H)]
     # rounded dark panel
     for y in range(1, H - 1):
@@ -44,6 +87,8 @@ def image(px, depth=2):
     hdr = struct.pack(">hhhhhIBBI", 0, 0, W, H, depth, 1, (1 << depth) - 1, 0, 0)
     return hdr + data
 
+KIND = None
+
 def diskobject(dtype, drawer):
     gadget = struct.pack(">IhhhhHHHIIIiIHI",
                          0, 0, 0, W, H + 1,
@@ -74,3 +119,7 @@ def diskobject(dtype, drawer):
 
 open("extras/AmiWave.info", "wb").write(diskobject(3, False))   # WBTOOL
 open("extras/drawer.info", "wb").write(diskobject(2, True))     # WBDRAWER
+KIND = "DSP"
+open("extras/DSPMonitor.info", "wb").write(diskobject(3, False))
+KIND = "ARM"
+open("extras/ARMMonitor.info", "wb").write(diskobject(3, False))
