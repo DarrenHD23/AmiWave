@@ -1877,6 +1877,43 @@ static void set_volume(int v)
 
 static int pending_seek_pm = -1;   /* after a decoder switch: where to go back to */
 
+/* "please wait" while mhimdev starts the DSP: the Amiga barely moves for
+   ~12 s, so the window has to be up before it begins */
+static struct Window *warm_win;
+
+static void warmup_window(int want)
+{
+    if (want && !warm_win && app.scr) {
+        static const char *l1 = "Please wait, starting the DSP MPEG decoder";
+        static const char *l2 = "(about 12 seconds)...";
+        struct RastPort *r;
+        struct TextFont *tf = app.scr->RastPort.Font;
+        WORD fh = tf ? tf->tf_YSize : 8, tw, ww, wh;
+        tw = TextLength(&app.scr->RastPort, (STRPTR)l1, strlen(l1));
+        ww = tw + 40;
+        wh = app.scr->WBorTop + fh + 1 + fh * 2 + 30;
+        warm_win = OpenWindowTags(NULL,
+            WA_Left, (app.scr->Width - ww) / 2, WA_Top, (app.scr->Height - wh) / 2,
+            WA_Width, ww, WA_Height, wh,
+            WA_Title, (ULONG)"AmiWave", WA_PubScreen, (ULONG)app.scr,
+            WA_DragBar, TRUE, WA_DepthGadget, FALSE, WA_Activate, FALSE,
+            WA_SmartRefresh, TRUE, WA_RMBTrap, TRUE, TAG_DONE);
+        if (warm_win) {
+            WORD y = warm_win->BorderTop + 10 + (tf ? tf->tf_Baseline : 6);
+            r = warm_win->RPort;
+            SetAPen(r, 1);
+            Move(r, (ww - tw) / 2, y);
+            Text(r, (STRPTR)l1, strlen(l1));
+            Move(r, (ww - TextLength(r, (STRPTR)l2, strlen(l2))) / 2, y + fh + 4);
+            Text(r, (STRPTR)l2, strlen(l2));
+        }
+        app.ps.mhi_warmup_shown = 1;    /* even if it didn't open: don't hold the player */
+    } else if (!want && warm_win) {
+        CloseWindow(warm_win);
+        warm_win = NULL;
+    }
+}
+
 static void status_changed(void)
 {
     struct PlayerShared *ps = &app.ps;
@@ -1899,6 +1936,7 @@ static void status_changed(void)
     ps->finished = 0;
     ps->title[0] = 0;          /* only take new titles */
     ReleaseSemaphore(&ps->lock);
+    warmup_window(ps->mhi_warmup);
 
     if (app.winstyle == WS_STANDARD && app.win) {
         const char *t = disp_title[0] ? disp_title : NULL;
@@ -2952,6 +2990,7 @@ out:
     if (app.win) {
         save_prefs();
         release_pens();
+        warmup_window(0);
         close_main_window();
         close_fonts();
         pl_save(&app.pl, PLAYLIST_FILE);

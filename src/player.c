@@ -802,6 +802,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     ULONG play_t0 = 0, pause_t0 = 0;    /* 1/50 s: when playing started (less pauses) */
     char times0[100];                   /* ps->mhi_times without the live part */
     int mtail = 0;
+    int fresh = 1;                      /* a new decoder (mhimdev: the DSP isn't started) */
     ULONG base_ms = 0;
     BYTE sig;
     APTR h = NULL;
@@ -816,6 +817,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     *finished = 0;
     *failed = 0;
     if (pl->mhi_keep) {
+        fresh = 0;
         /* mhimdev's decoder from the last track: ready at once */
         h = pl->mhi_keep;
         sig = pl->mhi_keep_sig;
@@ -1009,8 +1011,20 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 if (spec) mp3spec_feed(spec, bufs[i], n);
                 if (!started) t_spec += ticks50() - t;
             }
+            if (mdev && fresh && !started) {
+                /* a new mhimdev decoder starts the DSP at its first buffer,
+                   and the Amiga hardly moves meanwhile: let the GUI put up
+                   its "please wait" window first */
+                int w;
+                ps->mhi_warmup_shown = 0;
+                ps->mhi_warmup = 1;
+                notify(pl);
+                for (w = 0; w < 25 && !ps->mhi_warmup_shown; w++) Delay(2);
+                Delay(10);              /* let the window draw */
+            }
             {
                 ULONG t = ticks50(), ok = mhi_queue_buffer(b, h, bufs[i], n);
+                if (ps->mhi_warmup) { ps->mhi_warmup = 0; fresh = 0; notify(pl); }
                 t = ticks50() - t;
                 if (!started && t > t_q1) t_q1 = t;     /* the slowest one before playing */
                 if (!ok) break;
