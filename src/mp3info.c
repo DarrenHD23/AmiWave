@@ -55,6 +55,7 @@ int mp3_info(struct Mp3Info *mi, const unsigned char *buf, long len, unsigned lo
     mi->first = i;
     mi->bitrate = h.br;
     mi->samplerate = h.sr;
+    mi->layer = h.layer;
 
     {
         /* Xing / Info sits after the side information */

@@ -14,6 +14,7 @@ struct Mp3Info {
     unsigned long first;           /* offset of the first frame in the buffer */
     unsigned long bitrate;         /* bit/s of the first frame */
     unsigned long samplerate;
+    int layer;                     /* 2 or 3 (0: unknown) */
     int has_toc;
     unsigned char toc[100];        /* Xing: byte position (/256) at each percent */
 };
