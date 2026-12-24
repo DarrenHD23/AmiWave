@@ -56,12 +56,14 @@ static int measure(char *text)
 {
     struct Device *dev;
     struct AWMeter *m;
-    ULONG opens = 0, active = 0, frames = 0, us = 0, ms = now_ms(), dt;
+    ULONG opens = 0, active = 0, frames = 0, us = 0, ms = now_ms(), dt, mpeg = 0;
     int pct = 0;
 
     Forbid();
     dev = (struct Device *)FindName(&SysBase->DeviceList, (STRPTR)"dsp3210.device");
     if (dev) opens = dev->dd_Library.lib_OpenCnt;
+    /* dsp3210mpeg's player task: the DSP is decoding MP3 */
+    mpeg = FindTask((STRPTR)"DSP3210PlayTask") != NULL;
     m = (struct AWMeter *)FindSemaphore((STRPTR)AW_METER_NAME);
     if (m && m->version >= 1) { active = m->dsp_active; frames = m->dsp_frames; us = m->dsp_us_per_frame; }
     Permit();
@@ -74,7 +76,8 @@ static int measure(char *text)
         if (pct > 100) pct = 100;
         if (us) sprintf(text, "AmiWave %d%%  (%lu us/frame)", pct, (unsigned long)us);
         else sprintf(text, "AmiWave: measuring...");
-    } else if (opens) { strcpy(text, "In use by another program"); pct = -1; }
+    } else if (mpeg) { strcpy(text, "Decoding MP3 (dsp3210mpeg)"); pct = -1; }
+    else if (opens) { strcpy(text, "In use by another program"); pct = -1; }
     else strcpy(text, "Idle");
     last_frames = frames;
     last_ms = ms;
