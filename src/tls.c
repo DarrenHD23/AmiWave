@@ -70,11 +70,11 @@ int tls_init(char *err, int errsize)
                        AmiSSL_GetIAmiSSL, &IAmiSSL,
                        AmiSSL_ISocket, ISocket,
 #else
-                       AmiSSL_GetAmiSSLBase, &AmiSSLBase,
-                       AmiSSL_GetAmiSSLExtBase, &AmiSSLExtBase,
-                       AmiSSL_SocketBase, SocketBase,
+                       AmiSSL_GetAmiSSLBase, (ULONG)&AmiSSLBase,
+                       AmiSSL_GetAmiSSLExtBase, (ULONG)&AmiSSLExtBase,
+                       AmiSSL_SocketBase, (ULONG)SocketBase,
 #endif
-                       AmiSSL_ErrNoPtr, &errno,
+                       AmiSSL_ErrNoPtr, (aw_uptr)&errno,
                        TAG_DONE) != 0) {
         undo();
         aw_strlcpy(err, "https:// needs AmiSSL 5.1 or newer", errsize);
