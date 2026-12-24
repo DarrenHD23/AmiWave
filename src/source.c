@@ -47,6 +47,8 @@ static LONG aw_seek(BPTR fh, LONG pos, LONG mode)
 #endif
 #include "shared.h"
 
+int src_other_codecs;                /* FLAC / Ogg streams welcome (ZZ9000) */
+
 struct Library *SocketBase = NULL;   /* opened on demand, see net_init() */
 #ifdef __amigaos4__
 struct SocketIFace *ISocket = NULL;
@@ -845,8 +847,8 @@ static int net_open(struct Source *s, const char *location, ULONG sigmask)
             }
             continue;
         }
-        if (stristr_aw(value, "aac") || stristr_aw(value, "ogg") || stristr_aw(value, "opus") ||
-            stristr_aw(value, "flac")) {
+        if (stristr_aw(value, "aac") || stristr_aw(value, "opus") ||
+            (!src_other_codecs && (stristr_aw(value, "ogg") || stristr_aw(value, "flac")))) {
             c_close(sock, ssl);
             aw_strlcpy(s->error, "Stream is not MP3 (", sizeof(s->error));
             value[60] = 0;

@@ -242,7 +242,7 @@ void plwin_add_files(void)
                                        ASLFR_TitleText, AWT "Add MP3 files",
                                        ASLFR_DoMultiSelect, TRUE,
                                        ASLFR_DoPatterns, TRUE,
-                                       ASLFR_InitialPattern, AWT "#?.(mp3|mp2|mpa|m3u|pls)",
+                                       ASLFR_InitialPattern, AWT "#?.(mp3|mp2|mpa|flac|ogg|oga|m3u|pls)",
                                        ASLFR_RejectIcons, TRUE,
                                        TAG_DONE);
     if (!fr_files) return;

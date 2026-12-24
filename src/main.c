@@ -1021,6 +1021,10 @@ static void build_texts(const char **title, const char **artist, char *status)
             if (app.decoder == DEC_PPC && strcmp(disp_decoder, "PPC")) strcat(status, " (no PPC)");
 #endif
             /* the MHI driver chosen but not playing: say why, for as long as it lasts */
+            if (app.decoder == DEC_ZZ9K && strncmp(disp_decoder, "ZZ9000", 6) && disp_mhi_note[0]) {
+                strcat(status, " - ");
+                strncat(status, disp_mhi_note, 60);
+            }
             if (app.decoder == DEC_MHI && strncmp(disp_decoder, "MHI", 3) && strcmp(disp_decoder, "DSP decoding")) {
                 strcat(status, " - ");
                 strncat(status, disp_mhi_note[0] ? disp_mhi_note : "MHI not used", 60);
@@ -1030,7 +1034,7 @@ static void build_texts(const char **title, const char **artist, char *status)
         if (disp_state == PS_PAUSED) strcat(status, "   PAUSED");
     }
     if (decoder_note > 0) {
-        static const char *names[] = { "Decoder: Auto", "Decoder: 68k", "Decoder: PowerPC", "Decoder: MHI " };
+        static const char *names[] = { "Decoder: Auto", "Decoder: 68k", "Decoder: PowerPC", "Decoder: MHI ", "Decoder: ZZ9000 card" };
         if (status[0]) strcat(status, "   ");
         if (dsp_note[0]) strcat(status, dsp_note);
         else {
@@ -1987,7 +1991,7 @@ static void set_mode(int m)
 enum {
     MI_ABOUT = 1, MI_PLAYLIST, MI_RADIO, MI_ADDFILES, MI_QUIT,
     MI_PLAYPAUSE, MI_STOP, MI_NEXT, MI_PREV, MI_FAV, MI_VOLUP, MI_VOLDOWN,
-    MI_DEC_AUTO, MI_DEC_68K, MI_DEC_PPC, MI_DEC_MHI, MI_MHI_DRIVER,
+    MI_DEC_AUTO, MI_DEC_68K, MI_DEC_PPC, MI_DEC_MHI, MI_DEC_ZZ9K, MI_MHI_DRIVER,
     MI_DSPVIS,
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
@@ -2021,10 +2025,11 @@ static struct NewMenu newmenu[] = {
 
     { NM_TITLE, (STRPTR)"Settings",             0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"MP3 decoder",          0, ONLY_68K, 0, 0 },
-    {   NM_SUB, (STRPTR)"Auto",                 0, CHECKIT, MX(4, 0), (APTR)MI_DEC_AUTO },
-    {   NM_SUB, (STRPTR)"68k",                  0, CHECKIT, MX(4, 1), (APTR)MI_DEC_68K },
-    {   NM_SUB, (STRPTR)"PowerPC (WarpOS)",     0, CHECKIT | ONLY_PPC, MX(4, 2), (APTR)MI_DEC_PPC },
-    {   NM_SUB, (STRPTR)"MHI hardware decoder", 0, CHECKIT, MX(4, 3), (APTR)MI_DEC_MHI },
+    {   NM_SUB, (STRPTR)"Auto",                 0, CHECKIT, MX(5, 0), (APTR)MI_DEC_AUTO },
+    {   NM_SUB, (STRPTR)"68k",                  0, CHECKIT, MX(5, 1), (APTR)MI_DEC_68K },
+    {   NM_SUB, (STRPTR)"PowerPC (WarpOS)",     0, CHECKIT | ONLY_PPC, MX(5, 2), (APTR)MI_DEC_PPC },
+    {   NM_SUB, (STRPTR)"MHI hardware decoder", 0, CHECKIT, MX(5, 3), (APTR)MI_DEC_MHI },
+    {   NM_SUB, (STRPTR)"ZZ9000 card (MP3, FLAC, Ogg)", 0, CHECKIT, MX(5, 4), (APTR)MI_DEC_ZZ9K },
     {  NM_ITEM, (STRPTR)"MHI driver...",        0, ONLY_68K, 0, (APTR)MI_MHI_DRIVER },
     {  NM_ITEM, (STRPTR)"MHI equaliser",        0, ONLY_68K, 0, 0 },
     {   NM_SUB, (STRPTR)"Flat",                 0, CHECKIT, MX(6, 0), (APTR)(MI_EQ0 + 0) },
@@ -2205,6 +2210,7 @@ static void menu_pick(UWORD code)
         case MI_DEC_AUTO:   set_decoder(DEC_AUTO); break;
         case MI_DEC_68K:    set_decoder(DEC_68K); break;
         case MI_DEC_PPC:    set_decoder(DEC_PPC); break;
+        case MI_DEC_ZZ9K:   set_decoder(DEC_ZZ9K); break;
         case MI_DEC_MHI:
             if (!app.ps.mhi_driver[0]) choose_mhi_driver();
             set_decoder(app.ps.mhi_driver[0] ? DEC_MHI : app.decoder);

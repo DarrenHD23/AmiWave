@@ -21,6 +21,7 @@ enum {
     DEC_68K,
     DEC_PPC,
     DEC_MHI,                    /* an MHI hardware decoder (mhi_driver)  */
+    DEC_ZZ9K,                   /* the ZZ9000's ARM (MP3, FLAC, Ogg)     */
     NDECODERS
 };
 

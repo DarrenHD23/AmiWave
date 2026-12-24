@@ -91,7 +91,7 @@ LDFLAGS  = $(CPU) $(SYS) $(STRIP)
 SRC = src/main.c src/player.c src/source.c src/playlist.c src/plwin.c src/vis.c \
       src/ppcdecoder.c src/dspvis.c src/rgbgfx.c src/hqrender.c src/fontdata.c \
       src/viz.c src/mp3info.c src/mhi.c src/mp3spec.c src/l3spec.c \
-      src/radio.c src/radiowin.c src/tls.c
+      src/radio.c src/radiowin.c src/tls.c src/zz9k.c
 MAD = libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huffman.c \
       libmad/layer12.c libmad/layer3.c libmad/stream.c libmad/synth.c \
       libmad/timer.c libmad/version.c
