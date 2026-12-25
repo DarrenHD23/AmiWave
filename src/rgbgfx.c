@@ -252,7 +252,7 @@ void rg_poly(struct RBuf *b, const int *pts, int n, rgb_t c, int a)
     minx = minx / FX - 1; maxx = maxx / FX + 1;
     if (minx < XL(b)) minx = XL(b);
     if (maxx > XR(b)) maxx = XR(b);
-    if (maxx - minx + 2 > 4096 || n > 96) return;
+    if (maxx < minx || maxx - minx + 2 > 4096 || n > 96) return;    /* outside the clip, or too wide */
     for (y = miny / FX - 1; y <= maxy / FX + 1; y++) {
         if (y < YT(b) || y > YB(b)) continue;
         memset(acc, 0, (maxx - minx + 2) * sizeof(acc[0]));

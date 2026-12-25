@@ -882,6 +882,7 @@ static int tiles_frame(struct HQState *st, uint32_t *px)
     tl_x1 = st->vx + st->vw; tl_y1 = st->vy + st->vh;
     if (tl_x1 > st->w) tl_x1 = st->w;
     if (tl_y1 > st->h) tl_y1 = st->h;
+    if (tl_x1 <= st->vx || tl_y1 <= st->vy || st->vx < 0 || st->vy < 0) return 0;   /* off the buffer */
     memset(&out, 0, sizeof(out));
     out.px = px; out.w = st->w; out.h = st->h;
 
@@ -903,8 +904,11 @@ static int tiles_frame(struct HQState *st, uint32_t *px)
             if (xb > tl_x1) xb = tl_x1;
             if (yb > tl_y1) yb = tl_y1;
             if (xa < 0) xa = 0;
-            for (y = ya < 0 ? 0 : ya; y < yb; y++)
-                memcpy(px + y * st->w + xa, bg.px + y * st->w + xa, (size_t)(xb - xa) * 4);
+            /* tiles past the buffer's edge (the visualiser can reach past it
+               while a window is resized): nothing to put back */
+            if (xb > xa)
+                for (y = ya < 0 ? 0 : ya; y < yb; y++)
+                    memcpy(px + y * st->w + xa, bg.px + y * st->w + xa, (size_t)(xb - xa) * 4);
             tx = k;
         }
     cv_pass = 2;
@@ -927,6 +931,7 @@ static int tiles_frame(struct HQState *st, uint32_t *px)
             if (yb > tl_y1) yb = tl_y1;
             if (xa < 0) xa = 0;
             if (ya < 0) ya = 0;
+            if (xb <= xa || yb <= ya) { tx = k; continue; }
             for (j = 0; j < st->nrects; j++)       /* the same run one row up */
                 if (st->rects[j].x == xa && st->rects[j].w == xb - xa && st->rects[j].y + st->rects[j].h == ya) break;
             if (j < st->nrects) st->rects[j].h += yb - ya;
@@ -952,6 +957,7 @@ static int tiles_frame(struct HQState *st, uint32_t *px)
             if (yb > tl_y1) yb = tl_y1;
             if (xa < 0) xa = 0;
             if (ya < 0) ya = 0;
+            if (xb <= xa || yb <= ya) continue;
             j = st->nrects - 1;
             if (j >= 0 && st->rects[j].x == xa && st->rects[j].w == xb - xa && st->rects[j].y + st->rects[j].h == ya)
                 st->rects[j].h += yb - ya;
@@ -1034,6 +1040,8 @@ int hq_render(struct HQState *st, uint32_t *px)
             if (y0 < 0) y0 = 0;
             if (x1 > st->w) x1 = st->w;
             if (y1 > st->h) y1 = st->h;
+            if (x1 < x0) x1 = x0;
+            if (y1 < y0) y1 = y0;
             st->dirty_x = x0; st->dirty_y = y0; st->dirty_w = x1 - x0; st->dirty_h = y1 - y0;
             goto status_band;
         }
@@ -1053,6 +1061,8 @@ int hq_render(struct HQState *st, uint32_t *px)
         if (y0 < 0) y0 = 0;
         if (x1 > st->w) x1 = st->w;
         if (y1 > st->h) y1 = st->h;
+        if (x1 < x0) x1 = x0;               /* wholly past the buffer's edge */
+        if (y1 < y0) y1 = y0;
     }
     out.px = px; out.w = st->w; out.h = st->h;
     /* the LED wall redraws every one of its cells, and nothing else in the
