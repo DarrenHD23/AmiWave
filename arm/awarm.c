@@ -267,6 +267,7 @@ static void new_pixels(uint32_t bytes)
 
 int aar_main(int argc, char **argv)
 {
+    (void)*(volatile const char *)version;     /* keep the version string in the file */
     uint8_t m[AAR_MSG_BYTES];
     uint32_t got;
     (void)argc; (void)argv;
