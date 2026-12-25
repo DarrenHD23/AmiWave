@@ -15,6 +15,8 @@
 #include <proto/dos.h>
 
 #include <stdio.h>
+#include <devices/timer.h>
+#include <proto/timer.h>
 #include <string.h>
 
 #include "shared.h"
@@ -51,6 +53,16 @@ struct AWAHIRequest {
 #define PREBUFFER     (40 * 1024)             /* ~2.5 s at 128 kbit/s     */
 
 #define CMD_SIGS      (SIGBREAKF_CTRL_C | SIGBREAKF_CTRL_E)
+
+/* E-clock, for the decoding shares in Show timings (main opens timer.device) */
+static ULONG pl_eclock_hz = 1;
+static ULONG pl_eclock(void)
+{
+    struct EClockVal ev;
+    if (!TimerBase) return 0;
+    pl_eclock_hz = ReadEClock(&ev);
+    return ev.ev_lo;
+}
 
 struct Decoder {
     struct mad_stream stream;
@@ -1328,6 +1340,7 @@ static int run_ppc(struct Player *pl, int *finished, int *failed)
    or failed, PC_PLAY / PC_QUIT if one arrived). */
 static int play(struct Player *pl)
 {
+    ULONG t_a = 0, t_b, t_c, t_win = pl_eclock(), acc_dec = 0, acc_syn = 0;
     struct PlayerShared *ps = pl->ps;
     struct Decoder *d = pl->dec;
     int r, result = PC_NONE, eof = 0, started = 0, finished = 0, mad_used = 0;
@@ -1525,6 +1538,7 @@ static int play(struct Player *pl)
             d->stream.error = MAD_ERROR_NONE;
         }
 
+        t_a = pl_eclock();
         if (mad_frame_decode(&d->frame, &d->stream)) {
             if (d->stream.error == MAD_ERROR_BUFLEN) continue;
             if (MAD_RECOVERABLE(d->stream.error)) continue;
@@ -1544,7 +1558,18 @@ static int play(struct Player *pl)
             started = 1;
         }
 
+        t_b = pl_eclock();
         mad_synth_frame(&d->synth, &d->frame);
+        t_c = pl_eclock();
+        acc_dec += t_b - t_a;
+        acc_syn += t_c - t_b;
+        if (t_c - t_win > pl_eclock_hz) {       /* once a second: the shares, for Show timings */
+            ULONG span = t_c - t_win;
+            ps->dec_pct = (UBYTE)((unsigned long long)acc_dec * 100 / span);
+            ps->synth_pct = (UBYTE)((unsigned long long)acc_syn * 100 / span);
+            acc_dec = acc_syn = 0;
+            t_win = t_c;
+        }
         {
             struct mad_pcm *pcm = &d->synth.pcm;
             const mad_fixed_t *left = pcm->samples[0];

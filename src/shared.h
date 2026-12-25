@@ -79,6 +79,7 @@ struct PlayerShared {
     char  decoder[24];          /* "68k", "PPC" or "MHI <driver>"          */
     char  mhi_note[64];         /* why the MHI driver isn't playing, or "" */
     char  mhi_times[100];
+    UBYTE dec_pct, synth_pct;        /* 68k decoder: share of the time in decoding / synthesis */
     volatile UBYTE mhi_warmup;       /* player: mhimdev is about to start the DSP (~12 s) */
     volatile UBYTE mhi_warmup_shown; /* GUI: the "please wait" window is up */        /* how long the MHI driver took to start */
 

@@ -1034,6 +1034,8 @@ static void build_texts(const char **title, const char **artist, char *status)
                     (ppc_gfx && app.ppcgfx && hq_active) ? "PPC wait" : "draw",
                     a, copy_path, b, c, (unsigned long)t_fps, (unsigned long)t_load);
             if (strcmp(disp_decoder, "DSP decoding") == 0) strcat(status, "  DSP decoding");
+            if (strcmp(disp_decoder, AW_CPU) == 0 && app.ps.synth_pct + app.ps.dec_pct)
+                sprintf(status + strlen(status), "  68k decode %d%% synth %d%%", app.ps.dec_pct, app.ps.synth_pct);
             if (app.decoder == DEC_MHI && disp_mhi_times[0]) {
                 strcat(status, "  MHI ");
                 strcat(status, disp_mhi_times);
