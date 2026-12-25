@@ -168,11 +168,6 @@ jobs:
       - name: Tools
         run: |
           which lha zip || (apt-get update -qq && apt-get install -y -qq zip >/dev/null) || true
-          if [ "${{ matrix.target }}" = morphos ]; then
-            ppc-morphos-gcc -noixemul -E tools/probe/sock.c | grep -n "probe_\|# 1 \"/opt.*socket" | head -20 || true
-            ppc-morphos-gcc -noixemul -E tools/probe/sock.c | sed -n '/void probe_connect/,/probe_ghbn.*}/p' | head -20 || true
-            ppc-morphos-gcc -noixemul -E -dM tools/probe/sock.c | grep -E "define (connect|send|recv|socket|WaitSelect|gethostbyname|SocketBase)\b" | head || true
-          fi
           if [ "${{ matrix.target }}" = aros ]; then
             find / -path /proc -prune -o -path "*exec/types.h" -print 2>/dev/null | head
             find / -path /proc -prune -o -name "libamiga.a" -print 2>/dev/null | head

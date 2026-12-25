@@ -284,12 +284,22 @@ static struct {
 static int waitsock(LONG s, int wr)
 {
     fd_set fds;
-    ULONG tv[2], sigs = SIGBREAKF_CTRL_C;
+    ULONG sigs = SIGBREAKF_CTRL_C;
     LONG r;
+#ifdef __MORPHOS__
+    struct timeval tv;      /* MorphOS's WaitSelect takes a real struct timeval (64-bit seconds) */
+    tv.tv_sec = TIMEOUT; tv.tv_usec = 0;
+#else
+    ULONG tv[2];
+    tv[0] = TIMEOUT; tv[1] = 0;
+#endif
     FD_ZERO(&fds);
     FD_SET(s, &fds);
-    tv[0] = TIMEOUT; tv[1] = 0;
+#ifdef __MORPHOS__
+    r = WaitSelect(s + 1, wr ? NULL : &fds, wr ? &fds : NULL, NULL, &tv, &sigs);
+#else
     r = WaitSelect(s + 1, wr ? NULL : (APTR)&fds, wr ? (APTR)&fds : NULL, NULL, (APTR)tv, &sigs);
+#endif
     if (sigs & SIGBREAKF_CTRL_C) return -1;
     return r > 0 ? 1 : 0;
 }
