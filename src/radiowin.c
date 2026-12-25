@@ -381,6 +381,12 @@ void radiowin_handle(ULONG sigs)
 
         switch (cls) {
         case IDCMP_CLOSEWINDOW: close = TRUE; break;
+        case IDCMP_GADGETDOWN:
+        case IDCMP_MOUSEMOVE:
+            /* a list being scrolled: the main window waits a moment, so
+               these come in as they happen and not in jumps */
+            app.ui_hold = 8;
+            break;
         case IDCMP_REFRESHWINDOW:
             GT_BeginRefresh(app.radiowin);
             GT_EndRefresh(app.radiowin, TRUE);

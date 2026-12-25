@@ -34,6 +34,7 @@ struct App {
     struct Window *win;       /* main window */
     struct Window *plwin;     /* playlist window, NULL when closed */
     struct Window *radiowin;  /* radio station window, NULL when closed */
+    int    ui_hold;           /* ticks to leave the visualiser alone while a list scrolls */
 };
 
 extern struct App app;
