@@ -440,7 +440,7 @@ void src_net_cleanup(void)
 static int sock_wait(LONG sock, int for_write, LONG seconds, ULONG sigmask)
 {
     fd_set fds;
-#ifdef __MORPHOS__
+#if defined(__MORPHOS__) || defined(__AROS__)
     struct timeval tv;      /* MorphOS's WaitSelect takes a real struct timeval (64-bit seconds) */
 #else
     ULONG tv[2];            /* seconds, microseconds */
@@ -450,7 +450,7 @@ static int sock_wait(LONG sock, int for_write, LONG seconds, ULONG sigmask)
 
     FD_ZERO(&fds);
     FD_SET(sock, &fds);
-#ifdef __MORPHOS__
+#if defined(__MORPHOS__) || defined(__AROS__)
     tv.tv_sec = seconds;
     tv.tv_usec = 0;
     r = WaitSelect(sock + 1, for_write ? NULL : &fds, for_write ? &fds : NULL, NULL, &tv, &sigs);

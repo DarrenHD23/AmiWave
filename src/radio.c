@@ -286,7 +286,7 @@ static int waitsock(LONG s, int wr)
     fd_set fds;
     ULONG sigs = SIGBREAKF_CTRL_C;
     LONG r;
-#ifdef __MORPHOS__
+#if defined(__MORPHOS__) || defined(__AROS__)
     struct timeval tv;      /* MorphOS's WaitSelect takes a real struct timeval (64-bit seconds) */
     tv.tv_sec = TIMEOUT; tv.tv_usec = 0;
 #else
@@ -295,7 +295,7 @@ static int waitsock(LONG s, int wr)
 #endif
     FD_ZERO(&fds);
     FD_SET(s, &fds);
-#ifdef __MORPHOS__
+#if defined(__MORPHOS__) || defined(__AROS__)
     r = WaitSelect(s + 1, wr ? NULL : &fds, wr ? &fds : NULL, NULL, &tv, &sigs);
 #else
     r = WaitSelect(s + 1, wr ? NULL : (APTR)&fds, wr ? (APTR)&fds : NULL, NULL, (APTR)tv, &sigs);
