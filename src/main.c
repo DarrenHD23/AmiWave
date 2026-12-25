@@ -193,6 +193,7 @@ __typeof__(ITimer) ITimer;
 static ULONG eclock_freq;
 static ULONG t_acc_draw, t_acc_copy, t_acc_fft, t_frames, t_window_start;   /* E-clock ticks */
 static ULONG t_draw_us, t_copy_us, t_fft_us, t_fps, t_load;                  /* last second */
+static const char *copy_path = "";      /* how frames reach the screen: " direct", " P96", "" */
 
 static ULONG eclock(void)
 {
@@ -1020,10 +1021,10 @@ static void build_texts(const char **title, const char **artist, char *status)
         if (app.timings) {
             char a[12], b[12], c[12];
             fmt_ms(a, t_draw_us); fmt_ms(b, t_copy_us); fmt_ms(c, t_fft_us);
-            sprintf(status + strlen(status), "   %s %s  copy %s  fft %s ms  %lu fps  %lu%%",
+            sprintf(status + strlen(status), "   %s %s  copy%s %s  fft %s ms  %lu fps  %lu%%",
                     (arm_gfx && app.armgfx && arm_scr_ok && hq_active) ? "ARM wait" :
                     (ppc_gfx && app.ppcgfx && hq_active) ? "PPC wait" : "draw",
-                    a, b, c, (unsigned long)t_fps, (unsigned long)t_load);
+                    a, copy_path, b, c, (unsigned long)t_fps, (unsigned long)t_load);
             if (strcmp(disp_decoder, "DSP decoding") == 0) strcat(status, "  DSP decoding");
             if (app.decoder == DEC_MHI && disp_mhi_times[0]) {
                 strcat(status, "  MHI ");
@@ -1376,9 +1377,117 @@ static BOOL direct_send(const struct HQRect *r, int n)
     aw_UnlockLayer(L);
     return TRUE;
 }
+/* ---- Picasso96 -------------------------------------------------------
+   On a Picasso96 screen, cybergraphics.library is P96's emulation, and its
+   WritePixelArray converts each 32-bit pixel through generic code. Through
+   P96's own p96WritePixelArray AmiWave converts each rectangle itself, into
+   the screen's exact format in fast memory, and P96 only copies it. */
+#define P96BMA_RGBFORMAT 7
+#define P96BMA_ISP96     8
+
+struct AWRenderInfo { APTR Memory; WORD BytesPerRow; WORD pad; ULONG RGBFormat; };
+
+static struct Library *aw_p96;
+static int p96_tried;
+static UBYTE *p96_buf;
+static ULONG p96_bufsize;
+
+static ULONG p96GetBitMapAttr(struct BitMap *bm, ULONG attr)
+{
+    register ULONG d0 __asm("d0") = attr;
+    register struct BitMap *a0 __asm("a0") = bm;
+    register struct Library *a6 __asm("a6") = aw_p96;
+    __asm volatile ("jsr a6@(-42:W)" : "+r"(d0), "+r"(a0) : "r"(a6) : "d1", "a1", "cc", "memory");
+    return d0;
+}
+
+static void p96WritePixelArray(struct AWRenderInfo *ri, UWORD sx, UWORD sy, struct RastPort *rp,
+                               UWORD dx, UWORD dy, UWORD w, UWORD h)
+{
+    register struct AWRenderInfo *a0 __asm("a0") = ri;
+    register struct RastPort *a1 __asm("a1") = rp;
+    register ULONG d0 __asm("d0") = sx;
+    register ULONG d1 __asm("d1") = sy;
+    register ULONG d2 __asm("d2") = dx;
+    register ULONG d3 __asm("d3") = dy;
+    register ULONG d4 __asm("d4") = w;
+    register ULONG d5 __asm("d5") = h;
+    register struct Library *a6 __asm("a6") = aw_p96;
+    __asm volatile ("jsr a6@(-102:W)"
+                    : "+r"(a0), "+r"(a1), "+r"(d0), "+r"(d1)
+                    : "r"(d2), "r"(d3), "r"(d4), "r"(d5), "r"(a6) : "cc", "memory");
+}
+
+static BOOL p96_send(const struct HQRect *r, int n)
+{
+    struct BitMap *bm;
+    struct AWRenderInfo ri;
+    ULONG f;
+    conv_fn cv = NULL;
+    int bpp = 4, i;
+
+    if (!p96_tried) { p96_tried = 1; aw_p96 = OpenLibrary((STRPTR)"Picasso96API.library", 2); }
+    if (!aw_p96 || !app.win) return FALSE;
+    bm = app.win->RPort->BitMap;
+    if (!p96GetBitMapAttr(bm, P96BMA_ISP96)) return FALSE;
+    f = p96GetBitMapAttr(bm, P96BMA_RGBFORMAT);
+    switch (f) {        /* RGBFTYPE: which of our converters makes it */
+    case 2:  cv = cv_rgb24;    bpp = 3; break;     /* R8G8B8 */
+    case 3:  cv = cv_bgr24;    bpp = 3; break;     /* B8G8R8 */
+    case 4:  cv = cv_rgb16pc;  bpp = 2; break;     /* R5G6B5PC */
+    case 5:  cv = cv_rgb15pc;  bpp = 2; break;     /* R5G5B5PC */
+    case 6:  cv = NULL;        bpp = 4; break;     /* A8R8G8B8: our own pixels */
+    case 8:  cv = cv_rgba32;   bpp = 4; break;     /* R8G8B8A8 */
+    case 9:  cv = cv_bgra32;   bpp = 4; break;     /* B8G8R8A8 */
+    case 10: cv = cv_rgb16;    bpp = 2; break;     /* R5G6B5 */
+    case 11: cv = cv_rgb15;    bpp = 2; break;     /* R5G5B5 */
+    case 12: cv = cv_bgr16pc;  bpp = 2; break;     /* B5G6R5PC */
+    case 13: cv = cv_bgr15pc;  bpp = 2; break;     /* B5G5R5PC */
+    default: return FALSE;                         /* 8-bit, A8B8G8R8, YUV: the old way */
+    }
+    ri.pad = 0;
+    for (i = 0; i < n; i++) {
+        WORD rx = r[i].x, ry = r[i].y, rw = r[i].w, rh = r[i].h;
+        if (rw <= 0 || rh <= 0) continue;
+        if (!cv) {
+            ri.Memory = hq_fb;
+            ri.BytesPerRow = lay.w * 4;
+            ri.RGBFormat = 6;
+            p96WritePixelArray(&ri, rx, ry, app.win->RPort, CX0 + rx, CY0 + ry, rw, rh);
+        } else {
+            ULONG bpr = ((ULONG)rw * bpp + 3) & ~3UL, need = bpr * rh;
+            LONG y;
+            if (need > p96_bufsize) {
+                if (p96_buf) FreeVec(p96_buf);
+                p96_bufsize = 0;
+                p96_buf = AllocVec(need, MEMF_ANY);
+                if (!p96_buf) return FALSE;
+                p96_bufsize = need;
+            }
+            for (y = 0; y < rh; y++)
+                cv(hq_fb + (ry + y) * lay.w + rx, p96_buf + y * bpr, rw);
+            ri.Memory = p96_buf;
+            ri.BytesPerRow = (WORD)bpr;
+            ri.RGBFormat = f;
+            p96WritePixelArray(&ri, 0, 0, app.win->RPort, CX0 + rx, CY0 + ry, rw, rh);
+        }
+    }
+    return TRUE;
+}
+
+static void p96_free(void)
+{
+    if (p96_buf) FreeVec(p96_buf);
+    p96_buf = NULL;
+    p96_bufsize = 0;
+    if (aw_p96) CloseLibrary(aw_p96);
+    aw_p96 = NULL;
+}
 #else
 struct HQRect { WORD x, y, w, h; };
 static BOOL direct_send(const struct HQRect *r, int n) { (void)r; (void)n; return FALSE; }
+static BOOL p96_send(const struct HQRect *r, int n) { (void)r; (void)n; return FALSE; }
+static void p96_free(void) { }
 static const char *direct_format(void) { return NULL; }
 #endif
 
@@ -1395,7 +1504,26 @@ static void hq_send(const struct HQState *s)
         n++;
     }
     if (!n) return;
-    if (app.direct && direct_send(r, n)) return;
+    if (app.direct && direct_send(r, n)) { copy_path = " direct"; return; }
+    /* many small LED cells: one call per cell costs more than sending the
+       area around them, once they cover a fair part of it */
+    if (n > 12) {
+        WORD x0 = 32767, y0 = 32767, x1 = -1, y1 = -1;
+        LONG area = 0;
+        for (i = 0; i < n; i++) {
+            if (r[i].x < x0) x0 = r[i].x;
+            if (r[i].y < y0) y0 = r[i].y;
+            if (r[i].x + r[i].w > x1) x1 = r[i].x + r[i].w;
+            if (r[i].y + r[i].h > y1) y1 = r[i].y + r[i].h;
+            area += (LONG)r[i].w * r[i].h;
+        }
+        if (x1 > x0 && y1 > y0 && area * 4 >= (LONG)(x1 - x0) * (y1 - y0)) {
+            r[0].x = x0; r[0].y = y0; r[0].w = x1 - x0; r[0].h = y1 - y0;
+            n = 1;
+        }
+    }
+    if (p96_send(r, n)) { copy_path = " P96"; return; }
+    copy_path = "";
     for (i = 0; i < n; i++) hq_blit(r[i].x, r[i].y, r[i].w, r[i].h);
 }
 
@@ -3009,6 +3137,7 @@ out:
 #ifdef __amigaos4__
     if (ICyberGfx) DropInterface((struct Interface *)ICyberGfx);
 #endif
+    p96_free();
     if (CyberGfxBase) CloseLibrary(CyberGfxBase);
     pl_clear(&app.pl);
     pl_clear(&app.favs);
