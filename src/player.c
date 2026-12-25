@@ -1443,47 +1443,13 @@ static LONG MPEGA_decode_frame(MPEGA_STREAM *m, WORD *pcm[2])
     return d0;
 }
 
-/* the bitstream comes from AmiWave's own source (files, http, https).
-   mpega.library calls the hook with A0 = hook, A2 = handle, A1 = request:
-   a small stub puts those on the stack for the C function. */
-ULONG aw_mpega_bs(struct Hook *h, APTR obj, MPEGA_ACCESS *a);
-extern ULONG aw_mpega_stub(void);
-__asm__(
-    "        .text\n"
-    "        .even\n"
-    "        .globl _aw_mpega_stub\n"
-    "_aw_mpega_stub:\n"
-    "        movel a1,sp@-\n"
-    "        movel a2,sp@-\n"
-    "        movel a0,sp@-\n"
-    "        jsr _aw_mpega_bs\n"
-    "        lea sp@(12),sp\n"
-    "        rts\n");
-
-ULONG aw_mpega_bs(struct Hook *h, APTR obj, MPEGA_ACCESS *a)
+static LONG MPEGA_seek(MPEGA_STREAM *m, ULONG ms_pos)
 {
-    struct Player *pl = g_pl;
-    LONG n, got = 0;
-    (void)obj; (void)h;
-    if (!pl || !a) return 0;
-    switch (a->func) {
-    case MPEGA_BSFUNC_OPEN:
-        a->data.open.stream_size = pl->src.is_net ? 0 : pl->src.audio_end;
-        return 1;                               /* the "handle" */
-    case MPEGA_BSFUNC_READ:
-        /* blocks until there is data (commands are seen between frames) */
-        while (got < a->data.read.num_bytes) {
-            n = src_read(&pl->src, (UBYTE *)a->data.read.buffer + got, a->data.read.num_bytes - got, 0);
-            if (n <= 0) break;
-            got += n;
-        }
-        return (ULONG)got;
-    case MPEGA_BSFUNC_SEEK:
-        if (pl->src.is_net || !pl->src.seekable) return (ULONG)-1;
-        return src_seek_to(&pl->src, a->data.seek.abs_byte_seek_pos) == 0 ? 0 : (ULONG)-1;
-    default:
-        return 0;
-    }
+    register ULONG d0 __asm("d0") = ms_pos;
+    register struct Library *a6 __asm("a6") = MPEGABase;
+    register MPEGA_STREAM *a0 __asm("a0") = m;
+    __asm volatile ("jsr a6@(-48:W)" : "+r"(d0), "+r"(a0) : "r"(a6) : "d1", "a1", "cc", "memory");
+    return (LONG)d0;
 }
 
 /* 0 played, failed = 1 error, failed = 2 mpega couldn't take it (the 68k plays it) */
@@ -1491,7 +1457,6 @@ static int run_mpega(struct Player *pl, int *finished, int *failed)
 {
     static WORD pcm0[1152], pcm1[1152];
     struct PlayerShared *ps = pl->ps;
-    struct Hook hook;
     MPEGA_CTRL ctrl;
     MPEGA_STREAM *ms;
     WORD *pcm[2];
@@ -1501,21 +1466,19 @@ static int run_mpega(struct Player *pl, int *finished, int *failed)
 
     *finished = *failed = 0;
     if (!MPEGABase) MPEGABase = OpenLibrary((STRPTR)"mpega.library", 2);
-    if (!MPEGABase) { *failed = 2; return PC_NONE; }
-    memset(&hook, 0, sizeof(hook));
-    hook.h_Entry = (ULONG (*)())aw_mpega_stub;
-    hook.h_Data = pl;
+    /* mpega.library reads local files itself (as other players use it);
+       streams stay with libmad */
+    if (!MPEGABase || pl->src.is_net) { *failed = 2; return PC_NONE; }
     memset(&ctrl, 0, sizeof(ctrl));
-    ctrl.bs_access = &hook;
+    ctrl.bs_access = NULL;
     ctrl.layer_1_2.mono.freq_div = ctrl.layer_1_2.stereo.freq_div = 1;
     ctrl.layer_3.mono.freq_div = ctrl.layer_3.stereo.freq_div = 1;
     ctrl.layer_1_2.mono.quality = ctrl.layer_1_2.stereo.quality = MPEGA_QUALITY_HIGH;
     ctrl.layer_3.mono.quality = ctrl.layer_3.stereo.quality = MPEGA_QUALITY_HIGH;
     ctrl.layer_1_2.mono.freq_max = ctrl.layer_1_2.stereo.freq_max = 48000;
     ctrl.layer_3.mono.freq_max = ctrl.layer_3.stereo.freq_max = 48000;
-reopen:
     ms = MPEGA_open((char *)pl->url, &ctrl);
-    if (!ms) { if (!started) { *failed = 2; return PC_NONE; } set_state(pl, PS_ERROR, "mpega.library lost the stream"); *failed = 1; return PC_NONE; }
+    if (!ms) { *failed = 2; return PC_NONE; }
     ObtainSemaphore(&ps->lock);
     aw_strlcpy(ps->decoder, "mpega", sizeof(ps->decoder));
     ReleaseSemaphore(&ps->lock);
@@ -1527,7 +1490,11 @@ reopen:
             if (c == PC_PAUSE && pl->src.is_net) c = PC_STOP;
             c = handle_cmd_playing(pl, c);
             if (c == PC_SEEK) {
-                if (do_seek(pl)) { MPEGA_close(ms); goto reopen; }
+                if (pl->src.seekable && pl->src.mi.duration_ms) {
+                    ULONG to = (ULONG)((unsigned long long)pl->src.mi.duration_ms * pl->seek_pm / 1000);
+                    ahi_stop(pl);
+                    if (MPEGA_seek(ms, to) == 0) seek_done(pl, to);
+                }
                 c = 0;
             }
             if (c) { result = (c == PC_STOP) ? PC_NONE : c; break; }
