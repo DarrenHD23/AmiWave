@@ -7,6 +7,7 @@ AmiWave - full-colour icons
                             the selected image appended as a second PNG
   extras/AmiWave-glow.info  the classic icon with a GlowIcon (OS 3.5+ colour
                             icon, FORM ICON) after it: OS 3.2, Vampire, Emu68
+  extras/drawer-png.info, extras/drawer-glow.info: the same for the drawer
 
 Needs: pip install cairocffi pillow. Run from the repository's top drawer
 after tools/makeicon.py (the GlowIcon goes after its classic icon).
@@ -112,6 +113,102 @@ def render(size, selected=False):
     return Image.open(io.BytesIO(buf.getvalue())).convert("RGBA")
 
 
+def render_drawer(size, selected=False):
+    """a drawer: a folder in the app's colours, with the equaliser on it"""
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    cr = cairo.Context(surf)
+    s = size / 64.0
+    cr.scale(s, s)
+
+    # shadow
+    for i in range(4, 0, -1):
+        rounded(cr, 4 + i * 0.3, 14 + i * 0.5, 56, 44, 6)
+        cr.set_source_rgba(0, 0, 0, 0.07)
+        cr.fill()
+
+    # back panel with its tab
+    cr.new_path()
+    cr.move_to(6, 16)
+    cr.line_to(6, 11)
+    cr.curve_to(6, 9, 7, 8, 9, 8)
+    cr.line_to(23, 8)
+    cr.curve_to(25, 8, 26, 9, 27, 11)
+    cr.line_to(28, 13)
+    cr.line_to(55, 13)
+    cr.curve_to(57, 13, 58, 14, 58, 16)
+    cr.line_to(58, 52)
+    cr.line_to(6, 52)
+    cr.close_path()
+    g = cairo.LinearGradient(0, 8, 0, 52)
+    g.add_color_stop_rgb(0, 0.24, 0.20, 0.52)
+    g.add_color_stop_rgb(1, 0.10, 0.06, 0.24)
+    cr.set_source(g)
+    cr.fill_preserve()
+    cr.set_line_width(1.0)
+    cr.set_source_rgba(1, 1, 1, 0.25)
+    cr.stroke()
+
+    # a sheet sticking out (lighter when opened)
+    rounded(cr, 10, 15 if not selected else 11, 44, 14, 2)
+    cr.set_source_rgba(0.92, 0.94, 1.0, 0.95)
+    cr.fill()
+
+    # front panel: slanted back a little when selected (an open drawer)
+    off = 4 if selected else 0
+    cr.new_path()
+    cr.move_to(4 + off, 22)
+    cr.line_to(60 - off * 0, 22)
+    cr.line_to(58, 55)
+    cr.line_to(6, 55)
+    cr.close_path()
+    g = cairo.LinearGradient(4, 22, 60, 55)
+    g.add_color_stop_rgb(0.0, 0.16, 0.20, 0.50)
+    g.add_color_stop_rgb(0.6, 0.06, 0.05, 0.16)
+    g.add_color_stop_rgb(1.0, 0.36, 0.06, 0.16)
+    cr.set_source(g)
+    cr.fill_preserve()
+    cr.set_line_width(1.1)
+    cr.set_source_rgba(1, 1, 1, 0.28)
+    cr.stroke()
+
+    # the equaliser on the front
+    hs = [0.45, 0.75, 1.0, 0.65, 0.85, 0.55, 0.70]
+    n = len(hs)
+    x0, x1, yb, yt = 15.0, 49.0, 50.0, 29.0
+    pitch = (x1 - x0) / n
+    bw = pitch * 0.7
+    for i, h in enumerate(hs):
+        bx = x0 + i * pitch + (pitch - bw) / 2
+        top = yb - (yb - yt) * h
+        y = yb
+        while y - 2.6 >= top - 0.01:
+            t = (yb - y) / (yb - yt)
+            col = lerp(PINK, VIOLET, t * 2) if t < 0.5 else lerp(VIOLET, CYAN, (t - 0.5) * 2)
+            if selected:
+                col = tuple(min(1.0, c * 1.15 + 0.12) for c in col)
+            rounded(cr, bx, y - 2.6, bw, 2.6, 0.6)
+            cr.set_source_rgb(*col)
+            cr.fill()
+            y -= 3.4
+
+    # gloss on the front
+    cr.new_path()
+    cr.move_to(5, 23)
+    cr.line_to(59, 23)
+    cr.line_to(58.5, 33)
+    cr.line_to(5.5, 33)
+    cr.close_path()
+    gl = cairo.LinearGradient(0, 23, 0, 33)
+    gl.add_color_stop_rgba(0, 1, 1, 1, 0.18)
+    gl.add_color_stop_rgba(1, 1, 1, 1, 0.0)
+    cr.set_source(gl)
+    cr.fill()
+
+    buf = io.BytesIO()
+    surf.write_to_png(buf)
+    return Image.open(io.BytesIO(buf.getvalue())).convert("RGBA")
+
+
 # ---- PNG icon ----
 
 def chunk(kind, data):
@@ -139,11 +236,21 @@ def icon_attrs():
             struct.pack(">II", ATTR_FRAMELESS, 1))
 
 
-def write_png_icon(path, size=64):
-    normal = render(size)
-    sel = render(size, True)
+def drawer_attrs():
+    ATTR_DRAWERX, ATTR_DRAWERY = 0x80001001, 0x80001002
+    ATTR_DRAWERWIDTH, ATTR_DRAWERHEIGHT = 0x80001003, 0x80001004
+    ATTR_TYPE, ATTR_FRAMELESS = 0x8000100D, 0x8000100E
+    return (struct.pack(">II", ATTR_TYPE, 2) +          # WBDRAWER
+            struct.pack(">II", ATTR_DRAWERX, 50) + struct.pack(">II", ATTR_DRAWERY, 30) +
+            struct.pack(">II", ATTR_DRAWERWIDTH, 420) + struct.pack(">II", ATTR_DRAWERHEIGHT, 200) +
+            struct.pack(">II", ATTR_FRAMELESS, 1))
+
+
+def write_png_icon(path, size=64, draw=render, attrs=icon_attrs):
+    normal = draw(size)
+    sel = draw(size, True)
     with open(path, "wb") as f:
-        f.write(png_with_icon(normal, icon_attrs()))
+        f.write(png_with_icon(normal, attrs()))
         f.write(png_with_icon(sel))
     return normal, sel
 
@@ -183,10 +290,10 @@ def imag(img):
     return iff(b"IMAG", head + idx + pal)
 
 
-def write_glow(classic_path, out_path, size=48):
+def write_glow(classic_path, out_path, size=48, draw=render):
     base = open(classic_path, "rb").read()
     face = struct.pack(">BBBBH", size - 1, size - 1, 1, 0x11, 256 * 3 - 1)   # frameless
-    form = b"ICON" + iff(b"FACE", face) + imag(render(size)) + imag(render(size, True))
+    form = b"ICON" + iff(b"FACE", face) + imag(draw(size)) + imag(draw(size, True))
     with open(out_path, "wb") as f:
         f.write(base + b"FORM" + struct.pack(">I", len(form)) + form)
 
@@ -194,6 +301,14 @@ def write_glow(classic_path, out_path, size=48):
 if __name__ == "__main__":
     n, s = write_png_icon("extras/AmiWave-png.info")
     write_glow("extras/AmiWave.info", "extras/AmiWave-glow.info")
+    dn, ds = write_png_icon("extras/drawer-png.info", draw=render_drawer, attrs=drawer_attrs)
+    write_glow("extras/drawer.info", "extras/drawer-glow.info", draw=render_drawer)
+    dprev = Image.new("RGBA", (64 * 2 + 10 + 48 * 2 + 10, 64), (170, 170, 170, 255))
+    dprev.alpha_composite(dn, (0, 0))
+    dprev.alpha_composite(ds, (74, 0))
+    dprev.alpha_composite(render_drawer(48), (148, 8))
+    dprev.alpha_composite(render_drawer(48, True), (200, 8))
+    dprev.save("extras/drawericons-preview.png")
     # a preview, for people
     prev = Image.new("RGBA", (64 * 2 + 30 + 48 * 2 + 10, 64), (170, 170, 170, 255))
     prev.alpha_composite(n, (0, 0))

@@ -107,8 +107,10 @@ MAD = libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huffman.c \
 # classic icon with a GlowIcon (OS 3.5 and on) after it
 ifneq ($(filter $(TARGET),os4 morphos aros),)
   ICON = extras/AmiWave-png.info
+  DRAWER_ICON = extras/drawer-png.info
 else
   ICON = extras/AmiWave-glow.info
+  DRAWER_ICON = extras/drawer-glow.info
 endif
 
 AMISSL ?=
@@ -193,7 +195,7 @@ dist: $(EXE)
 	cp $(ICON) $(DIST)/AmiWave/AmiWave.info 2>/dev/null || true
 	[ ! -f $(DIST)/AmiWave/DSPMonitor ] || cp extras/DSPMonitor.info $(DIST)/AmiWave/DSPMonitor.info
 	[ ! -f $(DIST)/AmiWave/ARMMonitor ] || cp extras/ARMMonitor.info $(DIST)/AmiWave/ARMMonitor.info
-	cp extras/drawer.info $(DIST)/AmiWave.info 2>/dev/null || true
+	cp $(DRAWER_ICON) $(DIST)/AmiWave.info 2>/dev/null || true
 	cd $(DIST) && (lha ao5 ../../AmiWave-$(TARGET).lha AmiWave AmiWave.info >/dev/null 2>&1 || \
 	               lha a ../../AmiWave-$(TARGET).lha AmiWave >/dev/null 2>&1 || true)
 	cd $(DIST) && zip -qr ../../AmiWave-$(TARGET).zip AmiWave AmiWave.info
