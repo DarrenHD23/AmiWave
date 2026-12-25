@@ -16,6 +16,7 @@ static int bg_key_w, bg_key_h, bg_key_bl;
 static const void *bg_key_theme;
 static unsigned long ov_key, ov_status_key;
 static int ov_valid;
+static unsigned long ov_text_key;   /* the status text the overlay holds */
 static struct RFont *f_title, *f_artist, *f_status;
 static int fpx_title, fpx_artist, fpx_status;
 static unsigned char *cellmask;
@@ -471,6 +472,29 @@ static void status_text(const struct HQState *st)
     text_shadowed(f_status, x, y + lh, s + cut, st->status_maxw, WHITE, st->status_px);
 }
 
+/* only the status text changed (every second, for the clock): redraw just
+   its rows of the overlay instead of all of it */
+static int status_only(const struct HQState *st)
+{
+    int y, y0 = st->status_y - st->status_px / 4 - 2, y1 = st->h;
+    if (st->borderless || !f_status || fpx_status != st->status_px) return 0;   /* the grip sits there */
+    if (y0 < 0) y0 = 0;
+    for (y = y0; y < y1; y++) {
+        uint32_t *p = ov.px + y * ov.w;
+        if (ov_x1[y] >= 0) memset(p + ov_x0[y], 0, (size_t)(ov_x1[y] - ov_x0[y] + 1) * 4);
+    }
+    status_text(st);
+    for (y = y0; y < y1; y++) {
+        const uint32_t *p = ov.px + y * ov.w;
+        int a = 0, b = ov.w - 1;
+        while (a < ov.w && !(p[a] >> 24)) a++;
+        while (b > a && !(p[b] >> 24)) b--;
+        ov_x0[y] = a;
+        ov_x1[y] = a < ov.w ? b : -1;
+    }
+    return 1;
+}
+
 static void build_overlay(const struct HQState *st)
 {
     int i, y;
@@ -653,11 +677,15 @@ int hq_render(struct HQState *st, uint32_t *px)
         build_overlay(st);
         ov_key = key;
         ov_status_key = skey;
+        ov_text_key = hash_str(5381, st->status);
         ov_valid = 1;
         full = 1;
     } else if (skey != ov_status_key) {
-        /* only the status line or the seek bar changed: redraw that band too */
-        build_overlay(st);
+        /* only the status line or the seek bar changed: redraw that band too
+           (the seek bar and volume aren't in the overlay: the text is) */
+        unsigned long tkey = hash_str(5381, st->status);
+        if (tkey != ov_text_key && !status_only(st)) build_overlay(st);
+        ov_text_key = tkey;
         ov_status_key = skey;
         band = 1;
     }

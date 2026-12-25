@@ -447,8 +447,16 @@ static void do_layout(void)
     lay.rows = gh / lay.pitch;
     lay.cols = gw / lay.pitch;
     if (lay.cols > VIS_MAX_BARS) {
+        /* a wide window: bigger cells, and so fewer rows, so the wall stays
+           in its band (above it, it ran under the title and every frame
+           had to be redrawn whole) */
         lay.cols = VIS_MAX_BARS;
         lay.pitch = gw / lay.cols;
+        lay.rows = gh / lay.pitch;
+        if (lay.rows < 4) {         /* very wide and low: narrower cells instead */
+            lay.rows = 4;
+            lay.pitch = gh / 4 < 4 ? 4 : gh / 4;
+        }
     }
     lay.cell = lay.pitch - (lay.pitch / 5 < 1 ? 1 : lay.pitch / 5);
     lay.gx0 += (gw - lay.cols * lay.pitch) / 2;
