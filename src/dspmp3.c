@@ -318,23 +318,6 @@ BOOL dspmp3_submit(const void *sb, int nch, int nslots) { (void)sb; (void)nch; (
 const WORD *dspmp3_result(int wait, int *nch, int *nslots) { (void)wait; (void)nch; (void)nslots; return NULL; }
 void dspmp3_release(void) {}
 void dspmp3_reset(void) {}
-static UWORD busy_n, busy_on;
-static int busy_pct = -1;
-
-int dspmp3_busy(void)
-{
-    volatile ULONG *st = status;
-    if (!running || !st) { busy_n = busy_on = 0; return busy_pct = -1; }
-    CacheClearE((APTR)st, 4, CACRF_ClearD);
-    busy_n++;
-    if (*st == 2) busy_on++;
-    if (busy_n >= 50) {
-        busy_pct = busy_on * 100 / busy_n;
-        busy_n = busy_on = 0;
-    }
-    return busy_pct;
-}
-
 BOOL dspmp3_dead(void) { return TRUE; }
 int dspmp3_busy(void) { return -1; }
 
