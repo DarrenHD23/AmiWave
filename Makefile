@@ -163,6 +163,11 @@ $(B)/MHITest: tools/mhitest.c src/mhi.c src/mhi.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/mhitest.c src/mhi.c
 
+# MemSpeed: how fast Chip, Fast and motherboard RAM are (classic builds)
+$(B)/MemSpeed: tools/memspeed.c
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/memspeed.c
+
 # AmiSSL's own headers must win over the (older) ones in the toolchain
 $(B)/tls.o: CFLAGS += $(AMISSL_INC)
 $(B)/armgfx.o: CFLAGS += $(AAR_INC)
@@ -187,6 +192,7 @@ dist: $(EXE)
 	cp $(EXE) $(DIST)/AmiWave/AmiWave
 	if [ "$(TARGET)" = classic ]; then \
 	  $(MAKE) TARGET=$(TARGET) $(B)/MHITest && cp $(B)/MHITest $(DIST)/AmiWave/ || echo "note: MHITest not built"; \
+	  $(MAKE) TARGET=$(TARGET) $(B)/MemSpeed && cp $(B)/MemSpeed $(DIST)/AmiWave/ || echo "note: MemSpeed not built"; \
 	  $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/DSPMonitor && cp $(B)/DSPMonitor $(DIST)/AmiWave/ || echo "note: DSPMonitor not built"; \
 	  if [ -n "$(AAR_INC)" ]; then $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/ARMMonitor && cp $(B)/ARMMonitor $(DIST)/AmiWave/ || echo "note: ARMMonitor not built"; fi; \
 	  cp AmiWave.ppc $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.ppc not built (make ppc)"; \
