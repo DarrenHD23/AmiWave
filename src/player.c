@@ -1536,7 +1536,7 @@ static int play(struct Player *pl)
             dsp_frames_init(df);
             dspmp3_reset();
         } else {
-            if (df) FreeVec(df);
+            dspmp3_free(df);
             df = NULL;
             if (!err[0]) aw_strlcpy(err, "Out of memory", sizeof(err));
             ObtainSemaphore(&ps->lock);
@@ -1634,7 +1634,7 @@ static int play(struct Player *pl)
             dsp_share_overlap(df, dsub % DSP_NFR);
             while (dspmp3_pending() >= DSPMP3_QUEUE)
                 if (!dsp_output(pl, 1)) break;
-            if (dspmp3_dead() || !dspmp3_submit(fp->sbsample, MAD_NCHANNELS(&fp->header), MAD_NSBSAMPLES(&fp->header))) {
+            if (!dspmp3_submit(fp->sbsample, MAD_NCHANNELS(&fp->header), MAD_NSBSAMPLES(&fp->header))) {
                 set_state(pl, PS_ERROR, "The DSP3210 stopped");
                 ahi_stop(pl);
                 goto done_err;
@@ -1683,7 +1683,7 @@ done_err:
     if (df) {
         dspmp3_close();
         dsp_frames_finish(df);
-        FreeVec(df);
+        dspmp3_free(df);
         df = NULL;
     }
     if (mad_used) {

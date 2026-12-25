@@ -107,12 +107,54 @@ BOOL dspmp3_reachable(const void *p, ULONG size)
     return a >= 0x07000000UL && b <= 0x10000000UL;              /* 32-bit RAM, not Zorro III */
 }
 
+/* Where the DSP's buffers go: ENV:AmiWave/DSPRAM = "board" puts them in the
+   A3000's own 32-bit RAM (0x07xxxxxx), so the DSP's slow bus cycles don't
+   hold up the CPU's own RAM; anything else: the CPU card's RAM. Each block
+   starts with { MemHeader, size } so dspmp3_free() can give it back. */
+static int use_board = -1;
+
+static struct MemHeader *board_mem(void)
+{
+    struct MemHeader *mh;
+    for (mh = (struct MemHeader *)SysBase->MemList.lh_Head; mh->mh_Node.ln_Succ;
+         mh = (struct MemHeader *)mh->mh_Node.ln_Succ)
+        if ((ULONG)mh->mh_Lower >= 0x07000000UL && (ULONG)mh->mh_Upper <= 0x08000000UL &&
+            !(mh->mh_Attributes & MEMF_CHIP)) return mh;
+    return NULL;
+}
+
 APTR dspmp3_alloc(ULONG size)
 {
-    APTR p = AllocVec(size, MEMF_FAST | MEMF_CLEAR);
-    if (p && !dspmp3_reachable(p, size)) { FreeVec(p); p = NULL; }
-    if (!p) p = AllocVec(size, MEMF_CHIP | MEMF_CLEAR);         /* slower, but the DSP reaches it */
-    return p;
+    ULONG *p = NULL;
+    if (use_board < 0) {
+        char v[16];
+        use_board = GetVar((STRPTR)"AmiWave/DSPRAM", (STRPTR)v, sizeof(v), 0) > 0 &&
+                    (v[0] == 'b' || v[0] == 'B');
+    }
+    size += 16;                                 /* the header, keeping 16-byte alignment */
+    if (use_board) {
+        struct MemHeader *mh;
+        Forbid();
+        mh = board_mem();
+        if (mh) p = Allocate(mh, size);
+        Permit();
+        if (p) { p[0] = (ULONG)mh; p[1] = size; memset(p + 4, 0, size - 16); return p + 4; }
+    }
+    p = AllocMem(size, MEMF_FAST | MEMF_CLEAR);
+    if (p && !dspmp3_reachable(p, size)) { FreeMem(p, size); p = NULL; }
+    if (!p) p = AllocMem(size, MEMF_CHIP | MEMF_CLEAR);        /* slower, but the DSP reaches it */
+    if (!p) return NULL;
+    p[0] = 0; p[1] = size;
+    return p + 4;
+}
+
+void dspmp3_free(APTR mem)
+{
+    ULONG *p = (ULONG *)mem;
+    if (!p) return;
+    p -= 4;
+    if (p[0]) { Forbid(); Deallocate((struct MemHeader *)p[0], p, p[1]); Permit(); }
+    else FreeMem(p, p[1]);
 }
 
 static ULONG done_count(void)
@@ -131,7 +173,7 @@ int dspmp3_busy(void)
     CacheClearE((APTR)st, 4, CACRF_ClearD);
     busy_n++;
     if (*st == 2) busy_on++;
-    if (busy_n >= 50) {
+    if (busy_n >= 10) {
         busy_pct = busy_on * 100 / busy_n;
         busy_n = busy_on = 0;
     }
@@ -164,8 +206,8 @@ void dspmp3_close(void)
     if (dev_open) CloseDevice((struct IORequest *)req);
     if (req) DeleteIORequest((struct IORequest *)req);
     if (port) DeleteMsgPort(port);
-    for (i = 0; i < DSPMP3_QUEUE; i++) { if (pcm[i]) FreeVec(pcm[i]); pcm[i] = NULL; }
-    if (hist) FreeVec(hist);
+    for (i = 0; i < DSPMP3_QUEUE; i++) { dspmp3_free(pcm[i]); pcm[i] = NULL; }
+    dspmp3_free(hist);
     hist = NULL; port = NULL; req = NULL; dev_open = running = FALSE;
     DSP3210Base = NULL; module = NULL; jb = NULL; status = NULL;
 }
@@ -261,7 +303,6 @@ BOOL dspmp3_submit(const void *sbsample, int nch, int nslots)
     jb->job[k].out = (ULONG)pcm[k];
     job_nch[k] = nch;
     job_nslots[k] = nslots;
-    CacheClearE((APTR)&jb->job[k], sizeof(struct JobDesc), CACRF_ClearD);
     jb->queued = ++queued;
     CacheClearE((APTR)jb, sizeof(*jb), CACRF_ClearD);
     dev_cmd(DSP_TRIGGERINT1, NULL);
@@ -273,13 +314,20 @@ const WORD *dspmp3_result(int wait, int *nch, int *nslots)
     int k = collected & (DSPMP3_QUEUE - 1), tries = 0;
     ULONG before;
     if (!running || queued == collected) return NULL;
+    /* one look at the DSP's progress (each look flushes the data cache,
+       which some 68060.library versions do for the whole cache) */
     before = done_count();
-    while ((LONG)(done_count() - collected) <= 0) {
-        if (!wait || dspmp3_dead()) return NULL;
+    while ((LONG)(before - collected) <= 0) {
+        ULONG now;
+        if (!wait) return NULL;
         Delay(1);
+        now = done_count();
         /* a wake-up that came just as the DSP went to sleep is lost: ask again */
-        if (done_count() == before) dev_cmd(DSP_TRIGGERINT1, NULL);
-        before = done_count();
+        if (now == before) {
+            if (dspmp3_dead()) return NULL;
+            dev_cmd(DSP_TRIGGERINT1, NULL);
+        }
+        before = now;
         if (++tries > 100) return NULL;         /* 2 s: the DSP is stuck */
     }
     CacheClearE(pcm[k], PCM_BYTES, CACRF_ClearD);
@@ -312,6 +360,7 @@ void dspmp3_reset(void)
 BOOL dspmp3_open(char *err) { aw_strlcpy(err, "no DSP3210 support in this build", 128); return FALSE; }
 void dspmp3_close(void) {}
 APTR dspmp3_alloc(ULONG size) { (void)size; return NULL; }
+void dspmp3_free(APTR mem) { (void)mem; }
 BOOL dspmp3_reachable(const void *p, ULONG size) { (void)p; (void)size; return FALSE; }
 int dspmp3_pending(void) { return 0; }
 BOOL dspmp3_submit(const void *sb, int nch, int nslots) { (void)sb; (void)nch; (void)nslots; return FALSE; }

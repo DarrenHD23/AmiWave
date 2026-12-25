@@ -3079,7 +3079,7 @@ int main(int argc, char **argv)
                 tick_count++;
                 timing_roll();
                 if (dsp_share_due && !--dsp_share_due) dsp_share();
-                dsp_busy_pct = dspmp3_busy();
+                if (tick_count % 5 == 0) dsp_busy_pct = dspmp3_busy();    /* 10 times a second */
                 {   /* a long gap between ticks: the GUI (or the whole Amiga) was stuck */
                     static ULONG last, since;
                     struct DateStamp ds;

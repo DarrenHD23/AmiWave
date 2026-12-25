@@ -19,6 +19,7 @@ void dspmp3_close(void);
 /* memory the DSP can read and write (Chip RAM, or the A3000's and the
    CPU card's 32-bit RAM below 0x10000000); AllocVec'd, cleared */
 APTR dspmp3_alloc(ULONG size);
+void dspmp3_free(APTR mem);
 BOOL dspmp3_reachable(const void *p, ULONG size);
 
 /* jobs queued and not yet collected */
@@ -36,7 +37,7 @@ void dspmp3_release(void);          /* done with that result */
 /* drops queued work and clears the filter history (new stream, seek) */
 void dspmp3_reset(void);
 
-/* the DSP's busy meter: call often (the GUI does, 50 times a second);
+/* the DSP's busy meter: call 10 times a second;
    returns the share of the last second the DSP was working, 0..100,
    or -1 when it isn't decoding */
 int dspmp3_busy(void);
