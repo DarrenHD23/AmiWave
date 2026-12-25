@@ -1479,6 +1479,16 @@ static int run_mpega(struct Player *pl, int *finished, int *failed)
     ctrl.layer_3.mono.freq_max = ctrl.layer_3.stereo.freq_max = 48000;
     ms = MPEGA_open((char *)pl->url, &ctrl);
     if (!ms) { *failed = 2; return PC_NONE; }
+    {   /* what mpega.library says about the stream, on the status line */
+        char m[AW_STR];
+        sprintf(m, "mpega: layer %d, %ld Hz, %d ch, %d kbps -> %ld Hz, %d ch",
+                ms->layer, (long)ms->frequency, ms->channels, ms->bitrate,
+                (long)ms->dec_frequency, ms->dec_channels);
+        ObtainSemaphore(&ps->lock);
+        aw_strlcpy(ps->message, m, AW_STR);
+        ReleaseSemaphore(&ps->lock);
+        notify(pl);
+    }
     ObtainSemaphore(&ps->lock);
     aw_strlcpy(ps->decoder, "mpega", sizeof(ps->decoder));
     ReleaseSemaphore(&ps->lock);
@@ -1514,6 +1524,16 @@ static int run_mpega(struct Player *pl, int *finished, int *failed)
         if (n < 0) { if (n == MPEGA_ERR_EOF) *finished = 1; break; }
         bad = 0;
         if (n == 0) continue;
+        /* never hand AHI anything odd: show what mpega.library reported */
+        if (n > 1152 || ms->dec_frequency < 8000 || ms->dec_frequency > 48000 ||
+            (ms->dec_channels != 1 && ms->dec_channels != 2)) {
+            char m[AW_STR];
+            sprintf(m, "mpega: odd values (%ld samples, %ld Hz, %d ch, layer %d)",
+                    (long)n, (long)ms->dec_frequency, ms->dec_channels, ms->layer);
+            set_state(pl, PS_ERROR, m);
+            *failed = 1;
+            break;
+        }
         if (!started || (ULONG)ms->dec_frequency != pl->rate) {
             if (pl->fill) ahi_send(pl);
             pl->rate = ms->dec_frequency;
