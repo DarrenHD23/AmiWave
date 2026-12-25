@@ -559,7 +559,16 @@ static void draw_viz(struct RBuf *b, const struct HQState *st)
     cv.line = cv_line; cv.poly = cv_poly; cv.text = cv_text;
     vc.grad = st->grad;
     vc.cap = RGB(st->peak[0], st->peak[1], st->peak[2]);
+    if (cv_pass == 0) {
+        /* keep the shapes inside the visualiser, as the tile path does, so
+           nothing is left behind outside it (rings, particles) */
+        b->cx0 = st->vx < 0 ? 0 : st->vx; b->cy0 = st->vy < 0 ? 0 : st->vy;
+        b->cx1 = st->vx + st->vw > b->w ? b->w : st->vx + st->vw;
+        b->cy1 = st->vy + st->vh > b->h ? b->h : st->vy + st->vh;
+        if (b->cx1 <= b->cx0 || b->cy1 <= b->cy0) { b->cx0 = b->cy0 = b->cx1 = b->cy1 = 0; return; }
+    }
     viz_draw(st->viz, &cv, st->viz_style, st->vx, st->vy, st->vw, st->vh, &vc, st->scope);
+    if (cv_pass == 0) b->cx0 = b->cy0 = b->cx1 = b->cy1 = 0;
 }
 
 static void draw_progress(struct RBuf *b, const struct HQState *st)
@@ -967,6 +976,7 @@ int hq_render(struct HQState *st, uint32_t *px)
     struct RBuf out;
     unsigned long key;
     memset(&out, 0, sizeof(out));
+    out.px = px; out.w = st->w; out.h = st->h;      /* the status band below draws into it on every path */
     int bl = st->borderless, full = st->force_full, band = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0, y;
     unsigned long skey;
 
