@@ -231,14 +231,14 @@ static int dsp_test(const char *name, ULONG *buf, ULONG *chk, ULONG seed)
     CacheClearE(buf, BLOCK, CACRF_ClearD);
     t = dsp_copy((ULONG)buf, OC_RAM0, BLOCK / 4096, 4096, 0);
     if (t <= 1) { printf("DSP %s reading it\n", t ? "crashed" : "hung"); return 0; }
-    rd = (ULONG)((unsigned long long)efreq * 10 / t);
+    rd = (ULONG)((unsigned long long)efreq * 10 * BLOCK / 1048576 / t);
     /* what reached the DSP: its on-chip copy back to Chip RAM */
     if (dsp_copy(OC_RAM0, (ULONG)chk, 1, 0, 0) <= 1) { printf("DSP stopped\n"); return 0; }
     CacheClearE(chk, OC_LONGS * 4, CACRF_ClearD);
     for (i = 0; i < OC_LONGS; i++) if (chk[i] != pat(last + i, seed)) bad++;
     t = dsp_copy(OC_RAM0, (ULONG)buf, BLOCK / 4096, 0, 4096);
     if (t <= 1) { printf("read %lu.%lu MB/s, DSP %s writing it\n", rd / 10, rd % 10, t ? "crashed" : "hung"); return 0; }
-    wr = (ULONG)((unsigned long long)efreq * 10 / t);
+    wr = (ULONG)((unsigned long long)efreq * 10 * BLOCK / 1048576 / t);
     CacheClearE(buf, BLOCK, CACRF_ClearD);
     for (i = 0; i < BLOCK / 4; i++) if (buf[i] != pat(last + (i % OC_LONGS), seed)) bad++;
     printf("DSP read %4lu.%lu MB/s  write %4lu.%lu MB/s  %s\n", rd / 10, rd % 10, wr / 10, wr % 10,
@@ -261,12 +261,13 @@ static void dsp_tests(void)
     chk = AllocVec(OC_LONGS * 4, MEMF_CHIP);
     if (chip && chk) {
         /* a block in each Fast RAM region: the motherboard's first, the
-           accelerator's last (the DSP may hang trying to reach those) */
+           accelerator's last */
         Forbid();
         for (mh = (struct MemHeader *)SysBase->MemList.lh_Head; mh->mh_Node.ln_Succ && n < 8;
              mh = (struct MemHeader *)mh->mh_Node.ln_Succ) {
             ULONG lo = (ULONG)mh->mh_Lower;
             if ((mh->mh_Attributes & MEMF_CHIP) || mh->mh_Free < BLOCK + 64) continue;
+            if (lo >= 0x10000000UL) continue;   /* Zorro III space: the DSP hangs the machine there */
             r[n].buf = Allocate(mh, BLOCK);
             if (!r[n].buf) continue;
             r[n].mh = mh;
@@ -279,7 +280,6 @@ static void dsp_tests(void)
             int ok = 1;
             for (k = 0; k < n && ok; k++) if (!r[k].accel) ok = dsp_test(r[k].name, r[k].buf, chk, 0x13572468UL + k);
             if (ok) for (k = 0; k < n; k++) if (r[k].accel) {
-                printf("  (if the machine freezes now, the DSP can't reach this RAM: reset)\n");
                 if (!dsp_test(r[k].name, r[k].buf, chk, 0x2468ace0UL + k)) break;
             }
         }
