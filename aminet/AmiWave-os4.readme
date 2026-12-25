@@ -2,7 +2,7 @@ Short:        Internet radio and MP3 player
 Author:       Darren Eveland
 Uploader:     darrenhd@gmail.com
 Type:         mus/play
-Version:      1.0
+Version:      1.01
 Architecture: ppc-amigaos >= 4.1.0
 Requires:     AHI; TCP/IP stack for radio; AmiSSL 5 for https
 
@@ -51,4 +51,8 @@ https://github.com/DarrenHD23/AmiWave
 
 History
 -------
-1.0  First release on Aminet.
+1.01  Colour icons (PNG on AmigaOS 4, MorphOS and AROS, GlowIcons on
+      OS 3.x); https:// on MorphOS 3.20; faster drawing on Picasso96
+      screens; MHI driver and radio window fixes; version strings in
+      every program.
+1.0   First release.

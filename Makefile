@@ -89,7 +89,9 @@ ifndef CC
   $(error unknown TARGET $(TARGET): classic vampire emu68 os4 morphos aros)
 endif
 
-CFLAGS   = $(COMMON) $(CPU) $(SYS) $(DEFS)
+# the version strings: the build's date and which archive it is
+AW_DATE := $(shell date +%d.%m.%Y)
+CFLAGS   = $(COMMON) $(CPU) $(SYS) $(DEFS) -DAW_DATE=\"$(AW_DATE)\" -DAW_BUILD=\"\ $(TARGET)\"
 MADFLAGS = $(MADCOMMON) $(MADCPU) $(SYS) $(FPM)
 LDFLAGS  = $(CPU) $(SYS) $(STRIP)
 

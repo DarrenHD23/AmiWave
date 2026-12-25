@@ -13,7 +13,7 @@ import os, re
 
 AUTHOR = "Darren Eveland"
 UPLOADER = "darrenhd@gmail.com"
-VERSION = re.search(r'AW_VERSION\s+"([^"]+)"', open("src/shared.h").read()).group(1)
+VERSION = re.search(r'AW_VERSION\s+"([^"]+)"', open("src/version.h").read()).group(1)
 TYPE = "mus/play"
 URL = "https://github.com/DarrenHD23/AmiWave"
 
@@ -112,7 +112,11 @@ GPL-2.0-or-later (it includes libmad). Source and the full manual:
 
 History
 -------
-""" + VERSION + """  First release on Aminet.
+1.01  Colour icons (PNG on AmigaOS 4, MorphOS and AROS, GlowIcons on
+      OS 3.x); https:// on MorphOS 3.20; faster drawing on Picasso96
+      screens; MHI driver and radio window fixes; version strings in
+      every program.
+1.0   First release.
 """
 
 

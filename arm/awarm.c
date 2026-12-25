@@ -7,6 +7,9 @@
 #include "aar/app.h"
 #include "aar/note.h"
 #include "awarm.h"
+#include "version.h"
+
+static const char version[] __attribute__((used)) = AW_VERSTAG("AmiWave.arm");
 #include "hqrender.h"
 #include "viz.h"
 

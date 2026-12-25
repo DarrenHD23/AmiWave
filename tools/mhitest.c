@@ -23,6 +23,9 @@
 #include <stdio.h>
 #include <string.h>
 #include "mhi.h"
+#include "version.h"
+
+static const char version[] __attribute__((used)) = AW_VERSTAG("MHITest") " part of AmiWave";
 
 static const char *libname;
 static struct Library *shared_base;

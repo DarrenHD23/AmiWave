@@ -11,6 +11,7 @@
  * Start from Workbench or a Shell; close the window to quit.
  */
 #include <exec/types.h>
+#include "version.h"
 #include <exec/memory.h>
 #include <exec/execbase.h>
 #include <dos/dos.h>
@@ -37,7 +38,7 @@ static aar_client_ext_zz9000 *ext;
 #define VERNAME "DSPMonitor"
 #endif
 
-static const char version[] = "$VER: " VERNAME " 1.0 (23.12.2026) part of AmiWave";
+static const char version[] __attribute__((used)) = AW_VERSTAG(VERNAME) " part of AmiWave";
 
 #define HIST 120
 static UBYTE hist[HIST];

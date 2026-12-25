@@ -54,7 +54,7 @@
 long __oslibversion = 39;      /* auto-opened libraries: OS 3.0+ */
 #endif
 
-static const char version[] = "$VER: AmiWave " AW_VERSION " (19.12.2026)";
+static const char version[] __attribute__((used)) = AW_VERSTAG("AmiWave") AW_BUILD;
 
 struct App app;
 

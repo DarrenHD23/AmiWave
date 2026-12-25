@@ -11,6 +11,9 @@
 #include <stddef.h>
 #include "mad.h"
 #include "awppc.h"
+#include "version.h"
+
+__attribute__((used)) static const char version[] = AW_VERSTAG("AmiWave.ppc");
 
 #define HIDDEN __attribute__((visibility("hidden")))
 
