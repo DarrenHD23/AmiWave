@@ -1577,6 +1577,12 @@ void III_aliasreduce(mad_fixed_t xr[576], int lines)
   mad_fixed_t const *bound;
   int i;
 
+# if defined(AW_ASM060) && defined(FPM_DEFAULT) && !defined(OPT_SPEED) && !defined(ASO_ZEROCHECK)
+  void III_aliasreduce060(mad_fixed_t [576], int);
+  III_aliasreduce060(xr, lines);   /* the same, in 68060 code (imdct060.S) */
+  return;
+# endif
+
   bound = &xr[lines];
   for (xr += 18; xr < bound; xr += 18) {
     for (i = 0; i < 8; ++i) {
@@ -2102,10 +2108,6 @@ void III_imdct_l(mad_fixed_t const X[18], mad_fixed_t z[36],
   if (block_type == 0) {
     /* AmiWave: the normal window straight from the DCT-IV, without the
        reordered copy (the same results as imdct36() and the loop below) */
-# if defined(AW_ASM060) && defined(FPM_DEFAULT) && !defined(OPT_SPEED)
-    void III_imdct36w(mad_fixed_t const [18], mad_fixed_t [36]);
-    III_imdct36w(X, z);   /* the same, in 68060 code (imdct060.S) */
-# else
     mad_fixed_t tmp[18];
 
     dctIV(X, tmp);
@@ -2124,7 +2126,6 @@ void III_imdct_l(mad_fixed_t const X[18], mad_fixed_t z[36],
       z[i + 1] = mad_f_mulkn(tmp[i + 1 - 27], window_l[i + 1]);
       z[i + 2] = mad_f_mulkn(tmp[i + 2 - 27], window_l[i + 2]);
     }
-# endif
     return;
   }
 # endif
@@ -2418,6 +2419,24 @@ void III_freqinver(mad_fixed_t sample[18][32], unsigned int sb)
 # endif
 }
 
+/* AmiWave: III_imdct_l() then III_overlap(); with the normal window in one
+   go in 68060 code (imdct060.S) */
+static
+void III_imdct_lo(mad_fixed_t const X[18], mad_fixed_t output[36],
+		  unsigned int block_type, mad_fixed_t overlap[18],
+		  mad_fixed_t sample[18][32], unsigned int sb)
+{
+# if defined(AW_ASM060) && defined(FPM_DEFAULT) && !defined(OPT_SPEED)
+  if (block_type == 0) {
+    void III_imdct36wo(mad_fixed_t const [18], mad_fixed_t [18], mad_fixed_t *);
+    III_imdct36wo(X, overlap, &sample[0][sb]);
+    return;
+  }
+# endif
+  III_imdct_l(X, output, block_type);
+  III_overlap(output, overlap, sample, sb);
+}
+
 /*
  * NAME:	III_decode()
  * DESCRIPTION:	decode frame main_data
@@ -2545,8 +2564,7 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
 	    III_overlap_z((*frame->overlap)[ch][sb], sample, sb);
 	    continue;
 	  }
-	  III_imdct_l(&xr[ch][l], output, block_type);
-	  III_overlap(output, (*frame->overlap)[ch][sb], sample, sb);
+	  III_imdct_lo(&xr[ch][l], output, block_type, (*frame->overlap)[ch][sb], sample, sb);
 	}
       }
       else {
@@ -2582,8 +2600,7 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
 	  if (III_zero18(&xr[ch][l]))
 	    III_overlap_z((*frame->overlap)[ch][sb], sample, sb);
 	  else {
-	  III_imdct_l(&xr[ch][l], output, channel->block_type);
-	  III_overlap(output, (*frame->overlap)[ch][sb], sample, sb);
+	  III_imdct_lo(&xr[ch][l], output, channel->block_type, (*frame->overlap)[ch][sb], sample, sb);
 	  }
 
 	  if (sb & 1)
