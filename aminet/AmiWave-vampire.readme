@@ -1,6 +1,6 @@
 Short:        Internet radio and MP3 player (68080)
 Author:       Darren Eveland
-Uploader:     UPLOADER_EMAIL
+Uploader:     darrenhd@gmail.com
 Type:         mus/play
 Version:      1.0
 Architecture: m68k-amigaos >= 3.0.0

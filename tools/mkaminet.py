@@ -12,7 +12,7 @@ Run from the top drawer: python3 tools/mkaminet.py
 import os, re
 
 AUTHOR = "Darren Eveland"
-UPLOADER = "UPLOADER_EMAIL"            # your e-mail address (Aminet shows it obfuscated)
+UPLOADER = "darrenhd@gmail.com"
 VERSION = re.search(r'AW_VERSION\s+"([^"]+)"', open("src/shared.h").read()).group(1)
 TYPE = "mus/play"
 URL = "https://github.com/DarrenHD23/AmiWave"
