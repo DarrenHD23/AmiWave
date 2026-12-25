@@ -197,6 +197,7 @@ dist: $(EXE)
 	  if [ -n "$(AAR_INC)" ]; then $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/ARMMonitor && cp $(B)/ARMMonitor $(DIST)/AmiWave/ || echo "note: ARMMonitor not built"; fi; \
 	  cp AmiWave.ppc $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.ppc not built (make ppc)"; \
 	  cp AmiWave.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.dsp not built (dsp/build.sh)"; \
+	  cp MemSpeed.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: MemSpeed.dsp not built (dsp/build.sh)"; \
 	  cp AmiWave.arm $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.arm not built (arm/Makefile)"; \
 	fi
 	cp README.md $(DIST)/AmiWave/AmiWave.readme

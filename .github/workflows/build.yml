@@ -61,7 +61,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: dsp-module
-          path: AmiWave.dsp
+          path: |
+            AmiWave.dsp
+            MemSpeed.dsp
 
   # The ZZ9000 ARM renderer (an AAR app) and the AAR client headers.
   arm:
