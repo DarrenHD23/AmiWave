@@ -172,7 +172,7 @@ jobs:
             find / -path /proc -prune -o \( -name "libssl_shared*" -o -name "libcrypto_shared*" -o -name "*openssl*" \) -print 2>/dev/null | grep -v "^/usr/share\|^/usr/lib/x86\|^/etc\|python\|^/usr/include/openssl" | head -40
             find / -path /proc -prune -o -path "*openssl/ssl.h" -print 2>/dev/null | head
             grep -h "OPENSSL_VERSION_TEXT\|define OPENSSL_VERSION_MAJOR" /opt/ppc-morphos/include/openssl/opensslv.h | head -4
-            ls /opt/ppc-morphos/include/proto | grep -i ssl; ls /opt/ppc-morphos/include/libraries 2>/dev/null | grep -i ssl
+            find /opt/ppc-morphos -iname "*openssl4*" 2>/dev/null | head || true
             ppc-morphos-nm /opt/ppc-morphos/ppc-morphos/lib/libnix/libssl_sharedext.a 2>/dev/null | grep -i "base\|fetch" | sort -u | head -12
             ppc-morphos-nm /opt/ppc-morphos/ppc-morphos/lib/libnix/libssl_shared.a 2>/dev/null | grep -i "base\|ctor\|init" | sort -u | head -12
             grep -rl "OpenSSL3Base\|OpenSSL4Base" /opt/ppc-morphos/include 2>/dev/null | head
