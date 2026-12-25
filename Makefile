@@ -103,6 +103,14 @@ MAD = libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huffman.c \
 
 # https:// for the 68k and AmigaOS 4 builds: the AmiSSL 5 SDK's
 # Developer drawer (tools/getamissl.sh fetches it)
+# the program's icon: a PNG icon where Workbench reads those, else the
+# classic icon with a GlowIcon (OS 3.5 and on) after it
+ifneq ($(filter $(TARGET),os4 morphos aros),)
+  ICON = extras/AmiWave-png.info
+else
+  ICON = extras/AmiWave-glow.info
+endif
+
 AMISSL ?=
 ifneq ($(AMISSL),)
 ifneq ($(wildcard $(AMISSL)/include/openssl/ssl.h),)
@@ -182,7 +190,7 @@ dist: $(EXE)
 	  cp AmiWave.arm $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.arm not built (arm/Makefile)"; \
 	fi
 	cp README.md $(DIST)/AmiWave/AmiWave.readme
-	cp extras/AmiWave.info $(DIST)/AmiWave/AmiWave.info 2>/dev/null || true
+	cp $(ICON) $(DIST)/AmiWave/AmiWave.info 2>/dev/null || true
 	[ ! -f $(DIST)/AmiWave/DSPMonitor ] || cp extras/DSPMonitor.info $(DIST)/AmiWave/DSPMonitor.info
 	[ ! -f $(DIST)/AmiWave/ARMMonitor ] || cp extras/ARMMonitor.info $(DIST)/AmiWave/ARMMonitor.info
 	cp extras/drawer.info $(DIST)/AmiWave.info 2>/dev/null || true
