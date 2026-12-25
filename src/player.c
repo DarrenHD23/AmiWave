@@ -1443,13 +1443,29 @@ static LONG MPEGA_decode_frame(MPEGA_STREAM *m, WORD *pcm[2])
     return d0;
 }
 
-/* the bitstream comes from AmiWave's own source (files, http, https) */
-static ULONG mpega_bs(register struct Hook *h __asm("a0"), register APTR obj __asm("a2"),
-                      register MPEGA_ACCESS *a __asm("a1"))
+/* the bitstream comes from AmiWave's own source (files, http, https).
+   mpega.library calls the hook with A0 = hook, A2 = handle, A1 = request:
+   a small stub puts those on the stack for the C function. */
+ULONG aw_mpega_bs(struct Hook *h, APTR obj, MPEGA_ACCESS *a);
+extern ULONG aw_mpega_stub(void);
+__asm__(
+    "        .text\n"
+    "        .even\n"
+    "        .globl _aw_mpega_stub\n"
+    "_aw_mpega_stub:\n"
+    "        movel a1,sp@-\n"
+    "        movel a2,sp@-\n"
+    "        movel a0,sp@-\n"
+    "        jsr _aw_mpega_bs\n"
+    "        lea sp@(12),sp\n"
+    "        rts\n");
+
+ULONG aw_mpega_bs(struct Hook *h, APTR obj, MPEGA_ACCESS *a)
 {
-    struct Player *pl = (struct Player *)h->h_Data;
+    struct Player *pl = g_pl;
     LONG n, got = 0;
-    (void)obj;
+    (void)obj; (void)h;
+    if (!pl || !a) return 0;
     switch (a->func) {
     case MPEGA_BSFUNC_OPEN:
         a->data.open.stream_size = pl->src.is_net ? 0 : pl->src.audio_end;
@@ -1487,7 +1503,7 @@ static int run_mpega(struct Player *pl, int *finished, int *failed)
     if (!MPEGABase) MPEGABase = OpenLibrary((STRPTR)"mpega.library", 2);
     if (!MPEGABase) { *failed = 2; return PC_NONE; }
     memset(&hook, 0, sizeof(hook));
-    hook.h_Entry = (ULONG (*)())mpega_bs;
+    hook.h_Entry = (ULONG (*)())aw_mpega_stub;
     hook.h_Data = pl;
     memset(&ctrl, 0, sizeof(ctrl));
     ctrl.bs_access = &hook;
