@@ -13,7 +13,7 @@ import os, re
 
 AUTHOR = "Darren Eveland"
 UPLOADER = "darrenhd@gmail.com"
-VERSION = re.search(r'AW_VERSION\s+"([^"]+)"', open("src/version.h").read()).group(1)
+VERSION = re.search(r'AW_VERSION\s+"([^"]+)"', open("src/awversion.h").read()).group(1)
 TYPE = "mus/play"
 URL = "https://github.com/DarrenHD23/AmiWave"
 

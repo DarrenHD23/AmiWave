@@ -23,7 +23,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "mhi.h"
-#include "version.h"
+#include "awversion.h"
 
 static const char version[] __attribute__((used)) = AW_VERSTAG("MHITest") " part of AmiWave";
 

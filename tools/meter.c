@@ -11,7 +11,7 @@
  * Start from Workbench or a Shell; close the window to quit.
  */
 #include <exec/types.h>
-#include "version.h"
+#include "awversion.h"
 #include <exec/memory.h>
 #include <exec/execbase.h>
 #include <dos/dos.h>

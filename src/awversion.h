@@ -2,8 +2,8 @@
  * AmiWave - the version, for every program and module in the archive.
  * AW_DATE comes from the Makefile (the build's date, dd.mm.yyyy).
  */
-#ifndef AW_VERSION_H
-#define AW_VERSION_H
+#ifndef AW_AWVERSION_H
+#define AW_AWVERSION_H
 
 #define AW_VERSION   "1.01"
 #ifndef AW_DATE

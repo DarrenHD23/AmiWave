@@ -10,7 +10,7 @@
 #include "vis.h"
 #include "platform.h"
 
-#include "version.h"
+#include "awversion.h"
 #define AW_STR       128
 #define AW_URL       512
 #define VIS_BUF      4096     /* = AUDIO_FRAMES in player.c */
