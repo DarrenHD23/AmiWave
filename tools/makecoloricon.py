@@ -209,6 +209,97 @@ def render_drawer(size, selected=False):
     return Image.open(io.BytesIO(buf.getvalue())).convert("RGBA")
 
 
+def render_chip(size, label, selected=False):
+    """DSP Monitor / ARM Monitor: a chip on the AmiWave tile, a load gauge under it"""
+    surf = cairo.ImageSurface(cairo.FORMAT_ARGB32, size, size)
+    cr = cairo.Context(surf)
+    s = size / 64.0
+    cr.scale(s, s)
+
+    for i in range(4, 0, -1):
+        rounded(cr, 4 + i * 0.3, 6 + i * 0.5, 56, 54, 12)
+        cr.set_source_rgba(0, 0, 0, 0.07)
+        cr.fill()
+    rounded(cr, 4, 3, 56, 54, 12)
+    g = cairo.LinearGradient(4, 3, 60, 57)
+    g.add_color_stop_rgb(0.0, 0.10, 0.12, 0.32)
+    g.add_color_stop_rgb(0.55, 0.04, 0.03, 0.10)
+    g.add_color_stop_rgb(1.0, 0.30, 0.04, 0.10)
+    cr.set_source(g)
+    cr.fill_preserve()
+    cr.set_line_width(1.2)
+    cr.set_source_rgba(1, 1, 1, 0.22)
+    cr.stroke()
+
+    # pins
+    cr.set_source_rgb(0.80, 0.82, 0.86)
+    for k in range(5):
+        x = 19 + k * 6.5
+        cr.rectangle(x, 8, 2.4, 4); cr.rectangle(x, 36, 2.4, 4)
+    for k in range(3):
+        y = 16 + k * 6.5
+        cr.rectangle(11, y, 4, 2.4); cr.rectangle(49, y, 4, 2.4)
+    cr.fill()
+
+    # the chip
+    rounded(cr, 14, 11, 36, 26, 3)
+    g = cairo.LinearGradient(0, 11, 0, 37)
+    g.add_color_stop_rgb(0, 0.22, 0.22, 0.26)
+    g.add_color_stop_rgb(1, 0.08, 0.08, 0.10)
+    cr.set_source(g)
+    cr.fill_preserve()
+    cr.set_line_width(1.0)
+    cr.set_source_rgba(1, 1, 1, 0.35)
+    cr.stroke()
+    cr.arc(17.5, 14.5, 1.2, 0, 2 * math.pi)        # pin 1 dot
+    cr.set_source_rgba(1, 1, 1, 0.5)
+    cr.fill()
+
+    # its name
+    cr.select_font_face("DejaVu Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
+    cr.set_font_size(11.5)
+    xb, yb, tw, th = cr.text_extents(label)[:4]
+    tx = 32 - tw / 2 - xb
+    ty = 24 - th / 2 - yb
+    tg = cairo.LinearGradient(0, 18, 0, 30)
+    tg.add_color_stop_rgb(0, *CYAN)
+    tg.add_color_stop_rgb(1, *PINK)
+    cr.move_to(tx, ty)
+    cr.text_path(label)
+    cr.set_source(tg)
+    cr.fill()
+
+    # the gauge: segments filled to about 60 %
+    n = 10
+    for k in range(n):
+        x = 11 + k * 4.3
+        lit = k < (8 if selected else 6)
+        t = k / (n - 1)
+        col = lerp(PINK, VIOLET, t * 2) if t < 0.5 else lerp(VIOLET, CYAN, (t - 0.5) * 2)
+        rounded(cr, x, 44, 3.4, 7, 0.8)
+        if lit:
+            cr.set_source_rgb(*col)
+        else:
+            cr.set_source_rgba(1, 1, 1, 0.12)
+        cr.fill()
+
+    rounded(cr, 5, 4, 54, 25, 11)
+    gl = cairo.LinearGradient(0, 4, 0, 29)
+    gl.add_color_stop_rgba(0, 1, 1, 1, 0.16)
+    gl.add_color_stop_rgba(1, 1, 1, 1, 0.0)
+    cr.set_source(gl)
+    cr.fill()
+    if selected:
+        rounded(cr, 3, 2, 58, 56, 13)
+        cr.set_line_width(1.5)
+        cr.set_source_rgba(*CYAN, 0.9)
+        cr.stroke()
+
+    buf = io.BytesIO()
+    surf.write_to_png(buf)
+    return Image.open(io.BytesIO(buf.getvalue())).convert("RGBA")
+
+
 # ---- PNG icon ----
 
 def chunk(kind, data):
@@ -309,6 +400,14 @@ if __name__ == "__main__":
     dprev.alpha_composite(render_drawer(48), (148, 8))
     dprev.alpha_composite(render_drawer(48, True), (200, 8))
     dprev.save("extras/drawericons-preview.png")
+    # the monitors ship with the classic builds only: GlowIcons
+    for name, label in (("DSPMonitor", "DSP"), ("ARMMonitor", "ARM")):
+        write_glow("extras/%s.info" % name, "extras/%s-glow.info" % name,
+                   draw=lambda sz, sel=False, l=label: render_chip(sz, l, sel))
+    mprev = Image.new("RGBA", (64 * 4 + 30, 64), (170, 170, 170, 255))
+    for i, (l, sel) in enumerate((("DSP", False), ("DSP", True), ("ARM", False), ("ARM", True))):
+        mprev.alpha_composite(render_chip(64, l, sel), (i * 74, 0))
+    mprev.save("extras/monitoricons-preview.png")
     # a preview, for people
     prev = Image.new("RGBA", (64 * 2 + 30 + 48 * 2 + 10, 64), (170, 170, 170, 255))
     prev.alpha_composite(n, (0, 0))
