@@ -39,7 +39,6 @@
 #include <utility/tagitem.h>
 #include <exec/memory.h>
 #include <string.h>
-#include <sys/socket.h>
 #include "shared.h"
 
 #ifdef AW_HAVE_AMISSL
@@ -56,28 +55,23 @@ struct Library *_fetch_OpenSSL4Base(void) { return OpenSSL4Base; }
 /* the player's socket, for OpenSSL: it has a bsdsocket.library of its own */
 static BIO_METHOD *sock_meth;
 
+LONG aw_sock_recv(LONG sock, void *buf, LONG len);         /* source.c */
+LONG aw_sock_send(LONG sock, const void *buf, LONG len);
+
 static int sk_read(BIO *b, char *buf, int len)
 {
-    LONG r = recv((LONG)(aw_uptr)BIO_get_data(b), buf, len, 0);
+    LONG r = aw_sock_recv((LONG)(aw_uptr)BIO_get_data(b), buf, len);
     BIO_clear_retry_flags(b);
-    if (r < 0) {
-        LONG e = Errno();
-        if (e == EWOULDBLOCK || e == EAGAIN || e == EINTR) BIO_set_retry_read(b);
-        return -1;
-    }
-    return (int)r;
+    if (r == -1) BIO_set_retry_read(b);
+    return r < 0 ? -1 : (int)r;
 }
 
 static int sk_write(BIO *b, const char *buf, int len)
 {
-    LONG r = send((LONG)(aw_uptr)BIO_get_data(b), (APTR)buf, len, 0);
+    LONG r = aw_sock_send((LONG)(aw_uptr)BIO_get_data(b), buf, len);
     BIO_clear_retry_flags(b);
-    if (r < 0) {
-        LONG e = Errno();
-        if (e == EWOULDBLOCK || e == EAGAIN || e == EINTR) BIO_set_retry_write(b);
-        return -1;
-    }
-    return (int)r;
+    if (r == -1) BIO_set_retry_write(b);
+    return r < 0 ? -1 : (int)r;
 }
 
 static long sk_ctrl(BIO *b, int cmd, long num, void *ptr)

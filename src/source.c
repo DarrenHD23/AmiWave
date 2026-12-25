@@ -469,6 +469,25 @@ struct Url {
 /* ---- a connection: plain socket, or TLS over it ---- */
 
 /* >0 bytes, 0 closed, -1 nothing yet (try after waiting), -2 error */
+/* for tls.c on MorphOS: OpenSSL's headers there would turn recv/send
+   into libc calls, so it reaches the player's socket through these.
+   >=0 bytes, -1 try again, -2 error */
+LONG aw_sock_recv(LONG sock, void *buf, LONG len)
+{
+    LONG n = recv(sock, buf, len, 0);
+    if (n >= 0) return n;
+    n = Errno();
+    return (n == AW_EWOULDBLOCK || n == AW_EINTR) ? -1 : -2;
+}
+
+LONG aw_sock_send(LONG sock, const void *buf, LONG len)
+{
+    LONG n = send(sock, (APTR)buf, len, 0);
+    if (n >= 0) return n;
+    n = Errno();
+    return (n == AW_EWOULDBLOCK || n == AW_EINTR) ? -1 : -2;
+}
+
 static LONG c_recv(LONG sock, APTR ssl, void *buf, LONG len)
 {
     LONG n;
