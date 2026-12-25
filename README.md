@@ -1,8 +1,7 @@
 # AmiWave
 
 A streaming radio and MP3 player for **AmigaOS 3.2** (works on 3.0/3.1 too),
-with a big LED-wall spectrum analyser and all 18 visualisers of the Battery
-Buddy music widget. There are builds for classic 68k Amigas, the Vampire,
+with a big LED-wall spectrum analyser and 18 more visualisers. There are builds for classic 68k Amigas, the Vampire,
 Emu68 (PiStorm), AmigaOS 4, MorphOS and AROS.
 
 ## Which archive?
@@ -40,12 +39,12 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
 - **Idle when quiet**: with nothing playing the visualiser falls still and
   stops drawing.
 - **Visualisers**: the LED wall (spectrum with falling peak caps, mirror,
-  scope) plus the 18 Battery Buddy styles: Spectrum bars, Mirror, Glass tubes,
+  scope) plus 18 visualiser styles: Spectrum bars, Mirror, Glass tubes,
   LED blocks, Mountain, Oscilloscope, Radial burst, Pulse rings, Moving
   circles, Fine analyzer, Classic (peak drop), Bars + reflection, Dot matrix,
   Waterfall, Stereo L / R, VU meters, Ring spectrum and Particles. Four colour
   themes (Sunset, Ocean, Fire, Amiga).
-- Transport buttons drawn like Battery Buddy's media card.
+- Large, clear transport buttons.
 - **DSP3210 visualiser** on the AA3000+: with Thomas Winischhofer's DSP3210
   drivers installed and `AmiWave.dsp` next to AmiWave, the spectrum analyser's
   FFT runs on the DSP (in its on-chip RAM, exchanging data through Chip RAM as
@@ -69,7 +68,7 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
 
 **Project ▸ Radio stations...** (or **R**, or *Find radio stations...* in
 the playlist window) opens a station list from the free radio-browser.info
-directory, the same one Battery Buddy uses:
+directory:
 
 - **Browse**: Top stations, your favourites, or a genre (pop, rock, jazz,
   classical, country, electronic, hip hop, oldies, 80s, chillout, ambient,
@@ -181,7 +180,7 @@ Hold the right mouse button over the AmiWave window:
 - **Playback**: Play/Pause, Stop, Next, Previous, Favourite, Volume up/down
 - **Settings**: MP3 decoder (Auto / 68k / PowerPC / MHI hardware decoder),
   MHI driver..., DSP3210 visualiser,
-  Visualiser (Off, 3 LED wall modes and the 18 Battery Buddy styles), Colours (Sunset / Ocean / Fire / Amiga),
+  Visualiser (Off, 3 LED wall modes and 18 visualiser styles), Colours (Sunset / Ocean / Fire / Amiga),
   Window (AmiWave style / Standard window), Graphics (Smooth true colour /
   Classic, fewer colours), Frame rate (25 / 12 per second), Draw on the PowerPC, Show timings
 
