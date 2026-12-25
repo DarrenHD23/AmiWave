@@ -26,12 +26,17 @@ BOOL dspmp3_reachable(const void *p, ULONG size);
 int  dspmp3_pending(void);
 
 /* queues the synthesis of sbsample[2][36][32] (DSP-reachable; flushed from
-   the caches here); FALSE if the queue is full */
-BOOL dspmp3_submit(const void *sbsample, int nch, int nslots);
+   the caches here); FALSE if the queue is full. The DSP writes interleaved
+   stereo shorts (mono is doubled): the first ndirect slots (32 frames each)
+   straight to direct, which must be DSP-reachable, out of the 68k's caches
+   and left alone until the result is collected; the rest (all of it when
+   direct is NULL) to a buffer of its own */
+BOOL dspmp3_submit(const void *sbsample, int nch, int nslots, WORD *direct, int ndirect);
 
-/* the oldest job's pcm (short [2][36 * 32]) once the DSP has finished it,
-   else NULL; with wait, waits for it (NULL only if the DSP died) */
-const WORD *dspmp3_result(int wait, int *nch, int *nslots);
+/* the oldest job, once the DSP has finished it, else NULL; with wait, waits
+   for it (NULL only if the DSP died). Returns the frames that did not go to
+   direct ((nslots - ndirect) * 32 of them, interleaved) */
+const WORD *dspmp3_result(int wait, int *nslots, int *ndirect);
 void dspmp3_release(void);          /* done with that result */
 
 /* drops queued work and clears the filter history (new stream, seek) */

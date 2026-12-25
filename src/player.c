@@ -81,6 +81,8 @@ struct Player {
     WORD                *buf[2];
     int                  cur;
     ULONG                fill;
+    ULONG                dsp_ahead;  /* frames the DSP has queued, past fill */
+    BOOL                 dsp_direct; /* the DSP writes into buf[] itself */
     ULONG                rate;
     ULONG                played;     /* frames played in this track */
     ULONG                played_rate;
@@ -270,6 +272,10 @@ static void ahi_send(struct Player *pl)
     struct AWAHIRequest *r = pl->req[c];
     if (pl->fill == 0) return;
 
+#if !defined(AW_NO_DSP) && defined(__mc68000__)
+    /* the DSP wrote part of it behind the caches' back */
+    if (pl->dsp_direct) CacheClearE(pl->buf[c], pl->fill * 4, CACRF_ClearD);
+#endif
     r->ahir_Std.io_Message.mn_Node.ln_Pri = 0;
     r->ahir_Std.io_Command = CMD_WRITE;
     r->ahir_Std.io_Data = pl->buf[c];
@@ -289,6 +295,10 @@ static void ahi_send(struct Player *pl)
     pl->fill = 0;
     /* wait for the older buffer: when it is done, ours is playing */
     ahi_wait(pl, o);
+#if !defined(AW_NO_DSP) && defined(__mc68000__)
+    /* the next one to fill: out of the caches before the DSP writes to it */
+    if (pl->dsp_direct) CacheClearE(pl->buf[o], AUDIO_BYTES, CACRF_ClearD);
+#endif
     publish_vis(pl, c);
 }
 
@@ -304,6 +314,12 @@ static void ahi_stop(struct Player *pl)
     }
     pl->fill = 0;
     pl->cur = 0;
+#if !defined(AW_NO_DSP) && defined(__mc68000__)
+    if (pl->dsp_direct) {
+        CacheClearE(pl->buf[0], AUDIO_BYTES, CACRF_ClearD);
+        CacheClearE(pl->buf[1], AUDIO_BYTES, CACRF_ClearD);
+    }
+#endif
 }
 
 static void ahi_drain(struct Player *pl)
@@ -1365,15 +1381,23 @@ static void dsp_frames_finish(struct DspFrames *df)
 /* the oldest finished job (waiting for it with wait) into the AHI buffers */
 static int dsp_output(struct Player *pl, int wait)
 {
-    int nch, nslots, i, n;
-    const WORD *p = dspmp3_result(wait, &nch, &nslots);
+    int nslots, ndirect;
+    ULONG n;
+    const WORD *p = dspmp3_result(wait, &nslots, &ndirect);
     if (!p) return 0;
-    n = nslots * 32;
-    for (i = 0; i < n; i++) {
-        WORD *o = pl->buf[pl->cur] + pl->fill * 2;
-        o[0] = p[i];
-        o[1] = nch == 2 ? p[36 * 32 + i] : p[i];
-        if (++pl->fill == AUDIO_FRAMES) ahi_send(pl);
+    pl->dsp_ahead -= nslots * 32;
+    if (ndirect) {                              /* already in place */
+        pl->fill += ndirect * 32;
+        if (pl->fill >= AUDIO_FRAMES) ahi_send(pl);
+    }
+    for (n = (nslots - ndirect) * 32; n; ) {    /* the rest: copied */
+        ULONG k = AUDIO_FRAMES - pl->fill;
+        if (k > n) k = n;
+        CopyMemQuick((APTR)p, pl->buf[pl->cur] + pl->fill * 2, k * 4);
+        p += k * 2;
+        n -= k;
+        pl->fill += k;
+        if (pl->fill == AUDIO_FRAMES) ahi_send(pl);
     }
     dspmp3_release();
     return 1;
@@ -1734,6 +1758,12 @@ static int play(struct Player *pl)
         if (df && dspmp3_open(err)) {
             dsp_frames_init(df);
             dspmp3_reset();
+            pl->dsp_ahead = 0;
+            pl->dsp_direct = dspmp3_reachable(pl->buf[0], AUDIO_BYTES) &&
+                             dspmp3_reachable(pl->buf[1], AUDIO_BYTES);
+#ifdef __mc68000__
+            if (pl->dsp_direct) CacheClearE(pl->buf[pl->cur], AUDIO_BYTES, CACRF_ClearD);
+#endif
         } else {
             dspmp3_free(df);
             df = NULL;
@@ -1744,7 +1774,7 @@ static int play(struct Player *pl)
         }
     }
     ObtainSemaphore(&ps->lock);
-    aw_strlcpy(ps->decoder, df ? "68k+DSP" : AW_CPU, sizeof(ps->decoder));
+    aw_strlcpy(ps->decoder, df ? (pl->dsp_direct ? "68k+DSP" : "68k+DSP (copy)") : AW_CPU, sizeof(ps->decoder));
     ReleaseSemaphore(&ps->lock);
     mad_stream_init(&d->stream);
     mad_frame_init(&d->frame);
@@ -1768,6 +1798,7 @@ static int play(struct Player *pl)
                     mad_synth_init(&d->synth);
                     if (df) {
                         dspmp3_reset();             /* drops what was queued */
+                        pl->dsp_ahead = 0;
                         dsp_frames_finish(df);
                         dsp_frames_init(df);
                     }
@@ -1828,12 +1859,32 @@ static int play(struct Player *pl)
 
         t_b = pl_eclock();
         if (df) {
+            BOOL ok;
             /* to the DSP: room first (the oldest result out to AHI), then
                whatever has finished meanwhile */
             dsp_share_overlap(df, dsub % DSP_NFR);
             while (dspmp3_pending() >= DSPMP3_QUEUE)
                 if (!dsp_output(pl, 1)) break;
-            if (!dspmp3_submit(fp->sbsample, MAD_NCHANNELS(&fp->header), MAD_NSBSAMPLES(&fp->header))) {
+            {
+                int ns = MAD_NSBSAMPLES(&fp->header), nd = 0;
+                WORD *dst = NULL;
+                if (pl->dsp_direct) {
+                    /* straight into the AHI buffer being filled: it has to
+                       start there (the other one is playing) */
+                    ULONG w;
+                    while (pl->fill + pl->dsp_ahead >= AUDIO_FRAMES)
+                        if (!dsp_output(pl, 1)) break;
+                    w = pl->fill + pl->dsp_ahead;
+                    if (w < AUDIO_FRAMES && !(w & 31)) {
+                        dst = pl->buf[pl->cur] + w * 2;
+                        nd = (int)((AUDIO_FRAMES - w) / 32);
+                        if (nd > ns) nd = ns;
+                    }
+                }
+                ok = dspmp3_submit(fp->sbsample, MAD_NCHANNELS(&fp->header), ns, dst, nd);
+                if (ok) pl->dsp_ahead += ns * 32;
+            }
+            if (!ok) {
                 set_state(pl, PS_ERROR, "The DSP3210 stopped");
                 ahi_stop(pl);
                 goto done_err;
@@ -1881,6 +1932,8 @@ finish:
 done_err:
     if (df) {
         dspmp3_close();
+        pl->dsp_direct = FALSE;
+        pl->dsp_ahead = 0;
         dsp_frames_finish(df);
         dspmp3_free(df);
         df = NULL;

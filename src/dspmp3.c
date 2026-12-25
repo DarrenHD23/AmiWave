@@ -40,7 +40,7 @@
 struct GlobSymHeader { ULONG d32_GSID; APTR d32_UserSymbols; struct MinList d32_Symbols; };
 
 /* the module's job block (gendspmp3.py) */
-struct JobDesc { ULONG nch, nslots, in, out; };
+struct JobDesc { ULONG nch, nslots, in, out, n1, out2, pad[2]; };
 struct JobBlock {
     ULONG queued, done, hist;
     struct JobDesc job[DSPMP3_QUEUE];
@@ -57,7 +57,7 @@ static volatile ULONG *status;
 static float *hist;
 static WORD *pcm[DSPMP3_QUEUE];
 static ULONG queued, collected;
-static UBYTE job_nch[DSPMP3_QUEUE], job_nslots[DSPMP3_QUEUE];
+static UBYTE job_nslots[DSPMP3_QUEUE], job_direct[DSPMP3_QUEUE];
 
 static APTR DSPLoadModChip(const char *name, struct GlobSymHeader *gs, APTR unit)
 {
@@ -292,7 +292,7 @@ int dspmp3_pending(void)
     return (int)(queued - collected);
 }
 
-BOOL dspmp3_submit(const void *sbsample, int nch, int nslots)
+BOOL dspmp3_submit(const void *sbsample, int nch, int nslots, WORD *direct, int ndirect)
 {
     int k = queued & (DSPMP3_QUEUE - 1);
     if (!running || queued - collected >= DSPMP3_QUEUE) return FALSE;
@@ -300,16 +300,20 @@ BOOL dspmp3_submit(const void *sbsample, int nch, int nslots)
     jb->job[k].nch = nch;
     jb->job[k].nslots = nslots;
     jb->job[k].in = (ULONG)sbsample;
-    jb->job[k].out = (ULONG)pcm[k];
-    job_nch[k] = nch;
+    if (!direct || ndirect <= 0) { direct = NULL; ndirect = 0; }
+    if (ndirect > nslots) ndirect = nslots;
+    jb->job[k].out = direct ? (ULONG)direct : (ULONG)pcm[k];
+    jb->job[k].n1 = direct ? ndirect : nslots;
+    jb->job[k].out2 = (ULONG)pcm[k];
     job_nslots[k] = nslots;
+    job_direct[k] = ndirect;
     jb->queued = ++queued;
     CacheClearE((APTR)jb, sizeof(*jb), CACRF_ClearD);
     dev_cmd(DSP_TRIGGERINT1, NULL);
     return TRUE;
 }
 
-const WORD *dspmp3_result(int wait, int *nch, int *nslots)
+const WORD *dspmp3_result(int wait, int *nslots, int *ndirect)
 {
     int k = collected & (DSPMP3_QUEUE - 1), tries = 0;
     ULONG before;
@@ -330,9 +334,10 @@ const WORD *dspmp3_result(int wait, int *nch, int *nslots)
         before = now;
         if (++tries > 100) return NULL;         /* 2 s: the DSP is stuck */
     }
-    CacheClearE(pcm[k], PCM_BYTES, CACRF_ClearD);
-    *nch = job_nch[k];
     *nslots = job_nslots[k];
+    *ndirect = job_direct[k];
+    if (job_nslots[k] > job_direct[k])
+        CacheClearE(pcm[k], (ULONG)(job_nslots[k] - job_direct[k]) * 32 * 4, CACRF_ClearD);
     return pcm[k];
 }
 
@@ -363,8 +368,8 @@ APTR dspmp3_alloc(ULONG size) { (void)size; return NULL; }
 void dspmp3_free(APTR mem) { (void)mem; }
 BOOL dspmp3_reachable(const void *p, ULONG size) { (void)p; (void)size; return FALSE; }
 int dspmp3_pending(void) { return 0; }
-BOOL dspmp3_submit(const void *sb, int nch, int nslots) { (void)sb; (void)nch; (void)nslots; return FALSE; }
-const WORD *dspmp3_result(int wait, int *nch, int *nslots) { (void)wait; (void)nch; (void)nslots; return NULL; }
+BOOL dspmp3_submit(const void *sb, int nch, int nslots, WORD *direct, int ndirect) { (void)sb; (void)nch; (void)nslots; (void)direct; (void)ndirect; return FALSE; }
+const WORD *dspmp3_result(int wait, int *nslots, int *ndirect) { (void)wait; (void)nslots; (void)ndirect; return NULL; }
 void dspmp3_release(void) {}
 void dspmp3_reset(void) {}
 BOOL dspmp3_dead(void) { return TRUE; }
