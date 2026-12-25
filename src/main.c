@@ -1075,10 +1075,14 @@ static void build_texts(const char **title, const char **artist, char *status)
         if (disp_state == PS_PAUSED) strcat(status, "   PAUSED");
     }
     if (decoder_note > 0) {
-        static const char *names[] = { "Decoder: Auto", "Decoder: 68k", "Decoder: PowerPC", "Decoder: MHI ", "Decoder: ZZ9000 card" };
+        /* one name per DEC_ value (shared.h): the compiler checks the count */
+        static const char *names[NDECODERS] = { "Decoder: Auto", "Decoder: 68k", "Decoder: PowerPC", "Decoder: MHI ",
+                                                "Decoder: ZZ9000 card", "Decoder: 68k + DSP3210", "Decoder: mpega.library" };
+        typedef char names_complete[(sizeof(names) / sizeof(names[0]) == 7 && NDECODERS == 7) ? 1 : -1];
+        (void)sizeof(names_complete);
         if (status[0]) strcat(status, "   ");
-        if (dsp_note[0]) strcat(status, dsp_note);
-        else {
+        if (dsp_note[0]) strncat(status, dsp_note, sizeof(status) - strlen(status) - 1);
+        else if (app.decoder >= 0 && app.decoder < NDECODERS && names[app.decoder]) {
             strcat(status, names[app.decoder]);
             if (app.decoder == DEC_MHI) {
                 const char *f = FilePart((STRPTR)app.ps.mhi_driver);
