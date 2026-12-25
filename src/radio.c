@@ -467,6 +467,9 @@ BOOL radio_search(int kind, const char *what, struct RadioResult *res, struct Ta
     R.gui_mask = gui_mask;
     R.busy = 1;
     R.proc = CreateNewProcTags(NP_Entry, AWT search_entry,
+#ifdef __MORPHOS__
+                               NP_CodeType, CODETYPE_PPC,      /* else MorphOS runs it as 68k code */
+#endif
                                NP_Name, AWT "AmiWave Radio",
                                NP_StackSize, 32768,
                                NP_Priority, 0,
