@@ -168,6 +168,10 @@ jobs:
       - name: Tools
         run: |
           which lha zip || (apt-get update -qq && apt-get install -y -qq zip >/dev/null) || true
+          if [ "${{ matrix.target }}" = morphos ]; then
+            find / -path /proc -prune -o \( -name "libssl_shared*" -o -name "libcrypto_shared*" -o -name "*openssl*" \) -print 2>/dev/null | grep -v "^/usr/share\|^/usr/lib/x86\|^/etc\|python\|^/usr/include/openssl" | head -40
+            find / -path /proc -prune -o -path "*openssl/ssl.h" -print 2>/dev/null | head
+          fi
           if [ "${{ matrix.target }}" = aros ]; then
             find / -path /proc -prune -o -path "*exec/types.h" -print 2>/dev/null | head
             find / -path /proc -prune -o -name "libamiga.a" -print 2>/dev/null | head
