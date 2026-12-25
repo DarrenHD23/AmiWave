@@ -2308,6 +2308,17 @@ void III_overlap_z(mad_fixed_t overlap[18],
 # endif
 }
 
+/* AmiWave: an all-zero subband needs no IMDCT: its output is silence plus
+   the overlap from the previous granule (III_overlap_z), exactly */
+static
+int III_zero18(mad_fixed_t const x[18])
+{
+  mad_fixed_t z = 0;
+  int i;
+  for (i = 0; i < 18; ++i) z |= x[i];
+  return z == 0;
+}
+
 /*
  * NAME:	III_freqinver()
  * DESCRIPTION:	perform subband frequency inversion for odd sample lines
@@ -2459,6 +2470,10 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
 
 	/* long blocks */
 	for (sb = 0; sb < 2; ++sb, l += 18) {
+	  if (III_zero18(&xr[ch][l])) {
+	    III_overlap_z((*frame->overlap)[ch][sb], sample, sb);
+	    continue;
+	  }
 	  III_imdct_l(&xr[ch][l], output, block_type);
 	  III_overlap(output, (*frame->overlap)[ch][sb], sample, sb);
 	}
@@ -2466,6 +2481,10 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
       else {
 	/* short blocks */
 	for (sb = 0; sb < 2; ++sb, l += 18) {
+	  if (III_zero18(&xr[ch][l])) {
+	    III_overlap_z((*frame->overlap)[ch][sb], sample, sb);
+	    continue;
+	  }
 	  III_imdct_s(&xr[ch][l], output);
 	  III_overlap(output, (*frame->overlap)[ch][sb], sample, sb);
 	}
@@ -2484,8 +2503,12 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
       if (channel->block_type != 2) {
 	/* long blocks */
 	for (sb = 2; sb < sblimit; ++sb, l += 18) {
+	  if (III_zero18(&xr[ch][l]))
+	    III_overlap_z((*frame->overlap)[ch][sb], sample, sb);
+	  else {
 	  III_imdct_l(&xr[ch][l], output, channel->block_type);
 	  III_overlap(output, (*frame->overlap)[ch][sb], sample, sb);
+	  }
 
 	  if (sb & 1)
 	    III_freqinver(sample, sb);
@@ -2494,8 +2517,12 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
       else {
 	/* short blocks */
 	for (sb = 2; sb < sblimit; ++sb, l += 18) {
+	  if (III_zero18(&xr[ch][l]))
+	    III_overlap_z((*frame->overlap)[ch][sb], sample, sb);
+	  else {
 	  III_imdct_s(&xr[ch][l], output);
 	  III_overlap(output, (*frame->overlap)[ch][sb], sample, sb);
+	  }
 
 	  if (sb & 1)
 	    III_freqinver(sample, sb);
