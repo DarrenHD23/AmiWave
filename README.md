@@ -81,7 +81,7 @@ directory, the same one Battery Buddy uses:
   and *Your favourites* lists them. They are the same favourites as the
   main window's star.
 
-Only stations AmiWave can play are listed: MP3 streams (https:// needs AmiSSL).
+Only stations AmiWave can play are listed: MP3 streams (https:// needs AmiSSL, or MorphOS 3.20).
 The search runs in the background, so the player keeps going meanwhile.
 
 The **playlist window** opens with the ♪ icon at the top right of the main
@@ -170,7 +170,7 @@ For PowerPC decoding: WarpOS (`powerpc.library` 14 or newer). PowerUP-only
 systems use the 68k decoder.
 
 Streams can be `http://`, or `https://` on 68k and AmigaOS 4 with AmiSSL 5
-installed. They must be MP3; with the ZZ9000 decoder, Ogg Vorbis works too. AAC
+installed, and on MorphOS 3.20 or newer (its own openssl4.library). They must be MP3; with the ZZ9000 decoder, Ogg Vorbis works too. AAC
 and Opus streams are not supported.
 
 ## Menus
