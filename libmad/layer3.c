@@ -981,7 +981,7 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
 			      struct channel *channel,
 			      unsigned char const *sfbwidth,
 			      unsigned int part2_length,
-			      unsigned int *nzp)
+			      unsigned int *nzp, signed int expadj)
 {
   signed int exponents[39], exp;
   signed int const *expptr;
@@ -996,6 +996,10 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
     return MAD_ERROR_BADPART3LEN;
 
   III_exponents(channel, sfbwidth, exponents);
+  if (expadj) {             /* AmiWave: see III_decode() */
+    int e;
+    for (e = 0; e < 39; ++e) exponents[e] += expadj;
+  }
 
   peek = *ptr;
   mad_bit_skip(ptr, bits_left);
@@ -1310,8 +1314,8 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
   /* AmiWave: the lines past here are all 0 */
   *nzp = xrptr - xr;
 
-  /* rzero */
-  while (xrptr < &xr[576]) {
+  /* rzero: III_decode() zeroes what it needs of the rest */
+  if (0) while (xrptr < &xr[576]) {
     xrptr[0] = 0;
     xrptr[1] = 0;
 
@@ -1380,7 +1384,7 @@ enum mad_error III_stereo(mad_fixed_t xr[2][576],
 			  struct granule const *granule,
 			  struct mad_header *header,
 			  unsigned char const *sfbwidth,
-			  unsigned int nzlines)
+			  unsigned int nzlines, int msfast)
 {
   short modes[39];
   unsigned int sfbi, l, n, i;
@@ -1577,6 +1581,11 @@ enum mad_error III_stereo(mad_fixed_t xr[2][576],
 	m = xr[0][l + i];
 	s = xr[1][l + i];
 
+	if (msfast) {             /* AmiWave: the 1/sqrt(2) is in already */
+	  xr[0][l + i] = m + s;
+	  xr[1][l + i] = m - s;
+	  continue;
+	}
 	xr[0][l + i] = mad_f_mul(m + s, invsqrt2);  /* l = (m + s) / sqrt(2) */
 	xr[1][l + i] = mad_f_mul(m - s, invsqrt2);  /* r = (m - s) / sqrt(2) */
       }
@@ -2398,10 +2407,11 @@ void III_overlap_z(mad_fixed_t overlap[18],
 static
 int III_zero18(mad_fixed_t const x[18])
 {
-  mad_fixed_t z = 0;
-  int i;
-  for (i = 0; i < 18; ++i) z |= x[i];
-  return z == 0;
+  mad_fixed_t const *end = x + 18;
+  do {                      /* most subbands it sees aren't silent: out early */
+    if (*x++) return 0;
+  } while (x < end);
+  return 1;
 }
 
 /*
@@ -2492,6 +2502,12 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
     unsigned char const *sfbwidth[2];
     mad_fixed_t xr[2][576];
     unsigned int nz[2] = { 576, 576 };      /* AmiWave: lines past these are 0 */
+    /* AmiWave: middle/side stereo without intensity stereo: the 1/sqrt(2)
+       of l = (m + s) / sqrt(2), r = (m - s) / sqrt(2) goes into the
+       requantisation (2^(-2/4)), which saves two multiplies a line */
+    int msfast = header->mode == MAD_MODE_JOINT_STEREO &&
+                 (header->mode_extension & MS_STEREO) &&
+                 !(header->mode_extension & I_STEREO);
     unsigned int ch;
     enum mad_error error;
 
@@ -2515,9 +2531,34 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
 					gr == 0 ? 0 : si->scfsi[ch]);
       }
 
-      error = III_huffdecode(ptr, xr[ch], channel, sfbwidth[ch], part2_length, &nz[ch]);
+      error = III_huffdecode(ptr, xr[ch], channel, sfbwidth[ch], part2_length, &nz[ch], msfast ? -2 : 0);
       if (error)
 	return error;
+    }
+
+    /* AmiWave: zero the lines past each channel's last Huffman value, as
+       far as the stages below look: alias reduction reaches 8 lines on,
+       middle/side takes both channels to the larger bound; short blocks
+       (reordered), intensity stereo (scans from the top) and the spectrum
+       hook see all 576 */
+    {
+      int joint = header->mode == MAD_MODE_JOINT_STEREO && header->mode_extension;
+      unsigned int nzmax = nz[0];
+      if (nch == 2 && nz[1] > nzmax) nzmax = nz[1];
+      for (ch = 0; ch < nch; ++ch) {
+	unsigned int need, k;
+# if defined(AW_L3_SPECTRUM)
+	need = 576;
+# else
+	if (granule->ch[ch].block_type == 2 || (joint && (header->mode_extension & I_STEREO)))
+	  need = 576;
+	else {
+	  need = ((joint ? nzmax : nz[ch]) + 8 + 17) / 18 * 18;
+	  if (need > 576) need = 576;
+	}
+# endif
+	for (k = nz[ch]; k < need; ++k) xr[ch][k] = 0;
+      }
     }
 
 # if defined(AW_L3_SPECTRUM)
@@ -2532,7 +2573,7 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
     if (header->mode == MAD_MODE_JOINT_STEREO && header->mode_extension) {
       if (nz[1] > nz[0]) nz[0] = nz[1];
       nz[1] = nz[0];
-      error = III_stereo(xr, granule, header, sfbwidth[0], nz[0]);
+      error = III_stereo(xr, granule, header, sfbwidth[0], nz[0], msfast);
       if (error)
 	return error;
     }
