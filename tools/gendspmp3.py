@@ -8,9 +8,11 @@ The 68k decodes each MP3 frame with libmad up to the subband samples
 interrupt 1. For every channel and time slot the DSP:
   * fetches the 32 subband samples,
   * turns them into X[i] = sum_k cos((2k+1) i pi / 64) S[k] (a 32-point
-    DCT, split into even and odd halves: 384 multiplies),
-  * keeps the last 16 X vectors of the channel, by X index: hist[m][s] is
-    X[m] of s slots ago (shifted along by one each slot),
+    DCT: halves, Lee's step for the odd half, then four 8 x 8 blocks:
+    272 multiplies),
+  * keeps the last 16 X vectors of the channel, by X index: hist[m][c] is
+    X[m] of c - off slots ago, off = 1 in even slots and 0 in odd ones, so
+    the history moves along two cells every other slot,
   * makes the 32 output samples: out[j] = sum_s W[j][s] hist[idx_s(j)][s],
     idx_s(j) = |j - 16| for odd s, 16 + j or 48 - j for even s,
     with W measured from libmad's own synthesis (tools/synthwin.py), and
@@ -18,9 +20,9 @@ interrupt 1. For every channel and time slot the DSP:
 The output matches libmad's mad_synth_frame + AmiWave's scale() to within
 one step of the 16-bit output.
 
-On-chip RAM (8 KB): RAM1 holds the history of the current channel (512
-floats) and the window (512 floats); RAM0 holds the code, the DCT tables and
-the buffers. Each channel's history is saved to and loaded from host memory
+On-chip RAM (8 KB): RAM1 holds the history of the current channel (544
+floats) and window rows 0..29 (480 floats); RAM0 holds the code, the DCT
+tables, the last two window rows and the buffers. Each channel's history is saved to and loaded from host memory
 per job. As in AmiWave.dsp, code in on-chip RAM never touches host memory
 itself: the copy routines live in host memory and are called.
 
@@ -30,8 +32,10 @@ import math, sys, os
 
 SIM = "--sim" in sys.argv
 OC = 0x0000E000 if SIM else 0x5003E000
-H = OC                  # history: 32 X indexes x 16 slots
-WIN = OC + 0x800        # window: 32 outputs x 16 slots
+HL = 17                 # cells per X index: 16 slots and a spare
+H = OC                  # history: 32 X indexes x HL cells
+HN = 32 * HL            # 544 floats
+WIN = OC + HN * 4       # window rows 0..29 (rows 30, 31 sit in RAM0)
 CODE = OC + 0x1000      # everything else (RAM0)
 SCALE_IN = 2.0 ** -28   # libmad fixed point -> 1.0
 SCALE_OUT = 32768.0     # AmiWave's scale(): 1.0 -> 32768
@@ -62,9 +66,9 @@ e()
 e(".global mp3main")
 e("mp3main:")
 e("        r22 = AddressPR(Vec_tab)")
-e("        r2 = AddressPR(win_table)        // the window into RAM1")
+e("        r2 = AddressPR(win_table)        // window rows 0..29 into RAM1")
 e("        r3 = 0x%08x" % WIN)
-e("        r4 = 511")
+e("        r4 = %d" % (30 * 16 - 1))
 e("        r1 = copy_longs")
 e("        call r1 (r18)")
 e("        nop")
@@ -134,7 +138,7 @@ e(".global status")
 e("job:                    // shared with the 68k (src/dspmp3.c)")
 e("j_queued:   long 0      // jobs queued, ever (68k)")
 e("j_done:     long 0      // jobs finished, ever (DSP)")
-e("j_hist:     long 0      // 2 x 512 floats of history (host memory)")
+e("j_hist:     long 0      // 2 x %d floats of history (host memory)" % HN)
 e("jobs:                   // %d x { channels, slots, sbsample[2][36][32], short pcm[2][36*32] }" % NJOBS)
 e("            %d*long 0" % (NJOBS * 4))
 e("status:     long 0")
@@ -160,8 +164,8 @@ e("        3*nop")
 e("        ireturn")
 e("        nop")
 e()
-e("win_table:      // W[j][s], with the output scale")
-for j in range(32):
+e("win_table:      // W[j][s], with the output scale (rows 0..29)")
+for j in range(30):
     for s_ in range(16):
         e("        float %.9e" % (W[j][s_] * SCALE_OUT))
 e()
@@ -223,15 +227,16 @@ e("        r13 = *r1                       // host: pcm")
 e("        r10 = r10 - 2                   // channels - 2 (loop test)")
 e()
 e("channel:")
-e("        r2 = r14                        // load this channel's ring")
+e("        r2 = r14                        // load this channel's history")
 e("        r3 = 0x%08x" % H)
-e("        r4 = 511")
+e("        r4 = %d" % (HN - 1))
 e("        r1 = copy_longs")
 e("        call r1 (r18)")
 e("        nop")
 e("        r1 = " + oc("v_nslots"))
 e("        nop")
 e("        r11 = *r1                // slots left - 2")
+e("        r21 = 4                         // slot 0 is even: off = 1 cell")
 e("        r19 = r12                       // host: this channel's first slot")
 e("        r20 = r13                       // host: this channel's pcm")
 e("        nop")
@@ -253,75 +258,115 @@ e("        do 0,31")
 e("                *r2++ = a0 = float32(*r1++)")
 e("        3*nop")
 e()
-e("        // 2. even / odd halves: E[k] = S[k] + S[31-k], O[k] = S[k] - S[31-k]")
+e("        // 2. halves: E[k] = S[k] + S[31-k], O[k] = S[k] - S[31-k] (O into b_g)")
 e("        r1 = " + oc("b_s"))
 e("        r2 = " + oc("b_s") + " + 31*4")
 e("        r3 = " + oc("b_e"))
-e("        r4 = " + oc("b_o"))
+e("        r4 = " + oc("b_g"))
 e("        nop")
 e("        do 1,15")
 e("                *r3++ = a0 = *r1 + *r2")
 e("                *r4++ = a1 = *r1++ - *r2--")
 e("        3*nop")
-e("        //    E2[k] = E[k] + E[15-k], O2[k] = E[k] - E[15-k]")
-e("        r1 = " + oc("b_e"))
-e("        r2 = " + oc("b_e") + " + 15*4")
-e("        r3 = " + oc("b_e2"))
-e("        r4 = " + oc("b_o2"))
+e("        //    g[k] = O[k] / (2 cos((2k+1) pi / 64)): the odd half becomes a 16-point DCT")
+e("        r1 = " + oc("b_g"))
+e("        r4 = " + oc("b_g"))
+e("        r9 = " + oc("pre_tab"))
 e("        nop")
-e("        do 1,7")
-e("                *r3++ = a0 = *r1 + *r2")
-e("                *r4++ = a1 = *r1++ - *r2--")
+e("        do 0,15")
+e("                *r4++ = a0 = *r1++ * *r9++")
+e("        3*nop")
+e("        //    and both 16-point halves split again into 8 + 8")
+for src, d1, d2 in (("b_e", "b_e2", "b_o2"), ("b_g", "b_ge", "b_go")):
+    e("        r1 = " + oc(src))
+    e("        r2 = " + oc(src) + " + 15*4")
+    e("        r3 = " + oc(d1))
+    e("        r4 = " + oc(d2))
+    e("        nop")
+    e("        do 1,7")
+    e("                *r3++ = a0 = *r1 + *r2")
+    e("                *r4++ = a1 = *r1++ - *r2--")
 e("        3*nop")
 e()
-e("        // 3. history moves on one slot: hist[m][s] = hist[m][s-1]")
-e("        r1 = 0x%08x                // from the end, backwards" % (H + 511 * 4 - 4))
-e("        r2 = 0x%08x" % (H + 511 * 4))
+e("        // 3. even slots: the history moves along two cells: hist[i] = hist[i-2]")
+e("        r21 - r0")
+e("        if(eq) pcgoto noshift")
 e("        nop")
-e("        do 0,510")
+e("        r1 = 0x%08x                // from the end, backwards" % (H + (HN - 3) * 4))
+e("        r2 = 0x%08x" % (H + (HN - 1) * 4))
+e("        nop")
+e("        do 0,%d" % (HN - 3))
 e("                *r2-- = a0 = *r1--")
 e("        3*nop")
+e("noshift:")
 e()
-e("        // 4. the DCT rows, into hist[m][0]")
-e("        r2 = " + oc("cos_tab"))
-e("        r15 = 128")
-e("        r16 = 256")
-def rows(label, src, n, rows_, dst, inc):
-    e("        r3 = 0x%08x" % (H + dst))
-    e("        r6 = %d" % (rows_ - 2))
-    e("%s:" % label)
+e("        // 4. four 8 x 8 blocks (r17 brings the input back at each row's end):")
+e("        //    X[4n] from E2, X[4n+2] from O2, G[2p] from ge, G[2p+1] from go")
+e("        r15 = 8")
+e("        r16 = %d" % (4 * HL * 4))
+e("        r17 = -28")
+e("        r18 = %d" % (2 * HL * 4))
+def block(src, tab, dst, inc, off=False):
     e("        r1 = " + oc(src))
+    if tab: e("        r2 = " + oc(tab))
+    e("        r3 = " + dst)
+    if off: e("        r3 = r3 + r21                   // + off")
     e("        nop")
-    e("        a0 = *r1++ * *r2++")
-    e("        do 0,%d" % (n - 3))
-    e("                a0 = a0 + *r1++ * *r2++")
-    e("        *r3++%s = a0 = a0 + *r1++ * *r2++" % inc)
-    e("        if(r6-- >= 0) pcgoto %s" % label)
-    e("        nop")
-rows("rows_odd", "b_o", 16, 16, 64, "r15")     # X[2m+1]
-rows("rows_e4", "b_e2", 8, 8, 0, "r16")        # X[4n]
-rows("rows_e42", "b_o2", 8, 8, 128, "r16")     # X[4n+2]
+    e("        do 15,3")
+    for acc in ("a0", "a1"):
+        e("                %s = *r1++ * *r2++" % acc)
+        for _ in range(6):
+            e("                %s = %s + *r1++ * *r2++" % (acc, acc))
+        e("                *r3++%s = %s = %s + *r1++r17 * *r2++" % (inc, acc, acc))
+block("b_e2", "c2_tab", "0x%08x" % H, "r16", True)
+block("b_o2", None, "0x%08x" % (H + 2 * HL * 4), "r16", True)   # c3_tab follows c2_tab
+block("b_ge", "c2_tab", oc("b_G"), "r15")
+block("b_go", None, oc("b_G") + " + 4", "r15")
+e("        3*nop")
+e("        //    X[2m+1] = G[m] + G[m+1]   (G[16] = 0)")
+e("        r1 = " + oc("b_G"))
+e("        r2 = " + oc("b_G") + " + 4")
+e("        r3 = 0x%08x" % (H + HL * 4))
+e("        r3 = r3 + r21")
+e("        nop")
+e("        do 0,15")
+e("                *r3++r18 = a0 = *r1++ + *r2++")
 e("        3*nop")
 e()
-e("        // 5. the window: out[j] = sum over s of W[j][s] * hist[idx_s(j)][s]")
-e("        r9 = " + oc("j_ptrs"))
+e("        // 5. the window: out[j] = sum over s of W[j][s] * hist[idx_s(j)][s + off],")
+e("        //    two outputs per pass, the next pointers loaded while one is made")
+e("        r9 = r21                        // the pointer table for this off")
+e("        r9 = r9 << 6")
+e("        r1 = " + oc("j_ptrs"))
+e("        r9 = r9 + r1")
 e("        r2 = 0x%08x" % WIN)
 e("        r4 = " + oc("b_acc"))
 e("        r15 = 8")
-e("        r8 = 30")
-e("jloop:")
-e("        r1 = *r9++                      // hist[idx even s(j)][0]")
-e("        r3 = *r9++                      // hist[idx odd s(j)][1]")
+e("        r8 = 13")
+e("        nop")
+e("        r1 = *r9++                      // hist[idx even s(j)][off]")
+e("        r3 = *r9++                      // hist[idx odd s(j)][off + 1]")
+e("        r5 = *r9++")
+e("        r6 = *r9++")
 e("        2*nop")
-e("        a0 = *r1++r15 * *r2++")
-e("        a0 = a0 + *r3++r15 * *r2++")
-e("        do 1,5")
-e("                a0 = a0 + *r1++r15 * *r2++")
-e("                a0 = a0 + *r3++r15 * *r2++")
-e("        a0 = a0 + *r1++r15 * *r2++")
-e("        *r4++ = a0 = a0 + *r3++r15 * *r2++")
+def pair():
+    for acc, pa, pb in (("a0", "r1", "r3"), ("a1", "r5", "r6")):
+        e("        %s = *%s++r15 * *r2++" % (acc, pa))
+        e("        %s = %s + *%s++r15 * *r2++" % (acc, acc, pb))
+        for _ in range(6):
+            e("        %s = %s + *%s++r15 * *r2++" % (acc, acc, pa))
+            e("        %s = %s + *%s++r15 * *r2++" % (acc, acc, pb))
+        e("        %s = %s + *%s++r15 * *r2++" % (acc, acc, pa))
+        e("        *r4++ = %s = %s + *%s++r15 * *r2++" % (acc, acc, pb))
+        e("        %s = *r9++" % pa)
+        e("        %s = *r9++" % pb)
+e("jloop:                                  // j = 0..29")
+pair()
 e("        if(r8-- >= 0) pcgoto jloop")
 e("        nop")
+e("        r2 = " + oc("win_hi") + "      // j = 30, 31: their window rows are in RAM0")
+e("        nop")
+pair()
 e("        3*nop")
 e()
 e("        // 6. 16-bit pcm, and out to the host")
@@ -337,6 +382,8 @@ e("        r4 = 15")
 e("        r1 = copy_longs")
 e("        call r1 (r18)")
 e("        nop")
+e("        r21 = r21 + 4                   // off: 1 cell in even slots, 0 in odd ones")
+e("        r21 = r21 & 4")
 e("        r19 = r19 + 128")
 e("        r20 = r20 + 64")
 e("        if(r11-- >= 0) pcgoto slot")
@@ -345,13 +392,13 @@ e()
 e("        // save the history")
 e("        r2 = 0x%08x" % H)
 e("        r3 = r14")
-e("        r4 = 511")
+e("        r4 = %d" % (HN - 1))
 e("        r1 = copy_longs")
 e("        call r1 (r18)")
 e("        nop")
 e("        r12 = r12 + %d                  // next channel" % (36 * 128))
 e("        r13 = r13 + %d" % (36 * 64))
-e("        r14 = r14 + 2048")
+e("        r14 = r14 + %d" % (HN * 4))
 e("        if(r10-- >= 0) pcgoto channel")
 e("        nop")
 e()
@@ -371,14 +418,15 @@ if SIM:
     e("        pcgoto simdone")
     e("        nop")
 e()
-e("cos_tab:")
-for m in range(16):          # X[2m+1] from O
-    for k in range(16):
-        e("        float %.9e" % (math.cos((2 * k + 1) * (2 * m + 1) * math.pi / 64) * SCALE_IN))
-for n in range(8):           # X[4n] from E2
+e("pre_tab:    // 1 / (2 cos((2k+1) pi / 64))")
+for k in range(16):
+    e("        float %.9e" % (1.0 / (2 * math.cos((2 * k + 1) * math.pi / 64))))
+e("c2_tab:     // cos((2k+1) n pi / 16), with the input scale")
+for n in range(8):
     for k in range(8):
         e("        float %.9e" % (math.cos((2 * k + 1) * n * math.pi / 16) * SCALE_IN))
-for n in range(8):           # X[4n+2] from O2
+e("c3_tab:     // cos((2k+1)(2n+1) pi / 32), with the input scale")
+for n in range(8):
     for k in range(8):
         e("        float %.9e" % (math.cos((2 * k + 1) * (2 * n + 1) * math.pi / 32) * SCALE_IN))
 e("v_job:")
@@ -390,24 +438,33 @@ e("v_done:     long 0")
 e("b_in:       32*long 0")
 e("b_s:        32*long 0")
 e("b_e:        16*long 0")
-e("b_o:        16*long 0")
+e("b_g:        16*long 0")
 e("b_e2:       8*long 0")
 e("b_o2:       8*long 0")
+e("b_ge:       8*long 0")
+e("b_go:       8*long 0")
+e("b_G:        16*long 0")
+e("            long 0          // G[16] = 0")
 e("b_acc:      32*long 0")
 e("b_out:      16*long 0")
-e("j_ptrs:     // per output j: hist[idx even][0], hist[idx odd][1]")
-for j in range(32):
-    a_ = 16 + j if j < 16 else (0 if j == 16 else 48 - j)
-    b_ = abs(j - 16)
-    e("        long 0x%08x" % (H + a_ * 64))
-    e("        long 0x%08x" % (H + b_ * 64 + 4))
+e("j_ptrs:     // per output j: hist[idx even][off], hist[idx odd][off + 1]; off = 0, then 1")
+for off in (0, 1):
+    for j in range(32):
+        a_ = 16 + j if j < 16 else (0 if j == 16 else 48 - j)
+        b_ = abs(j - 16)
+        e("        long 0x%08x" % (H + (a_ * HL + off) * 4))
+        e("        long 0x%08x" % (H + (b_ * HL + off + 1) * 4))
+e("win_hi:     // window rows 30, 31")
+for j in (30, 31):
+    for s_ in range(16):
+        e("        float %.9e" % (W[j][s_] * SCALE_OUT))
 e("code_end:")
 if SIM:
     e(".global sim_in")
     e(".global sim_out")
     e(".global sim_hist")
     e("sim_in:     %d*long 0" % (2 * 36 * 32))
-    e("sim_out:    %d*long 0" % (36 * 32))
-    e("sim_hist:   %d*long 0" % (2 * 512))
+    e("sim_out:    %d*long 0" % (2 * 36 * 32))
+    e("sim_hist:   %d*long 0" % (2 * HN))
 
 print("\n".join(out))

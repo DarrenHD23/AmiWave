@@ -26,7 +26,7 @@
 #define MODULE_FILE "PROGDIR:AmiWaveMP3.dsp"
 #define ST_DEAD     0x80000000UL
 #define PCM_BYTES   (2 * 36 * 32 * 2)
-#define HIST_BYTES  (2 * 512 * 4)
+#define HIST_BYTES  (2 * 544 * 4)
 #define SB_BYTES    (2 * 36 * 32 * 4)
 
 #define DSP_INIT          (CMD_NONSTD)

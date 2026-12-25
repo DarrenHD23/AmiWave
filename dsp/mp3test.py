@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Runs the simulator build of the DSP MP3 synthesis in d32sim on two
-channels x 36 slots of subband samples and compares the 16-bit output with
+jobs (two channels x 36 slots, then the first 18 slots again, so the
+history has to carry over between jobs) and compares the 16-bit output with
 the synthesis model measured from libmad (tools/synthwin.txt).
 Usage: mp3test.py <workdir> "<vamos command>" <root>"""
 import subprocess, math, re, os, sys
@@ -27,10 +28,12 @@ C = np.array([[math.cos((2 * k + 1) * i * math.pi / 64) for k in range(32)] for 
 def idx(s, j):
     if s % 2: return abs(j - 16)
     return 16 + j if j < 16 else (None if j == 16 else 48 - j)
-ref = np.zeros((NCH, NS * 32))
+NS2 = 18                        # the second job
+NT = NS + NS2
+ref = np.zeros((NCH, NT * 32))
 for ch in range(NCH):
-    X = [C @ (S[ch, t] / 2.0 ** 28) for t in range(NS)]
-    for t in range(NS):
+    X = [C @ (S[ch, t % NS] / 2.0 ** 28) for t in range(NT)]
+    for t in range(NT):
         for j in range(32):
             acc = 0.0
             for s in range(16):
@@ -42,27 +45,30 @@ ref = np.clip(np.round(ref), -32768, 32767)
 
 cmds = []
 def setm(a, v): cmds.append("mem[0x%x] = 0x%x" % (a, int(v) & 0xffffffff))
-for i, v in enumerate([1, 0, SH, NCH, NS, SIN, SOUT]): setm(JOB + 4 * i, v)
+OUT2 = SOUT + 36 * 32 * 2 * 2
+for i, v in enumerate([2, 0, SH, NCH, NS, SIN, SOUT, NCH, NS2, SIN, OUT2]): setm(JOB + 4 * i, v)
 for ch in range(NCH):
     for t in range(NS):
         for k in range(32): setm(SIN + ((ch * 36 + t) * 32 + k) * 4, S[ch, t, k])
-cmds.append("step 600000")
+cmds.append("step 900000")
 cmds += ["mem[0x%x]" % (JOB + 4 * k) for k in range(2)] + ["mem[0x%x]" % DO]
-cmds += ["mem[0x%x]" % (SOUT + 4 * k) for k in range(NCH * 36 * 16)]
+cmds += ["mem[0x%x]" % (SOUT + 4 * k) for k in range(2 * NCH * 36 * 16)]
 cmds.append("quit")
 r = subprocess.run(V + ["dsp:bin/d32sim", "-r", "mp3sim.x"], input="\n".join(cmds) + "\n",
                    capture_output=True, text=True, timeout=3000)
 d = {int(m.group(1), 16): int(m.group(2), 16) for m in re.finditer(r"mem\[0x([0-9a-f]+) ?\] = 0x([0-9a-f]+)", r.stdout)}
-got = np.zeros((NCH, NS * 32))
-for ch in range(NCH):
-    for n in range(NS * 16):
-        w = d.get(SOUT + (ch * 36 * 16 + n) * 4, 0)
-        for h, v in enumerate((w >> 16, w & 0xffff)):
-            got[ch, n * 2 + h] = v - 65536 if v & 0x8000 else v
+got = np.zeros((NCH, NT * 32))
+for job, (base, ns, t0) in enumerate(((SOUT, NS, 0), (OUT2, NS2, NS))):
+    for ch in range(NCH):
+        for n in range(ns * 16):
+            w = d.get(base + (ch * 36 * 16 + n) * 4, 0)
+            for h, v in enumerate((w >> 16, w & 0xffff)):
+                got[ch, t0 * 32 + n * 2 + h] = v - 65536 if v & 0x8000 else v
 diff = np.abs(got - ref)
 print("jobs done %s, status %#x" % (d.get(JOB + 4), d.get(DO, 0)))
 print("max |dsp - model| %d, mean %.4f, clipped samples %d, peak %d" %
       (diff.max(), diff.mean(), int((np.abs(ref) >= 32767).sum()), int(np.abs(ref).max())))
 print("nonzero samples %d of %d; ch1 slot 20:" % (int((got != 0).sum()), got.size), got[1, 640:646].astype(int), ref[1, 640:646].astype(int))
-ok = d.get(JOB + 4) == 1 and d.get(DO) != 0x80000000 and diff.max() <= 1
+print("second job, ch0 slot 40:", got[0, 1280:1286].astype(int), ref[0, 1280:1286].astype(int))
+ok = d.get(JOB + 4) == 2 and d.get(DO) != 0x80000000 and diff.max() <= 1
 sys.exit(0 if ok else 1)
