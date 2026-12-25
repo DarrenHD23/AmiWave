@@ -11,7 +11,7 @@ Run from the top drawer: python3 tools/mkaminet.py
 """
 import os, re
 
-AUTHOR = "DarrenHD23"
+AUTHOR = "Darren Eveland"
 UPLOADER = "UPLOADER_EMAIL"            # your e-mail address (Aminet shows it obfuscated)
 VERSION = re.search(r'AW_VERSION\s+"([^"]+)"', open("src/shared.h").read()).group(1)
 TYPE = "mus/play"
