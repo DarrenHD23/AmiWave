@@ -131,6 +131,14 @@ BOOL dspmp3_dead(void)
 void dspmp3_close(void)
 {
     int i;
+    /* let the DSP finish what it was given before it is halted and its
+       buffers are freed: it must never write into memory we gave back */
+    if (running && jb) {
+        for (i = 0; i < 25 && (LONG)(done_count() - queued) < 0 && !dspmp3_dead(); i++) {
+            if (i == 5) dev_cmd(DSP_TRIGGERINT1, NULL);     /* a lost wake-up */
+            Delay(1);
+        }
+    }
     if (dev_open) {
         if (running) dev_cmd(DSP_HALT, NULL);
         if (module && DSP3210Base) DSPUnloadMod(module, req->io_Unit);
