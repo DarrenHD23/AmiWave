@@ -64,6 +64,7 @@ jobs:
           path: |
             AmiWave.dsp
             MemSpeed.dsp
+            AmiWaveMP3.dsp
 
   # The ZZ9000 ARM renderer (an AAR app) and the AAR client headers.
   arm:

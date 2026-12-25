@@ -1036,6 +1036,8 @@ static void build_texts(const char **title, const char **artist, char *status)
             if (strcmp(disp_decoder, "DSP decoding") == 0) strcat(status, "  DSP decoding");
             if (strcmp(disp_decoder, AW_CPU) == 0 && app.ps.synth_pct + app.ps.dec_pct)
                 sprintf(status + strlen(status), "  68k decode %d%% synth %d%%", app.ps.dec_pct, app.ps.synth_pct);
+            if (strcmp(disp_decoder, "68k+DSP") == 0 && app.ps.dec_pct)
+                sprintf(status + strlen(status), "  68k decode %d%%, synth on the DSP", app.ps.dec_pct);
             if (app.decoder == DEC_MHI && disp_mhi_times[0]) {
                 strcat(status, "  MHI ");
                 strcat(status, disp_mhi_times);
@@ -2137,15 +2139,19 @@ static void restart_current(void)
 
 static int dsp_share_due;      /* ticks until dsp_share(), after leaving MHI */
 
+/* decoders that may want the DSP3210 themselves */
+#define USES_DSP(d) ((d) == DEC_MHI || (d) == DEC_DSP)
+
 static void set_decoder(int dec)
 {
-    BOOL changed = dec != app.decoder, from_mhi = app.decoder == DEC_MHI && dec != DEC_MHI;
+    BOOL changed = dec != app.decoder, from_mhi = USES_DSP(app.decoder) && !USES_DSP(dec);
     BOOL playing = disp_state == PS_PLAYING || disp_state == PS_PAUSED;    /* before restart_current */
     dsp_note[0] = 0;
     app.decoder = dec;
     app.ps.decoder_pref = dec;
     decoder_note = 75;
     sync_menus();
+    if (dec == DEC_DSP) dspvis_close();        /* the player's DSP decoder needs it */
     if (changed) restart_current();
     if (from_mhi) {
         /* the player keeps mhimdev's decoder (and the DSP) until it hears
@@ -2208,7 +2214,7 @@ static void dsp_share(void)
 {
     /* close even if the visualiser isn't running: it may still hold the
        device open (exclusively) after a half-finished start */
-    if (app.decoder == DEC_MHI) dspvis_close();
+    if (USES_DSP(app.decoder)) dspvis_close();
     else if (app.dspvis && !dspvis_active()) {
         char err[128];
         if (!dspvis_open(err)) app.dspvis = 0;
@@ -2218,8 +2224,8 @@ static void dsp_share(void)
 static void set_dspvis(int on)
 {
     app.dspvis = on;
-    if (on && app.decoder == DEC_MHI) {
-        aw_strlcpy(dsp_note, "DSP visualiser: after MHI", sizeof(dsp_note));
+    if (on && USES_DSP(app.decoder)) {
+        aw_strlcpy(dsp_note, app.decoder == DEC_DSP ? "DSP visualiser: the DSP is decoding" : "DSP visualiser: after MHI", sizeof(dsp_note));
     } else if (on) {
         char err[128];
         if (dspvis_open(err)) aw_strlcpy(dsp_note, "Visualiser: DSP3210", sizeof(dsp_note));
@@ -2306,7 +2312,7 @@ static void set_mode(int m)
 enum {
     MI_ABOUT = 1, MI_PLAYLIST, MI_RADIO, MI_ADDFILES, MI_QUIT,
     MI_PLAYPAUSE, MI_STOP, MI_NEXT, MI_PREV, MI_FAV, MI_VOLUP, MI_VOLDOWN,
-    MI_DEC_AUTO, MI_DEC_68K, MI_DEC_PPC, MI_DEC_MHI, MI_DEC_ZZ9K, MI_MHI_DRIVER,
+    MI_DEC_AUTO, MI_DEC_68K, MI_DEC_PPC, MI_DEC_MHI, MI_DEC_ZZ9K, MI_DEC_DSP, MI_MHI_DRIVER,
     MI_DSPVIS,
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
@@ -2340,11 +2346,12 @@ static struct NewMenu newmenu[] = {
 
     { NM_TITLE, (STRPTR)"Settings",             0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"MP3 decoder",          0, ONLY_68K, 0, 0 },
-    {   NM_SUB, (STRPTR)"Auto",                 0, CHECKIT, MX(5, 0), (APTR)MI_DEC_AUTO },
-    {   NM_SUB, (STRPTR)"68k",                  0, CHECKIT, MX(5, 1), (APTR)MI_DEC_68K },
-    {   NM_SUB, (STRPTR)"PowerPC (WarpOS)",     0, CHECKIT | ONLY_PPC, MX(5, 2), (APTR)MI_DEC_PPC },
-    {   NM_SUB, (STRPTR)"MHI hardware decoder", 0, CHECKIT, MX(5, 3), (APTR)MI_DEC_MHI },
-    {   NM_SUB, (STRPTR)"ZZ9000 card (MP3, FLAC, Ogg)", 0, CHECKIT, MX(5, 4), (APTR)MI_DEC_ZZ9K },
+    {   NM_SUB, (STRPTR)"Auto",                 0, CHECKIT, MX(6, 0), (APTR)MI_DEC_AUTO },
+    {   NM_SUB, (STRPTR)"68k",                  0, CHECKIT, MX(6, 1), (APTR)MI_DEC_68K },
+    {   NM_SUB, (STRPTR)"PowerPC (WarpOS)",     0, CHECKIT | ONLY_PPC, MX(6, 2), (APTR)MI_DEC_PPC },
+    {   NM_SUB, (STRPTR)"MHI hardware decoder", 0, CHECKIT, MX(6, 3), (APTR)MI_DEC_MHI },
+    {   NM_SUB, (STRPTR)"ZZ9000 card (MP3, FLAC, Ogg)", 0, CHECKIT, MX(6, 4), (APTR)MI_DEC_ZZ9K },
+    {   NM_SUB, (STRPTR)"68k + DSP3210 (MP3)",  0, CHECKIT | ONLY_DSP, MX(6, 5), (APTR)MI_DEC_DSP },
     {  NM_ITEM, (STRPTR)"MHI driver...",        0, ONLY_68K, 0, (APTR)MI_MHI_DRIVER },
     {  NM_ITEM, (STRPTR)"MHI equaliser",        0, ONLY_68K, 0, 0 },
     {   NM_SUB, (STRPTR)"Flat",                 0, CHECKIT, MX(6, 0), (APTR)(MI_EQ0 + 0) },
@@ -2528,6 +2535,7 @@ static void menu_pick(UWORD code)
         case MI_DEC_68K:    set_decoder(DEC_68K); break;
         case MI_DEC_PPC:    set_decoder(DEC_PPC); break;
         case MI_DEC_ZZ9K:   set_decoder(DEC_ZZ9K); break;
+        case MI_DEC_DSP:    set_decoder(DEC_DSP); break;
         case MI_DEC_MHI:
             if (!app.ps.mhi_driver[0]) choose_mhi_driver();
             set_decoder(app.ps.mhi_driver[0] ? DEC_MHI : app.decoder);
@@ -3024,7 +3032,7 @@ int main(int argc, char **argv)
         goto out;
     }
 
-    if (app.dspvis && app.decoder != DEC_MHI) {
+    if (app.dspvis && !USES_DSP(app.decoder)) {
         char err[128];
         dspvis_open(err);         /* quietly falls back to the CPU */
     }

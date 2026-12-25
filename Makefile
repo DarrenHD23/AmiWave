@@ -96,7 +96,7 @@ MADFLAGS = $(MADCOMMON) $(MADCPU) $(SYS) $(FPM)
 LDFLAGS  = $(CPU) $(SYS) $(STRIP)
 
 SRC = src/main.c src/player.c src/source.c src/playlist.c src/plwin.c src/vis.c \
-      src/ppcdecoder.c src/dspvis.c src/rgbgfx.c src/hqrender.c src/fontdata.c \
+      src/ppcdecoder.c src/dspvis.c src/dspmp3.c src/rgbgfx.c src/hqrender.c src/fontdata.c \
       src/viz.c src/mp3info.c src/mhi.c src/mp3spec.c src/l3spec.c \
       src/radio.c src/radiowin.c src/tls.c src/zz9k.c src/cardin.c src/armgfx.c
 MAD = libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huffman.c \
@@ -198,6 +198,7 @@ dist: $(EXE)
 	  cp AmiWave.ppc $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.ppc not built (make ppc)"; \
 	  cp AmiWave.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.dsp not built (dsp/build.sh)"; \
 	  cp MemSpeed.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: MemSpeed.dsp not built (dsp/build.sh)"; \
+	  cp AmiWaveMP3.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWaveMP3.dsp not built (dsp/build.sh)"; \
 	  cp AmiWave.arm $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.arm not built (arm/Makefile)"; \
 	fi
 	cp README.md $(DIST)/AmiWave/AmiWave.readme

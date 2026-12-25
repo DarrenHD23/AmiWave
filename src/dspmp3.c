@@ -1,0 +1,298 @@
+/*
+ * AmiWave - MP3 synthesis on the AA3000+'s DSP3210
+ *
+ * Loads PROGDIR:AmiWaveMP3.dsp (built from tools/gendspmp3.py) with
+ * Thomas Winischhofer's dsp3210.library and starts it. Jobs are described
+ * in the module's job block (Chip RAM); the subband samples, the pcm and
+ * the filter histories live in RAM the DSP can reach directly.
+ */
+#include "platform.h"
+#include <exec/types.h>
+#include <proto/exec.h>
+#include "shared.h"
+#include "dspmp3.h"
+
+#ifndef AW_NO_DSP
+
+#include <exec/memory.h>
+#include <exec/io.h>
+#include <exec/lists.h>
+#include <dos/dos.h>
+#include <proto/exec.h>
+#include <proto/dos.h>
+#include <clib/alib_protos.h>
+#include <string.h>
+
+#define MODULE_FILE "PROGDIR:AmiWaveMP3.dsp"
+#define ST_DEAD     0x80000000UL
+#define PCM_BYTES   (2 * 36 * 32 * 2)
+#define HIST_BYTES  (2 * 512 * 4)
+#define SB_BYTES    (2 * 36 * 32 * 4)
+
+#define DSP_INIT          (CMD_NONSTD)
+#define DSP_HALT          (CMD_NONSTD + 1)
+#define DSP_START         (CMD_NONSTD + 2)
+#define DSP_TRIGGERINT1   (CMD_NONSTD + 15)
+#define DSP_SETSTARTADDR  (CMD_NONSTD + 26)
+#define DSPF_EXCLUSIVE    1
+#define DSP3210_GSYMTABLEID 0x00fc2011
+
+struct GlobSymHeader { ULONG d32_GSID; APTR d32_UserSymbols; struct MinList d32_Symbols; };
+
+/* the module's job block (gendspmp3.py) */
+struct JobDesc { ULONG nch, nslots, in, out; };
+struct JobBlock {
+    ULONG queued, done, hist;
+    struct JobDesc job[DSPMP3_QUEUE];
+};
+
+static struct Library *DSP3210Base;
+static struct MsgPort *port;
+static struct IOStdReq *req;
+static BOOL dev_open, running;
+static APTR module;
+static struct GlobSymHeader symtab;
+static volatile struct JobBlock *jb;
+static volatile ULONG *status;
+static float *hist;
+static WORD *pcm[DSPMP3_QUEUE];
+static ULONG queued, collected;
+static UBYTE job_nch[DSPMP3_QUEUE], job_nslots[DSPMP3_QUEUE];
+
+static APTR DSPLoadModChip(const char *name, struct GlobSymHeader *gs, APTR unit)
+{
+    register APTR d0 __asm("d0");
+    register const char *a0 __asm("a0") = name;
+    register struct GlobSymHeader *a1 __asm("a1") = gs;
+    register APTR a2 __asm("a2") = unit;
+    register struct Library *a6 __asm("a6") = DSP3210Base;
+    __asm volatile ("jsr a6@(-78:W)" : "=r"(d0), "+r"(a0), "+r"(a1) : "r"(a2), "r"(a6) : "d1", "cc", "memory");
+    return d0;
+}
+static void DSPUnloadMod(APTR mod, APTR unit)
+{
+    register APTR a0 __asm("a0") = mod;
+    register APTR a1 __asm("a1") = unit;
+    register struct Library *a6 __asm("a6") = DSP3210Base;
+    __asm volatile ("jsr a6@(-54:W)" : "+r"(a0), "+r"(a1) : "r"(a6) : "d0", "d1", "cc", "memory");
+}
+static ULONG DSPFindSymbol(struct GlobSymHeader *gs, const char *name)
+{
+    register ULONG d0 __asm("d0");
+    register struct GlobSymHeader *a0 __asm("a0") = gs;
+    register const char *a1 __asm("a1") = name;
+    register struct Library *a6 __asm("a6") = DSP3210Base;
+    __asm volatile ("jsr a6@(-60:W)" : "=r"(d0), "+r"(a0), "+r"(a1) : "r"(a6) : "d1", "cc", "memory");
+    return d0;
+}
+static void DSPFreeAllSymbolTables(struct GlobSymHeader *gs)
+{
+    register struct GlobSymHeader *a0 __asm("a0") = gs;
+    register struct Library *a6 __asm("a6") = DSP3210Base;
+    __asm volatile ("jsr a6@(-90:W)" : "+r"(a0) : "r"(a6) : "d0", "d1", "a1", "cc", "memory");
+}
+
+static BYTE dev_cmd(UWORD cmd, APTR data)
+{
+    req->io_Command = cmd; req->io_Flags = IOF_QUICK; req->io_Data = data;
+    req->io_Offset = 0; req->io_Length = 0;
+    DoIO((struct IORequest *)req);
+    return req->io_Error;
+}
+
+BOOL dspmp3_reachable(const void *p, ULONG size)
+{
+    ULONG a = (ULONG)p, b = a + size;
+    if (b <= 0x00200000UL) return TRUE;                         /* Chip RAM */
+    return a >= 0x07000000UL && b <= 0x10000000UL;              /* 32-bit RAM, not Zorro III */
+}
+
+APTR dspmp3_alloc(ULONG size)
+{
+    APTR p = AllocVec(size, MEMF_FAST | MEMF_CLEAR);
+    if (p && !dspmp3_reachable(p, size)) { FreeVec(p); p = NULL; }
+    if (!p) p = AllocVec(size, MEMF_CHIP | MEMF_CLEAR);         /* slower, but the DSP reaches it */
+    return p;
+}
+
+static ULONG done_count(void)
+{
+    CacheClearE((APTR)jb, sizeof(*jb), CACRF_ClearD);
+    return jb->done;
+}
+
+BOOL dspmp3_dead(void)
+{
+    if (!running) return TRUE;
+    CacheClearE((APTR)status, 4, CACRF_ClearD);
+    return *status == ST_DEAD;
+}
+
+void dspmp3_close(void)
+{
+    int i;
+    if (dev_open) {
+        if (running) dev_cmd(DSP_HALT, NULL);
+        if (module && DSP3210Base) DSPUnloadMod(module, req->io_Unit);
+    }
+    if (DSP3210Base) { DSPFreeAllSymbolTables(&symtab); CloseLibrary(DSP3210Base); }
+    if (dev_open) CloseDevice((struct IORequest *)req);
+    if (req) DeleteIORequest((struct IORequest *)req);
+    if (port) DeleteMsgPort(port);
+    for (i = 0; i < DSPMP3_QUEUE; i++) { if (pcm[i]) FreeVec(pcm[i]); pcm[i] = NULL; }
+    if (hist) FreeVec(hist);
+    hist = NULL; port = NULL; req = NULL; dev_open = running = FALSE;
+    DSP3210Base = NULL; module = NULL; jb = NULL; status = NULL;
+}
+
+BOOL dspmp3_open(char *err)
+{
+    ULONG entry;
+    BPTR lock;
+    int i;
+
+    if (running) return TRUE;
+    lock = Lock((STRPTR)MODULE_FILE, ACCESS_READ);
+    if (!lock) { aw_strlcpy(err, "AmiWaveMP3.dsp is missing", 128); return FALSE; }
+    UnLock(lock);
+
+    hist = dspmp3_alloc(HIST_BYTES);
+    for (i = 0; i < DSPMP3_QUEUE; i++) pcm[i] = dspmp3_alloc(PCM_BYTES);
+    port = CreateMsgPort();
+    if (port) req = (struct IOStdReq *)CreateIORequest(port, sizeof(struct IOStdReq));
+    if (!req || !hist || !pcm[DSPMP3_QUEUE - 1]) {
+        aw_strlcpy(err, "Out of memory", 128);
+        dspmp3_close();
+        return FALSE;
+    }
+    /* the visualiser may still be letting go of the DSP: try for a second */
+    for (i = 0; i < 10; i++) {
+        if (OpenDevice((STRPTR)"dsp3210.device", 0xffff, (struct IORequest *)req, DSPF_EXCLUSIVE) == 0) break;
+        Delay(5);
+    }
+    if (i == 10) {
+        aw_strlcpy(err, "No DSP3210, or it is in use", 128);
+        dspmp3_close();
+        return FALSE;
+    }
+    dev_open = TRUE;
+    DSP3210Base = OpenLibrary((STRPTR)"dsp3210.library", 7);
+    if (!DSP3210Base) { aw_strlcpy(err, "dsp3210.library 7+ is missing", 128); dspmp3_close(); return FALSE; }
+    if (dev_cmd(DSP_INIT, NULL) != 0) { aw_strlcpy(err, "DSP_INIT failed", 128); dspmp3_close(); return FALSE; }
+
+    memset(&symtab, 0, sizeof(symtab));
+    symtab.d32_GSID = DSP3210_GSYMTABLEID;
+    NewList((struct List *)&symtab.d32_Symbols);
+    module = DSPLoadModChip(MODULE_FILE, &symtab, req->io_Unit);
+    if ((ULONG)module & 1) {
+        module = NULL;
+        aw_strlcpy(err, "Can't load AmiWaveMP3.dsp", 128);
+        dspmp3_close();
+        return FALSE;
+    }
+    entry = DSPFindSymbol(&symtab, "mp3main");
+    jb = (struct JobBlock *)DSPFindSymbol(&symtab, "job");
+    status = (ULONG *)DSPFindSymbol(&symtab, "status");
+    if (!entry || !jb || !status) {
+        aw_strlcpy(err, "AmiWaveMP3.dsp is damaged", 128);
+        dspmp3_close();
+        return FALSE;
+    }
+    jb->queued = jb->done = 0;
+    jb->hist = (ULONG)hist;
+    *status = 0;
+    queued = collected = 0;
+    CacheClearE(hist, HIST_BYTES, CACRF_ClearD);
+    CacheClearE((APTR)jb, sizeof(*jb), CACRF_ClearD);
+    CacheClearE((APTR)status, 4, CACRF_ClearD);
+    if (dev_cmd(DSP_SETSTARTADDR, (APTR)entry) != 0 || dev_cmd(DSP_START, NULL) != 0) {
+        aw_strlcpy(err, "DSP did not start", 128);
+        dspmp3_close();
+        return FALSE;
+    }
+    running = TRUE;
+    for (i = 0; i < 50; i++) {
+        CacheClearE((APTR)status, 4, CACRF_ClearD);
+        if (*status == 1) break;
+        Delay(1);
+    }
+    if (*status != 1) { aw_strlcpy(err, "DSP did not answer", 128); dspmp3_close(); return FALSE; }
+    return TRUE;
+}
+
+int dspmp3_pending(void)
+{
+    return (int)(queued - collected);
+}
+
+BOOL dspmp3_submit(const void *sbsample, int nch, int nslots)
+{
+    int k = queued & (DSPMP3_QUEUE - 1);
+    if (!running || queued - collected >= DSPMP3_QUEUE) return FALSE;
+    CacheClearE((APTR)sbsample, SB_BYTES, CACRF_ClearD);
+    jb->job[k].nch = nch;
+    jb->job[k].nslots = nslots;
+    jb->job[k].in = (ULONG)sbsample;
+    jb->job[k].out = (ULONG)pcm[k];
+    job_nch[k] = nch;
+    job_nslots[k] = nslots;
+    CacheClearE((APTR)&jb->job[k], sizeof(struct JobDesc), CACRF_ClearD);
+    jb->queued = ++queued;
+    CacheClearE((APTR)jb, sizeof(*jb), CACRF_ClearD);
+    dev_cmd(DSP_TRIGGERINT1, NULL);
+    return TRUE;
+}
+
+const WORD *dspmp3_result(int wait, int *nch, int *nslots)
+{
+    int k = collected & (DSPMP3_QUEUE - 1), tries = 0;
+    ULONG before;
+    if (!running || queued == collected) return NULL;
+    before = done_count();
+    while ((LONG)(done_count() - collected) <= 0) {
+        if (!wait || dspmp3_dead()) return NULL;
+        Delay(1);
+        /* a wake-up that came just as the DSP went to sleep is lost: ask again */
+        if (done_count() == before) dev_cmd(DSP_TRIGGERINT1, NULL);
+        before = done_count();
+        if (++tries > 100) return NULL;         /* 2 s: the DSP is stuck */
+    }
+    CacheClearE(pcm[k], PCM_BYTES, CACRF_ClearD);
+    *nch = job_nch[k];
+    *nslots = job_nslots[k];
+    return pcm[k];
+}
+
+void dspmp3_release(void)
+{
+    if (queued != collected) collected++;
+}
+
+void dspmp3_reset(void)
+{
+    int n, s;
+    while (queued != collected) {
+        if (!dspmp3_result(1, &n, &s)) break;
+        dspmp3_release();
+    }
+    queued = collected = done_count();
+    if (hist) {
+        memset(hist, 0, HIST_BYTES);
+        CacheClearE(hist, HIST_BYTES, CACRF_ClearD);
+    }
+}
+
+#else  /* AW_NO_DSP */
+
+BOOL dspmp3_open(char *err) { aw_strlcpy(err, "no DSP3210 support in this build", 128); return FALSE; }
+void dspmp3_close(void) {}
+APTR dspmp3_alloc(ULONG size) { (void)size; return NULL; }
+BOOL dspmp3_reachable(const void *p, ULONG size) { (void)p; (void)size; return FALSE; }
+int dspmp3_pending(void) { return 0; }
+BOOL dspmp3_submit(const void *sb, int nch, int nslots) { (void)sb; (void)nch; (void)nslots; return FALSE; }
+const WORD *dspmp3_result(int wait, int *nch, int *nslots) { (void)wait; (void)nch; (void)nslots; return NULL; }
+void dspmp3_release(void) {}
+void dspmp3_reset(void) {}
+BOOL dspmp3_dead(void) { return TRUE; }
+
+#endif

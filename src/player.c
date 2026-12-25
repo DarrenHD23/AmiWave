@@ -27,6 +27,7 @@
 #include "zz9k.h"
 #include "cardin.h"
 #include "dspvis.h"
+#include "dspmp3.h"
 #include "mp3spec.h"
 
 /* ---- minimal ahi.device definitions (from AHI's devices/ahi.h) ---- */
@@ -1336,6 +1337,48 @@ static int run_ppc(struct Player *pl, int *finished, int *failed)
     }
 }
 
+/* ---- 68k + DSP3210: libmad up to the subband samples, the DSP does the rest ---- */
+
+#define DSP_NFR (DSPMP3_QUEUE + 1)      /* frames: the queued ones and the one being decoded */
+struct DspFrames { struct mad_frame fr[DSP_NFR]; };
+
+/* the frames share one Layer III overlap buffer (it carries over between frames) */
+static void dsp_share_overlap(struct DspFrames *df, int k)
+{
+    int i;
+    for (i = 0; i < DSP_NFR; i++) if (i != k) df->fr[i].overlap = df->fr[k].overlap;
+}
+
+static void dsp_frames_init(struct DspFrames *df)
+{
+    int i;
+    for (i = 0; i < DSP_NFR; i++) mad_frame_init(&df->fr[i]);
+}
+
+static void dsp_frames_finish(struct DspFrames *df)
+{
+    int i;
+    for (i = 1; i < DSP_NFR; i++) df->fr[i].overlap = NULL;    /* freed once, by frame 0 */
+    for (i = 0; i < DSP_NFR; i++) mad_frame_finish(&df->fr[i]);
+}
+
+/* the oldest finished job (waiting for it with wait) into the AHI buffers */
+static int dsp_output(struct Player *pl, int wait)
+{
+    int nch, nslots, i, n;
+    const WORD *p = dspmp3_result(wait, &nch, &nslots);
+    if (!p) return 0;
+    n = nslots * 32;
+    for (i = 0; i < n; i++) {
+        WORD *o = pl->buf[pl->cur] + pl->fill * 2;
+        o[0] = p[i];
+        o[1] = nch == 2 ? p[36 * 32 + i] : p[i];
+        if (++pl->fill == AUDIO_FRAMES) ahi_send(pl);
+    }
+    dspmp3_release();
+    return 1;
+}
+
 /* Plays pl->url. Returns the next command (PC_NONE when the track ended
    or failed, PC_PLAY / PC_QUIT if one arrived). */
 static int play(struct Player *pl)
@@ -1344,6 +1387,9 @@ static int play(struct Player *pl)
     struct PlayerShared *ps = pl->ps;
     struct Decoder *d = pl->dec;
     int r, result = PC_NONE, eof = 0, started = 0, finished = 0, mad_used = 0;
+    struct DspFrames *df = NULL;            /* with the DSP3210 doing the synthesis */
+    struct mad_frame *fp = &d->frame;
+    ULONG dsub = 0;
 
     ObtainSemaphore(&ps->lock);
     ps->samplerate = 0;
@@ -1482,8 +1528,24 @@ static int play(struct Player *pl)
         goto finish;
     }
 
+    if (ps->decoder_pref == DEC_DSP) {
+        char err[128];
+        err[0] = 0;
+        df = dspmp3_alloc(sizeof(struct DspFrames));
+        if (df && dspmp3_open(err)) {
+            dsp_frames_init(df);
+            dspmp3_reset();
+        } else {
+            if (df) FreeVec(df);
+            df = NULL;
+            if (!err[0]) aw_strlcpy(err, "Out of memory", sizeof(err));
+            ObtainSemaphore(&ps->lock);
+            aw_strlcpy(ps->message, err, AW_STR);
+            ReleaseSemaphore(&ps->lock);
+        }
+    }
     ObtainSemaphore(&ps->lock);
-    aw_strlcpy(ps->decoder, AW_CPU, sizeof(ps->decoder));
+    aw_strlcpy(ps->decoder, df ? "68k+DSP" : AW_CPU, sizeof(ps->decoder));
     ReleaseSemaphore(&ps->lock);
     mad_stream_init(&d->stream);
     mad_frame_init(&d->frame);
@@ -1505,6 +1567,11 @@ static int play(struct Player *pl)
                     mad_stream_init(&d->stream);
                     mad_frame_init(&d->frame);
                     mad_synth_init(&d->synth);
+                    if (df) {
+                        dspmp3_reset();             /* drops what was queued */
+                        dsp_frames_finish(df);
+                        dsp_frames_init(df);
+                    }
                     eof = 0;
                 }
                 c = 0;
@@ -1539,7 +1606,8 @@ static int play(struct Player *pl)
         }
 
         t_a = pl_eclock();
-        if (mad_frame_decode(&d->frame, &d->stream)) {
+        if (df) fp = &df->fr[dsub % DSP_NFR];
+        if (mad_frame_decode(fp, &d->stream)) {
             if (d->stream.error == MAD_ERROR_BUFLEN) continue;
             if (MAD_RECOVERABLE(d->stream.error)) continue;
             set_state(pl, PS_ERROR, "MP3 decoding error");
@@ -1547,19 +1615,34 @@ static int play(struct Player *pl)
             goto done_err;
         }
 
-        if (!started || d->frame.header.samplerate != pl->rate) {
+        if (!started || fp->header.samplerate != pl->rate) {
+            if (df) while (dsp_output(pl, 1)) ;     /* what's queued is at the old rate */
             if (pl->fill) ahi_send(pl);
-            pl->rate = d->frame.header.samplerate;
+            pl->rate = fp->header.samplerate;
             ObtainSemaphore(&ps->lock);
             ps->samplerate = pl->rate;
-            if (!pl->src.bitrate) ps->bitrate = d->frame.header.bitrate / 1000;
+            if (!pl->src.bitrate) ps->bitrate = fp->header.bitrate / 1000;
             ReleaseSemaphore(&ps->lock);
             if (!started) set_state(pl, PS_PLAYING, NULL);
             started = 1;
         }
 
         t_b = pl_eclock();
-        mad_synth_frame(&d->synth, &d->frame);
+        if (df) {
+            /* to the DSP: room first (the oldest result out to AHI), then
+               whatever has finished meanwhile */
+            dsp_share_overlap(df, dsub % DSP_NFR);
+            while (dspmp3_pending() >= DSPMP3_QUEUE)
+                if (!dsp_output(pl, 1)) break;
+            if (dspmp3_dead() || !dspmp3_submit(fp->sbsample, MAD_NCHANNELS(&fp->header), MAD_NSBSAMPLES(&fp->header))) {
+                set_state(pl, PS_ERROR, "The DSP3210 stopped");
+                ahi_stop(pl);
+                goto done_err;
+            }
+            dsub++;
+            while (dsp_output(pl, 0)) ;
+        } else
+            mad_synth_frame(&d->synth, &d->frame);
         t_c = pl_eclock();
         acc_dec += t_b - t_a;
         acc_syn += t_c - t_b;
@@ -1570,7 +1653,7 @@ static int play(struct Player *pl)
             acc_dec = acc_syn = 0;
             t_win = t_c;
         }
-        {
+        if (!df) {
             struct mad_pcm *pcm = &d->synth.pcm;
             const mad_fixed_t *left = pcm->samples[0];
             const mad_fixed_t *right = pcm->channels == 2 ? pcm->samples[1] : pcm->samples[0];
@@ -1585,6 +1668,7 @@ static int play(struct Player *pl)
     }
 
 finish:
+    if (df && finished) while (dsp_output(pl, 1)) ;
     if (finished) ahi_drain(pl);
     else ahi_stop(pl);
 
@@ -1596,6 +1680,12 @@ finish:
     notify(pl);
 
 done_err:
+    if (df) {
+        dspmp3_close();
+        dsp_frames_finish(df);
+        FreeVec(df);
+        df = NULL;
+    }
     if (mad_used) {
         mad_synth_finish(&d->synth);
         mad_frame_finish(&d->frame);
