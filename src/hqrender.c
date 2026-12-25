@@ -26,6 +26,9 @@ static int fpx_viz;
 static int last_pb_pos = -100;
 static short *cm_s0, *cm_s1;      /* per cell-mask row: the fully opaque span */
 static unsigned char *cstate;     /* what each LED cell showed last time */
+static uint32_t *th_prev, *th_cur;          /* per visualiser tile: the hash of what's drawn on it */
+static unsigned char *tdirty;
+static int tl_w, tl_h, tl_x0, tl_y0, tl_x1, tl_y1, tl_valid;
 static int cs_cols, cs_rows, cs_pitch, cs_cell, cs_gx0, cs_gy0, cs_mode, cs_valid;
 static const void *cs_grad, *cs_peak;
 
@@ -57,6 +60,7 @@ void hq_free(void)
     free(cellmask); cellmask = NULL;
     free(cm_s0); free(cm_s1); cm_s0 = cm_s1 = NULL;
     free(cstate); cstate = NULL; cs_valid = 0;
+    free(th_prev); free(th_cur); free(tdirty); th_prev = th_cur = NULL; tdirty = NULL; tl_valid = 0;
     rf_close(f_title); rf_close(f_artist); rf_close(f_status);
     rf_close(f_small_viz); f_small_viz = NULL; fpx_viz = 0;
     f_title = f_artist = f_status = NULL;
@@ -121,6 +125,7 @@ static void build_cellmask(int cell)
 {
     struct RBuf m;
     int i, j;
+    memset(&m, 0, sizeof(m));
     free(cellmask); free(cm_s0); free(cm_s1);
     cellmask = malloc(cell * cell);
     cm_s0 = malloc(cell * sizeof(short));
@@ -334,49 +339,166 @@ static int draw_leds(struct RBuf *b, struct HQState *st, int only_changed)
 
 /* ---- Battery Buddy styles through the canvas ----------------------------- */
 
-/* ---- which parts of the visualiser a frame touches ----
-   The visualiser area is cut into TILE x TILE tiles; every shape marks the
-   tiles under it. A frame then restores, draws and sends only the tiles
-   this frame or the last one touched: the empty space between bars,
-   around a wave or around particles costs nothing. */
+/* ---- which parts of the visualiser a frame changes ----
+   The visualiser area is cut into TILE x TILE tiles. A frame first runs the
+   style without drawing: every shape adds what it puts into each tile under
+   it to that tile's hash (only what can change the tile's pixels: a bar's
+   far end, beyond the tile, is left out). Tiles whose hash is the same as
+   last frame's look the same, so only the others are restored, drawn (each
+   shape clipped to them) and sent. The lower parts of bars, unlit LEDs and
+   meter scales cost nothing while they stay the same. */
 #define TILE 16
-static unsigned char *tl_prev, *tl_cur;
-static int tl_w, tl_h, tl_x0, tl_y0, tl_valid, tl_on;
+enum { OP_RRECT, OP_DISC, OP_RING, OP_LINE, OP_POLY, OP_TEXT };
+struct Op { int kind, x0, y0, x1, y1, r, t, a, n; uint32_t col; const int *pts; const char *s; };
 
-static void tl_mark(int x0, int y0, int x1, int y1)     /* pixels, inclusive */
+static int cv_pass;                         /* 0 draw everything, 1 hash, 2 draw the changed tiles */
+
+static uint32_t mix(uint32_t h, uint32_t v)
 {
-    int tx0, ty0, tx1, ty1, ty;
-    if (!tl_on) return;
-    x0 -= 2; y0 -= 2; x1 += 2; y1 += 2;                  /* antialiased edges */
-    tx0 = (x0 - tl_x0) / TILE; tx1 = (x1 - tl_x0) / TILE;
-    ty0 = (y0 - tl_y0) / TILE; ty1 = (y1 - tl_y0) / TILE;
-    if (x1 < tl_x0 || y1 < tl_y0) return;
-    if (tx0 < 0) tx0 = 0;
-    if (ty0 < 0) ty0 = 0;
+    h ^= v;
+    h *= 0x01000193UL;
+    return h ^ (h >> 15);
+}
+
+static void op_draw(struct RBuf *b, const struct Op *o)
+{
+    switch (o->kind) {
+    case OP_RRECT: rg_rrect(b, o->x0, o->y0, o->x1, o->y1, o->r, o->col, o->a); break;
+    case OP_DISC:  rg_disc(b, o->x0, o->y0, o->r, o->col, o->a); break;
+    case OP_RING:  rg_ring(b, o->x0, o->y0, o->r, o->t, o->col, o->a); break;
+    case OP_LINE:  rg_capsule(b, o->x0, o->y0, o->x1, o->y1, o->r, o->col, o->a); break;
+    case OP_POLY:  rg_poly(b, o->pts, o->n, o->col, o->a); break;
+    case OP_TEXT:
+        if (f_small_viz)
+            rf_text(b, f_small_viz, o->x0 / FX, o->y0 / FX + rf_ascent(f_small_viz) / 2, o->s, 400, o->col, o->a);
+        break;
+    }
+}
+
+/* bx0..by1: the shape's bounds in pixels, inclusive */
+static void cv_do(void *c, const struct Op *o, int bx0, int by0, int bx1, int by1)
+{
+    struct RBuf *b = (struct RBuf *)c;
+    int tx0, ty0, tx1, ty1, tx, ty;
+    if (cv_pass == 0) { op_draw(b, o); return; }
+    bx0 -= 2; by0 -= 2; bx1 += 2; by1 += 2;             /* antialiased edges */
+    if (bx1 < tl_x0 || by1 < tl_y0 || bx0 >= tl_x1 || by0 >= tl_y1) return;
+    tx0 = bx0 < tl_x0 ? 0 : (bx0 - tl_x0) / TILE;
+    ty0 = by0 < tl_y0 ? 0 : (by0 - tl_y0) / TILE;
+    tx1 = (bx1 - tl_x0) / TILE; ty1 = (by1 - tl_y0) / TILE;
     if (tx1 >= tl_w) tx1 = tl_w - 1;
     if (ty1 >= tl_h) ty1 = tl_h - 1;
-    for (ty = ty0; ty <= ty1; ty++)
-        if (tx1 >= tx0) memset(tl_cur + ty * tl_w + tx0, 1, (size_t)(tx1 - tx0 + 1));
+
+    if (cv_pass == 1) {
+        uint32_t base = mix(mix(mix(0x9e3779b9UL, (uint32_t)o->kind), o->col), (uint32_t)o->a);
+        long e0 = 0, e1 = 0, f0 = 0, f1 = 0, rin2 = 0;
+        if (o->kind == OP_RRECT) {
+            /* the inner edges, as rg_rrect works them out */
+            long cx = (o->x0 + o->x1) / 2, cy = (o->y0 + o->y1) / 2;
+            long hx = (o->x1 - o->x0) / 2 - o->r, hy = (o->y1 - o->y0) / 2 - o->r;
+            if (hx < 0) hx = 0;
+            if (hy < 0) hy = 0;
+            e0 = cx - hx; e1 = cx + hx; f0 = cy - hy; f1 = cy + hy;
+            base = mix(base, (uint32_t)o->r);
+        } else if (o->kind == OP_DISC) {
+            long rin = o->r > FX ? o->r - FX : 0;
+            rin2 = rin * rin;
+            base = mix(mix(mix(base, (uint32_t)o->x0), (uint32_t)o->y0), (uint32_t)o->r);
+        } else if (o->kind == OP_POLY) {
+            int i;
+            for (i = 0; i < o->n * 2; i++) base = mix(base, (uint32_t)o->pts[i]);
+        } else {
+            const char *q;
+            base = mix(mix(mix(mix(mix(base, (uint32_t)o->x0), (uint32_t)o->y0), (uint32_t)o->x1), (uint32_t)o->y1), (uint32_t)(o->r * 977 + o->t));
+            if (o->s) for (q = o->s; *q; q++) base = mix(base, (unsigned char)*q);
+        }
+        for (ty = ty0; ty <= ty1; ty++) {
+            long py0 = (long)(tl_y0 + ty * TILE), py1 = py0 + TILE;
+            if (py1 > tl_y1) py1 = tl_y1;
+            for (tx = tx0; tx <= tx1; tx++) {
+                long px0 = (long)(tl_x0 + tx * TILE), px1 = px0 + TILE;
+                uint32_t h = base;
+                if (px1 > tl_x1) px1 = tl_x1;
+                if (o->kind == OP_RRECT) {
+                    /* an edge more than 2 pixels beyond the tile on the
+                       outer side only makes its pixels fully covered */
+                    long wx0 = px0 * FX - 2 * FX, wx1 = px1 * FX + 2 * FX;
+                    long wy0 = py0 * FX - 2 * FX, wy1 = py1 * FX + 2 * FX;
+                    h = mix(mix(mix(mix(h, (uint32_t)(e0 < wx0 ? wx0 : e0)), (uint32_t)(e1 > wx1 ? wx1 : e1)),
+                                (uint32_t)(f0 < wy0 ? wy0 : f0)), (uint32_t)(f1 > wy1 ? wy1 : f1));
+                } else if (o->kind == OP_DISC && rin2) {
+                    /* a tile wholly inside the disc is plain colour */
+                    long ax = px0 * FX + FX / 2 - o->x0, bxx = (px1 - 1) * FX + FX / 2 - o->x0;
+                    long ay = py0 * FX + FX / 2 - o->y0, byy = (py1 - 1) * FX + FX / 2 - o->y0;
+                    long mx = ax * ax > bxx * bxx ? ax * ax : bxx * bxx, my = ay * ay > byy * byy ? ay * ay : byy * byy;
+                    if (mx + my < rin2) h = mix(base, 0x51ed270bUL) ^ o->col;
+                }
+                th_cur[ty * tl_w + tx] = mix(th_cur[ty * tl_w + tx], h);
+            }
+        }
+        return;
+    }
+
+    /* pass 2: draw into the changed tiles only, rows with the same pattern together */
+    for (ty = ty0; ty <= ty1;) {
+        const unsigned char *seg = tdirty + ty * tl_w + tx0;
+        int len = tx1 - tx0 + 1, te = ty, k;
+        if (!memchr(seg, 1, (size_t)len)) { ty++; continue; }
+        while (te + 1 <= ty1 && !memcmp(seg, tdirty + (te + 1) * tl_w + tx0, (size_t)len)) te++;
+        for (k = 0; k < len; k++) {
+            int ke = k;
+            if (!seg[k]) continue;
+            while (ke + 1 < len && seg[ke + 1]) ke++;
+            b->cx0 = tl_x0 + (tx0 + k) * TILE;
+            b->cx1 = tl_x0 + (tx0 + ke + 1) * TILE;
+            b->cy0 = tl_y0 + ty * TILE;
+            b->cy1 = tl_y0 + (te + 1) * TILE;
+            if (b->cx1 > tl_x1) b->cx1 = tl_x1;
+            if (b->cy1 > tl_y1) b->cy1 = tl_y1;
+            if (b->cx0 < 0) b->cx0 = 0;
+            if (b->cy0 < 0) b->cy0 = 0;
+            if (b->cx1 > b->w) b->cx1 = b->w;
+            if (b->cy1 > b->h) b->cy1 = b->h;
+            if (b->cx1 > b->cx0 && b->cy1 > b->cy0) op_draw(b, o);
+            k = ke;
+        }
+        b->cx0 = b->cy0 = b->cx1 = b->cy1 = 0;
+        ty = te + 1;
+    }
 }
 #define TLF(v) ((v) / FX)
 
 static void cv_rect(void *c, int x0, int y0, int x1, int y1, uint32_t col, int a)
-{ tl_mark(TLF(x0), TLF(y0), TLF(x1), TLF(y1)); rg_rrect((struct RBuf *)c, x0, y0, x1, y1, 0, col, a); }
+{
+    struct Op o; o.kind = OP_RRECT; o.x0 = x0; o.y0 = y0; o.x1 = x1; o.y1 = y1; o.r = 0; o.col = col; o.a = a;
+    cv_do(c, &o, TLF(x0), TLF(y0), TLF(x1), TLF(y1));
+}
 static void cv_rrect(void *c, int x0, int y0, int x1, int y1, int r, uint32_t col, int a)
-{ tl_mark(TLF(x0), TLF(y0), TLF(x1), TLF(y1)); rg_rrect((struct RBuf *)c, x0, y0, x1, y1, r, col, a); }
+{
+    struct Op o; o.kind = OP_RRECT; o.x0 = x0; o.y0 = y0; o.x1 = x1; o.y1 = y1; o.r = r; o.col = col; o.a = a;
+    cv_do(c, &o, TLF(x0), TLF(y0), TLF(x1), TLF(y1));
+}
 static void cv_disc(void *c, int x, int y, int r, uint32_t col, int a)
-{ tl_mark(TLF(x - r), TLF(y - r), TLF(x + r), TLF(y + r)); rg_disc((struct RBuf *)c, x, y, r, col, a); }
+{
+    struct Op o; o.kind = OP_DISC; o.x0 = x; o.y0 = y; o.r = r; o.col = col; o.a = a;
+    cv_do(c, &o, TLF(x - r), TLF(y - r), TLF(x + r), TLF(y + r));
+}
 static void cv_ring(void *c, int x, int y, int r, int t, uint32_t col, int a)
-{ tl_mark(TLF(x - r - t), TLF(y - r - t), TLF(x + r + t), TLF(y + r + t)); rg_ring((struct RBuf *)c, x, y, r, t, col, a); }
+{
+    struct Op o; o.kind = OP_RING; o.x0 = x; o.y0 = y; o.x1 = o.y1 = 0; o.r = r; o.t = t; o.col = col; o.a = a; o.s = NULL;
+    cv_do(c, &o, TLF(x - r - t), TLF(y - r - t), TLF(x + r + t), TLF(y + r + t));
+}
 static void cv_line(void *c, int x0, int y0, int x1, int y1, int t, uint32_t col, int a)
 {
+    struct Op o;
     int rad = t / 2 < FX / 2 ? FX / 2 : t / 2;
-    tl_mark(TLF((x0 < x1 ? x0 : x1) - rad), TLF((y0 < y1 ? y0 : y1) - rad),
-            TLF((x0 > x1 ? x0 : x1) + rad), TLF((y0 > y1 ? y0 : y1) + rad));
-    rg_capsule((struct RBuf *)c, x0, y0, x1, y1, rad, col, a);
+    o.kind = OP_LINE; o.x0 = x0; o.y0 = y0; o.x1 = x1; o.y1 = y1; o.r = rad; o.t = 0; o.col = col; o.a = a; o.s = NULL;
+    cv_do(c, &o, TLF((x0 < x1 ? x0 : x1) - rad), TLF((y0 < y1 ? y0 : y1) - rad),
+          TLF((x0 > x1 ? x0 : x1) + rad), TLF((y0 > y1 ? y0 : y1) + rad));
 }
 static void cv_poly(void *c, const int *p, int n, uint32_t col, int a)
 {
+    struct Op o;
     int i, x0 = p[0], y0 = p[1], x1 = p[0], y1 = p[1];
     for (i = 1; i < n; i++) {
         if (p[i * 2] < x0) x0 = p[i * 2];
@@ -384,16 +506,16 @@ static void cv_poly(void *c, const int *p, int n, uint32_t col, int a)
         if (p[i * 2 + 1] < y0) y0 = p[i * 2 + 1];
         if (p[i * 2 + 1] > y1) y1 = p[i * 2 + 1];
     }
-    tl_mark(TLF(x0), TLF(y0), TLF(x1), TLF(y1));
-    rg_poly((struct RBuf *)c, p, n, col, a);
+    o.kind = OP_POLY; o.pts = p; o.n = n; o.col = col; o.a = a;
+    cv_do(c, &o, TLF(x0), TLF(y0), TLF(x1), TLF(y1));
 }
 static void cv_text(void *c, int x, int y, const char *s, uint32_t col, int a)
 {
-    if (f_small_viz) {
-        int px = fpx_viz;
-        tl_mark(TLF(x) - 2, TLF(y) - px, TLF(x) + rf_width(f_small_viz, s) + 2, TLF(y) + px);
-        rf_text((struct RBuf *)c, f_small_viz, x / FX, y / FX + rf_ascent(f_small_viz) / 2, s, 400, col, a);
-    }
+    struct Op o;
+    int px = fpx_viz;
+    if (!f_small_viz) return;
+    o.kind = OP_TEXT; o.x0 = x; o.y0 = y; o.x1 = o.y1 = 0; o.r = o.t = 0; o.s = s; o.col = col; o.a = a;
+    cv_do(c, &o, TLF(x) - 2, TLF(y) - px, TLF(x) + rf_width(f_small_viz, s) + 2, TLF(y) + px);
 }
 
 static void draw_viz(struct RBuf *b, const struct HQState *st)
@@ -700,61 +822,71 @@ static void build_overlay(const struct HQState *st)
 static int tiles_frame(struct HQState *st, uint32_t *px)
 {
     struct RBuf out;
-    int w = (st->vw + TILE - 1) / TILE, h = (st->vh + TILE - 1) / TILE, y, ty, tx, n = 0;
-    unsigned char *t;
+    int w = (st->vw + TILE - 1) / TILE, h = (st->vh + TILE - 1) / TILE, y, ty, tx, n = 0, i;
+    uint32_t *t;
     /* the overlay must not reach into the visualiser */
     for (y = st->vy < 0 ? 0 : st->vy; y < st->vy + st->vh && y < st->h; y++)
         if (ov_x1[y] >= 0 && ov_x1[y] >= st->vx && ov_x0[y] < st->vx + st->vw) return 0;
-    if (!tl_valid || tl_w != w || tl_h != h || tl_x0 != st->vx || tl_y0 != st->vy) {
-        free(tl_prev); free(tl_cur);
-        tl_prev = malloc((size_t)w * h);
-        tl_cur = malloc((size_t)w * h);
-        if (!tl_prev || !tl_cur) { free(tl_prev); free(tl_cur); tl_prev = tl_cur = NULL; tl_valid = 0; return 0; }
+    if (!th_prev || tl_w != w || tl_h != h || tl_x0 != st->vx || tl_y0 != st->vy) {
+        free(th_prev); free(th_cur); free(tdirty);
+        th_prev = malloc((size_t)w * h * 4);
+        th_cur = malloc((size_t)w * h * 4);
+        tdirty = malloc((size_t)w * h);
+        if (!th_prev || !th_cur || !tdirty) {
+            free(th_prev); free(th_cur); free(tdirty);
+            th_prev = th_cur = NULL; tdirty = NULL; tl_valid = 0; return 0;
+        }
         tl_w = w; tl_h = h; tl_x0 = st->vx; tl_y0 = st->vy;
-        /* everything may hold an old picture: restore it all once */
-        memset(tl_prev, 1, (size_t)w * h);
-        tl_valid = 1;
+        tl_valid = 0;
     }
-    /* put the background back where the last frame drew */
+    tl_x1 = st->vx + st->vw; tl_y1 = st->vy + st->vh;
+    if (tl_x1 > st->w) tl_x1 = st->w;
+    if (tl_y1 > st->h) tl_y1 = st->h;
+    memset(&out, 0, sizeof(out));
+    out.px = px; out.w = st->w; out.h = st->h;
+
+    /* what each tile will hold */
+    for (i = 0; i < w * h; i++) th_cur[i] = 0x811c9dc5UL;
+    cv_pass = 1;
+    draw_viz(&out, st);
+    for (i = 0; i < w * h; i++) tdirty[i] = !tl_valid || th_cur[i] != th_prev[i];
+
+    /* the background back under the changed tiles */
     for (ty = 0; ty < h; ty++)
         for (tx = 0; tx < w; tx++) {
             int ya, yb, xa, xb, k;
-            if (!tl_prev[ty * w + tx]) continue;
+            if (!tdirty[ty * w + tx]) continue;
             k = tx;
-            while (k + 1 < w && tl_prev[ty * w + k + 1]) k++;
+            while (k + 1 < w && tdirty[ty * w + k + 1]) k++;
             xa = st->vx + tx * TILE; xb = st->vx + (k + 1) * TILE;
             ya = st->vy + ty * TILE; yb = ya + TILE;
-            if (xb > st->vx + st->vw) xb = st->vx + st->vw;
-            if (yb > st->vy + st->vh) yb = st->vy + st->vh;
+            if (xb > tl_x1) xb = tl_x1;
+            if (yb > tl_y1) yb = tl_y1;
             if (xa < 0) xa = 0;
-            if (xb > st->w) xb = st->w;
-            for (y = ya < 0 ? 0 : ya; y < yb && y < st->h; y++)
+            for (y = ya < 0 ? 0 : ya; y < yb; y++)
                 memcpy(px + y * st->w + xa, bg.px + y * st->w + xa, (size_t)(xb - xa) * 4);
             tx = k;
         }
-    memset(tl_cur, 0, (size_t)w * h);
-    out.px = px; out.w = st->w; out.h = st->h;
-    tl_on = 1;
+    cv_pass = 2;
     draw_viz(&out, st);
-    tl_on = 0;
-    /* send what either frame touched: runs of tiles per tile row, merged
-       with the row above when they line up */
+    cv_pass = 0;
+
+    /* send the changed tiles: runs per tile row, merged with the row above
+       when they line up */
     st->dirty_x = st->dirty_y = st->dirty_w = st->dirty_h = 0;
     st->nrects = 0;
     for (ty = 0; ty < h; ty++)
         for (tx = 0; tx < w; tx++) {
             int k, xa, xb, ya, yb, j;
-            if (!(tl_prev[ty * w + tx] | tl_cur[ty * w + tx])) continue;
+            if (!tdirty[ty * w + tx]) continue;
             k = tx;
-            while (k + 1 < w && (tl_prev[ty * w + k + 1] | tl_cur[ty * w + k + 1])) k++;
+            while (k + 1 < w && tdirty[ty * w + k + 1]) k++;
             xa = st->vx + tx * TILE; xb = st->vx + (k + 1) * TILE;
             ya = st->vy + ty * TILE; yb = ya + TILE;
-            if (xb > st->vx + st->vw) xb = st->vx + st->vw;
-            if (yb > st->vy + st->vh) yb = st->vy + st->vh;
+            if (xb > tl_x1) xb = tl_x1;
+            if (yb > tl_y1) yb = tl_y1;
             if (xa < 0) xa = 0;
             if (ya < 0) ya = 0;
-            if (xb > st->w) xb = st->w;
-            if (yb > st->h) yb = st->h;
             for (j = 0; j < st->nrects; j++)       /* the same run one row up */
                 if (st->rects[j].x == xa && st->rects[j].w == xb - xa && st->rects[j].y + st->rects[j].h == ya) break;
             if (j < st->nrects) st->rects[j].h += yb - ya;
@@ -766,10 +898,36 @@ static int tiles_frame(struct HQState *st, uint32_t *px)
             tx = k;
         }
     if (n) {
+        /* too many pieces: one span per tile row, from its first changed
+           tile to its last, merged with the row above when they line up */
         st->nrects = 0;
-        st->dirty_x = st->vx; st->dirty_y = st->vy; st->dirty_w = st->vw; st->dirty_h = st->vh;
+        for (ty = 0; ty < h; ty++) {
+            int a0 = -1, a1 = -1, xa, xb, ya, yb, j;
+            for (tx = 0; tx < w; tx++)
+                if (tdirty[ty * w + tx]) { if (a0 < 0) a0 = tx; a1 = tx; }
+            if (a0 < 0) continue;
+            xa = st->vx + a0 * TILE; xb = st->vx + (a1 + 1) * TILE;
+            ya = st->vy + ty * TILE; yb = ya + TILE;
+            if (xb > tl_x1) xb = tl_x1;
+            if (yb > tl_y1) yb = tl_y1;
+            if (xa < 0) xa = 0;
+            if (ya < 0) ya = 0;
+            j = st->nrects - 1;
+            if (j >= 0 && st->rects[j].x == xa && st->rects[j].w == xb - xa && st->rects[j].y + st->rects[j].h == ya)
+                st->rects[j].h += yb - ya;
+            else if (st->nrects < HQ_MAX_RECTS) {
+                st->rects[st->nrects].x = xa; st->rects[st->nrects].y = ya;
+                st->rects[st->nrects].w = xb - xa; st->rects[st->nrects].h = yb - ya;
+                st->nrects++;
+            } else {
+                st->nrects = 0;
+                st->dirty_x = st->vx; st->dirty_y = st->vy; st->dirty_w = tl_x1 - st->vx; st->dirty_h = tl_y1 - st->vy;
+                break;
+            }
+        }
     }
-    t = tl_prev; tl_prev = tl_cur; tl_cur = t;
+    t = th_prev; th_prev = th_cur; th_cur = t;
+    tl_valid = 1;
     return 1;
 }
 
@@ -777,6 +935,7 @@ int hq_render(struct HQState *st, uint32_t *px)
 {
     struct RBuf out;
     unsigned long key;
+    memset(&out, 0, sizeof(out));
     int bl = st->borderless, full = st->force_full, band = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0, y;
     unsigned long skey;
 

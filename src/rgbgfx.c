@@ -7,11 +7,17 @@
 
 /* ---- pixels ------------------------------------------------------- */
 
+/* the clip (the whole buffer when none is set) */
+#define XL(b) ((b)->cx1 ? (b)->cx0 : 0)
+#define YT(b) ((b)->cx1 ? (b)->cy0 : 0)
+#define XR(b) ((b)->cx1 ? (b)->cx1 - 1 : (b)->w - 1)
+#define YB(b) ((b)->cx1 ? (b)->cy1 - 1 : (b)->h - 1)
+
 static inline void plot(struct RBuf *b, int x, int y, rgb_t c, int a)
 {
     uint32_t *p, d;
     unsigned a1, ia;
-    if (a <= 0 || (unsigned)x >= (unsigned)b->w || (unsigned)y >= (unsigned)b->h) return;
+    if (a <= 0 || x < XL(b) || x > XR(b) || y < YT(b) || y > YB(b)) return;
     if (a > 255) a = 255;
     p = b->px + y * b->w + x;
     a1 = a + (a >> 7);              /* 0..256 */
@@ -32,10 +38,10 @@ void rg_clear(struct RBuf *b, uint32_t argb)
 void rg_rect(struct RBuf *b, int x0, int y0, int x1, int y1, rgb_t c, int a)
 {
     int x, y;
-    if (x0 < 0) x0 = 0;
-    if (y0 < 0) y0 = 0;
-    if (x1 >= b->w) x1 = b->w - 1;
-    if (y1 >= b->h) y1 = b->h - 1;
+    if (x0 < XL(b)) x0 = XL(b);
+    if (y0 < YT(b)) y0 = YT(b);
+    if (x1 > XR(b)) x1 = XR(b);
+    if (y1 > YB(b)) y1 = YB(b);
     if (a >= 255) {
         uint32_t v = 0xff000000UL | c;
         for (y = y0; y <= y1; y++) {
@@ -74,9 +80,9 @@ static void span(struct RBuf *b, int y, int x0, int x1, rgb_t c, int a)
 {
     uint32_t *p;
     unsigned a1, ia, cr, cg, cb;
-    if ((unsigned)y >= (unsigned)b->h || a <= 0) return;
-    if (x0 < 0) x0 = 0;
-    if (x1 >= b->w) x1 = b->w - 1;
+    if (y < YT(b) || y > YB(b) || a <= 0) return;
+    if (x0 < XL(b)) x0 = XL(b);
+    if (x1 > XR(b)) x1 = XR(b);
     if (x1 < x0) return;
     p = b->px + y * b->w;
     if (a >= 255) {
@@ -102,16 +108,16 @@ void rg_disc(struct RBuf *b, int cx, int cy, int r, rgb_t c, int a)
     long rin = r > FX ? r - FX : 0, rout = r + FX;
     long rin2 = rin * rin, rout2 = rout * rout;
     int x, y;
-    if (y0 < 0) y0 = 0;
-    if (y1 >= b->h) y1 = b->h - 1;
+    if (y0 < YT(b)) y0 = YT(b);
+    if (y1 > YB(b)) y1 = YB(b);
     for (y = y0; y <= y1; y++) {
         long dy = y * FX + FX / 2 - cy, dy2 = dy * dy, ho, hi;
         int xa, xb, ia = 1, ib = 0;
         if (dy2 >= rout2) continue;
         ho = (long)isqrt(rout2 - dy2);
         xa = (cx - ho) / FX - 1; xb = (cx + ho) / FX + 1;
-        if (xa < 0) xa = 0;
-        if (xb >= b->w) xb = b->w - 1;
+        if (xa < XL(b)) xa = XL(b);
+        if (xb > XR(b)) xb = XR(b);
         if (dy2 < rin2) {
             /* pixels whose centres are within rin: fully covered */
             hi = (long)isqrt(rin2 - dy2);
@@ -140,10 +146,10 @@ void rg_ring(struct RBuf *b, int cx, int cy, int r, int thick, rgb_t c, int a)
     long ro = r + half + FX, ri = r - half - FX;
     long ro2 = ro * ro, ri2 = ri > 0 ? ri * ri : 0;
     int x, y;
-    if (y0 < 0) y0 = 0;
-    if (x0 < 0) x0 = 0;
-    if (y1 >= b->h) y1 = b->h - 1;
-    if (x1 >= b->w) x1 = b->w - 1;
+    if (y0 < YT(b)) y0 = YT(b);
+    if (x0 < XL(b)) x0 = XL(b);
+    if (y1 > YB(b)) y1 = YB(b);
+    if (x1 > XR(b)) x1 = XR(b);
     for (y = y0; y <= y1; y++) {
         long dy = y * FX + FX / 2 - cy;
         for (x = x0; x <= x1; x++) {
@@ -163,10 +169,10 @@ void rg_capsule(struct RBuf *b, int ax, int ay, int bx, int by, int rad, rgb_t c
     long vx = bx - ax, vy = by - ay, len2 = vx * vx + vy * vy;
     int x, y;
     x0 = x0 / FX - 1; x1 = x1 / FX + 1; y0 = y0 / FX - 1; y1 = y1 / FX + 1;
-    if (y0 < 0) y0 = 0;
-    if (x0 < 0) x0 = 0;
-    if (y1 >= b->h) y1 = b->h - 1;
-    if (x1 >= b->w) x1 = b->w - 1;
+    if (y0 < YT(b)) y0 = YT(b);
+    if (x0 < XL(b)) x0 = XL(b);
+    if (y1 > YB(b)) y1 = YB(b);
+    if (x1 > XR(b)) x1 = XR(b);
     for (y = y0; y <= y1; y++) {
         for (x = x0; x <= x1; x++) {
             long px = x * FX + FX / 2 - ax, py = y * FX + FX / 2 - ay, qx, qy;
@@ -193,10 +199,10 @@ void rg_rrect(struct RBuf *b, int x0f, int y0f, int x1f, int y1f, int rad, rgb_t
     int x, y;
     if (hx < 0) hx = 0;
     if (hy < 0) hy = 0;
-    if (y0 < 0) y0 = 0;
-    if (x0 < 0) x0 = 0;
-    if (y1 >= b->h) y1 = b->h - 1;
-    if (x1 >= b->w) x1 = b->w - 1;
+    if (y0 < YT(b)) y0 = YT(b);
+    if (x0 < XL(b)) x0 = XL(b);
+    if (y1 > YB(b)) y1 = YB(b);
+    if (x1 > XR(b)) x1 = XR(b);
     for (y = y0; y <= y1; y++) {
         long qy = y * FX + FX / 2 - cy, lim = -1;
         int ia = 1, ib = 0;
@@ -244,11 +250,11 @@ void rg_poly(struct RBuf *b, const int *pts, int n, rgb_t c, int a)
         if (pts[i * 2 + 1] > maxy) maxy = pts[i * 2 + 1];
     }
     minx = minx / FX - 1; maxx = maxx / FX + 1;
-    if (minx < 0) minx = 0;
-    if (maxx >= b->w) maxx = b->w - 1;
+    if (minx < XL(b)) minx = XL(b);
+    if (maxx > XR(b)) maxx = XR(b);
     if (maxx - minx + 2 > 4096 || n > 96) return;
     for (y = miny / FX - 1; y <= maxy / FX + 1; y++) {
-        if (y < 0 || y >= b->h) continue;
+        if (y < YT(b) || y > YB(b)) continue;
         memset(acc, 0, (maxx - minx + 2) * sizeof(acc[0]));
         for (s = 0; s < 4; s++) {
             int sy = y * FX + s * (FX / 4) + FX / 8, nx = 0, k;

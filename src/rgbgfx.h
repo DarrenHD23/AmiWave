@@ -17,6 +17,7 @@
 struct RBuf {
     uint32_t *px;
     int w, h;          /* stride == w */
+    int cx0, cy0, cx1, cy1;     /* drawing clip, pixels, cx1/cy1 exclusive; cx1 == 0: none */
 };
 
 typedef uint32_t rgb_t;    /* 0x00RRGGBB */
