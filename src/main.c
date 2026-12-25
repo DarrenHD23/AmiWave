@@ -2358,8 +2358,7 @@ static struct NewMenu newmenu[] = {
     {   NM_SUB, (STRPTR)"MHI hardware decoder", 0, CHECKIT, MX(7, 3), (APTR)MI_DEC_MHI },
     {   NM_SUB, (STRPTR)"ZZ9000 card (MP3, FLAC, Ogg)", 0, CHECKIT, MX(7, 4), (APTR)MI_DEC_ZZ9K },
     {   NM_SUB, (STRPTR)"68k + DSP3210 (MP3)",  0, CHECKIT | ONLY_DSP, MX(7, 5), (APTR)MI_DEC_DSP },
-    /* mpega.library: disabled until its crashes on the 68060 are understood */
-    {   NM_SUB, (STRPTR)"mpega.library (disabled)", 0, CHECKIT | NM_ITEMDISABLED, MX(7, 6), (APTR)MI_DEC_MPEGA },
+    {   NM_SUB, (STRPTR)"mpega.library (files)", 0, CHECKIT | ONLY_68K, MX(7, 6), (APTR)MI_DEC_MPEGA },
     {  NM_ITEM, (STRPTR)"MHI driver...",        0, ONLY_68K, 0, (APTR)MI_MHI_DRIVER },
     {  NM_ITEM, (STRPTR)"MHI equaliser",        0, ONLY_68K, 0, 0 },
     {   NM_SUB, (STRPTR)"Flat",                 0, CHECKIT, MX(6, 0), (APTR)(MI_EQ0 + 0) },
@@ -2799,7 +2798,6 @@ static void load_prefs(void)
             app.winstyle = ws ? WS_STANDARD : WS_BORDERLESS;
             app.hq = hq ? 1 : 0;
             if (dec >= 0 && dec < NDECODERS) app.decoder = dec;
-            if (app.decoder == DEC_MPEGA) app.decoder = DEC_68K;      /* disabled for now */
             if (t >= 0 && t < NTHEMES) app.theme = t;
             if (m >= 0 && m < NMODES) app.mode = m;
             if (v >= 0 && v <= 64) app.volume = v;

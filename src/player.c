@@ -1470,7 +1470,9 @@ static int run_mpega(struct Player *pl, int *finished, int *failed)
        streams stay with libmad */
     if (!MPEGABase || pl->src.is_net) { *failed = 2; return PC_NONE; }
     memset(&ctrl, 0, sizeof(ctrl));
-    ctrl.bs_access = NULL;
+    ctrl.bs_access = NULL;                  /* the library's own file reading */
+    ctrl.check_mpeg = 0;
+    ctrl.stream_buffer_size = 32768;        /* as Stephane's MPEGA_demo */
     ctrl.layer_1_2.mono.freq_div = ctrl.layer_1_2.stereo.freq_div = 1;
     ctrl.layer_3.mono.freq_div = ctrl.layer_3.stereo.freq_div = 1;
     ctrl.layer_1_2.mono.quality = ctrl.layer_1_2.stereo.quality = MPEGA_QUALITY_HIGH;
