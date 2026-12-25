@@ -953,6 +953,25 @@ mad_fixed_t III_requantize(unsigned int value, signed int exp)
 # define MASK1BIT(cache, sz)  \
     ((cache) & (1 << ((sz) - 1)))
 
+/* AmiWave: III_huffdecode() reads its bit cache in whole bytes once the
+   first read has lined it up (left == CHAR_BIT): the same as mad_bit_read()
+   then, without the generality */
+static inline
+unsigned long aw_peek(struct mad_bitptr *p, unsigned int len)
+{
+  unsigned char const *b;
+  unsigned long v;
+
+  if (p->left != CHAR_BIT)
+    return mad_bit_read(p, len);
+  b = p->byte;
+  v = *b++;
+  while (len -= CHAR_BIT)
+    v = (v << CHAR_BIT) | *b++;
+  p->byte = b;
+  return v;
+}
+
 /*
  * NAME:	III_huffdecode()
  * DESCRIPTION:	decode Huffman code words of one channel of one granule
@@ -1052,7 +1071,7 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
 	unsigned int bits;
 
 	bits       = ((32 - 1 - 21) + (21 - cachesz)) & ~7;
-	bitcache   = (bitcache << bits) | mad_bit_read(&peek, bits);
+	bitcache   = (bitcache << bits) | aw_peek(&peek, bits);
 	cachesz   += bits;
 	bits_left -= bits;
       }
@@ -1083,7 +1102,7 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
 
 	case 15:
 	  if (cachesz < linbits + 2) {
-	    bitcache   = (bitcache << 16) | mad_bit_read(&peek, 16);
+	    bitcache   = (bitcache << 16) | aw_peek(&peek, 16);
 	    cachesz   += 16;
 	    bits_left -= 16;
 	  }
@@ -1118,7 +1137,7 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
 
 	case 15:
 	  if (cachesz < linbits + 1) {
-	    bitcache   = (bitcache << 16) | mad_bit_read(&peek, 16);
+	    bitcache   = (bitcache << 16) | aw_peek(&peek, 16);
 	    cachesz   += 16;
 	    bits_left -= 16;
 	  }
@@ -1202,7 +1221,7 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
       /* hcod (1..6) */
 
       if (cachesz < 10) {
-	bitcache   = (bitcache << 16) | mad_bit_read(&peek, 16);
+	bitcache   = (bitcache << 16) | aw_peek(&peek, 16);
 	cachesz   += 16;
 	bits_left -= 16;
       }
