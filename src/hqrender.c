@@ -443,8 +443,15 @@ static void cv_do(void *c, const struct Op *o, int bx0, int by0, int bx1, int by
     for (ty = ty0; ty <= ty1;) {
         const unsigned char *seg = tdirty + ty * tl_w + tx0;
         int len = tx1 - tx0 + 1, te = ty, k;
-        if (!memchr(seg, 1, (size_t)len)) { ty++; continue; }
-        while (te + 1 <= ty1 && !memcmp(seg, tdirty + (te + 1) * tl_w + tx0, (size_t)len)) te++;
+        for (k = 0; k < len && !seg[k]; k++) ;
+        if (k == len) { ty++; continue; }       /* nothing changed in this row */
+        while (te + 1 <= ty1) {                 /* rows below with the same pattern */
+            const unsigned char *nx = tdirty + (te + 1) * tl_w + tx0;
+            int q;
+            for (q = 0; q < len && nx[q] == seg[q]; q++) ;
+            if (q < len) break;
+            te++;
+        }
         for (k = 0; k < len; k++) {
             int ke = k;
             if (!seg[k]) continue;
