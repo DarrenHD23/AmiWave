@@ -199,9 +199,11 @@ dist: $(EXE)
 	cd $(DIST) && (lha ao5 ../../AmiWave-$(TARGET).lha AmiWave AmiWave.info >/dev/null 2>&1 || \
 	               lha a ../../AmiWave-$(TARGET).lha AmiWave >/dev/null 2>&1 || true)
 	cd $(DIST) && zip -qr ../../AmiWave-$(TARGET).zip AmiWave AmiWave.info
+	# Aminet: the readme that goes with AmiWave-$(TARGET).lha (tools/mkaminet.py)
+	cp aminet/AmiWave-$(TARGET).readme . 2>/dev/null || true
 
 clean:
-	rm -rf build dist AmiWave-*.lha AmiWave-*.zip
+	rm -rf build dist AmiWave-*.lha AmiWave-*.zip AmiWave-*.readme
 	$(MAKE) -C ppc clean
 
 .PHONY: all ppc dist clean

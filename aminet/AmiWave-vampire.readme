@@ -1,0 +1,55 @@
+Short:        Internet radio and MP3 player (68080)
+Author:       DarrenHD23
+Uploader:     UPLOADER_EMAIL
+Type:         mus/play
+Version:      1.0
+Architecture: m68k-amigaos >= 3.0.0
+Requires:     Apollo Vampire (68080), AHI; TCP/IP for radio
+
+AmiWave is a streaming radio and MP3 player. This archive is
+built for the Apollo Vampire: 68080 code with a 64-bit
+multiply MP3 decoder.
+
+Features
+--------
+- Internet radio: Shoutcast / Icecast MP3 streams over http:// (and
+  https:// where the system has SSL), with the live artist and title from
+  the stream, redirects and .pls / .m3u station files.
+- A station list from the free radio-browser.info directory: top
+  stations, genres and a search; double-click to play, F for favourite.
+- Local MP3 files with a seek bar, and a playlist window.
+- Favourites, kept between runs.
+- A big LED-wall spectrum analyser (three modes) and 18 more visualiser
+  styles, in four colour themes.
+- Smooth true-colour graphics on RTG screens, or classic pens on
+  AGA / ECS.
+- MHI hardware decoders (for example the Z3660 and ZZ9000 drivers).
+- Volume, mute and equaliser presets.
+
+Requirements
+------------
+- AHI with a working sound mode.
+- A TCP/IP stack for radio (Roadshow, AmiTCP, Miami, or the system's
+  own). Local files play without one.
+- A screen with 64 or more colours looks best; RTG is ideal.
+
+Installation
+------------
+Unpack the archive anywhere and double-click AmiWave. It keeps its
+playlist, favourites and settings next to the program.
+
+Controls
+--------
+Space play / pause      B, N  previous / next     F  favourite
+M  next visualiser      T     colour theme        P  playlist window
+R  radio stations       Up/Down, + -  volume      Esc  quit
+Hold the right mouse button over the window for the menus.
+
+Licence
+-------
+GPL-2.0-or-later (it includes libmad). Source and the full manual:
+https://github.com/DarrenHD23/AmiWave
+
+History
+-------
+1.0  First release on Aminet.

@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""
+AmiWave - Aminet readmes, one for each archive (aminet/AmiWave-<build>.readme)
+
+Aminet's rules (wiki.aminet.net): Short:, Uploader:, Type: and
+Architecture: are required; Short: is the first line and at most 40
+characters; lines at most 78 characters, LF only; the readme's base name is
+the archive's, same case; file names at most 30 characters.
+
+Run from the top drawer: python3 tools/mkaminet.py
+"""
+import os, re
+
+AUTHOR = "DarrenHD23"
+UPLOADER = "UPLOADER_EMAIL"            # your e-mail address (Aminet shows it obfuscated)
+VERSION = re.search(r'AW_VERSION\s+"([^"]+)"', open("src/shared.h").read()).group(1)
+TYPE = "mus/play"
+URL = "https://github.com/DarrenHD23/AmiWave"
+
+BUILDS = {
+    "classic": dict(
+        short="Internet radio and MP3 player",
+        arch="m68k-amigaos >= 3.0.0; ppc-warpup",
+        requires="68020+, AHI; TCP/IP stack for radio; AmiSSL 5 for https",
+        intro="for classic Amigas: AmigaOS 3.x on a 68020 to 68060.",
+        extra=[
+            "This archive also has:",
+            "- AmiWave.ppc: MP3 decoding and drawing on a PowerPC card",
+            "  (CyberStorm PPC, Blizzard PPC) under WarpOS.",
+            "- AmiWave.dsp: the spectrum analyser on the AA3000+'s DSP3210.",
+            "- AmiWave.arm: drawing on the ZZ9000's ARM (firmware 3).",
+            "- DSP Monitor and ARM Monitor: load meters for the DSP and the",
+            "  ZZ9000's ARM.",
+            "- MHITest: checks an MHI hardware decoder driver.",
+        ]),
+    "vampire": dict(
+        short="Internet radio and MP3 player (68080)",
+        arch="m68k-amigaos >= 3.0.0",
+        requires="Apollo Vampire (68080), AHI; TCP/IP for radio",
+        intro="built for the Apollo Vampire: 68080 code with a 64-bit\n"
+              "multiply MP3 decoder.",
+        extra=[]),
+    "emu68": dict(
+        short="Internet radio and MP3 player (Emu68)",
+        arch="m68k-amigaos >= 3.0.0",
+        requires="Emu68 (PiStorm etc.), AHI; TCP/IP for radio",
+        intro="built for Emu68 on a Raspberry Pi (PiStorm and others): 68040\n"
+              "code with the 64-bit multiply decoder, which Emu68 translates\n"
+              "into single ARM instructions.",
+        extra=[]),
+    "os4": dict(
+        short="Internet radio and MP3 player",
+        arch="ppc-amigaos >= 4.1.0",
+        requires="AHI; TCP/IP stack for radio; AmiSSL 5 for https",
+        intro="for AmigaOS 4.1, native PowerPC.",
+        extra=[]),
+    "morphos": dict(
+        short="Internet radio and MP3 player",
+        arch="ppc-morphos >= 3.0.0",
+        requires="AHI; TCP/IP for radio; MorphOS 3.20 for https",
+        intro="for MorphOS 3.x, native PowerPC. https:// streams need\n"
+              "MorphOS 3.20 or newer (openssl4.library).",
+        extra=[]),
+    "aros": dict(
+        short="Internet radio and MP3 player",
+        arch="x86_64-aros",
+        requires="AROS x86-64 (ABIv11), AHI; TCP/IP for radio",
+        intro="for AROS x86-64 (ABIv11).",
+        extra=[]),
+}
+
+COMMON = """\
+Features
+--------
+- Internet radio: Shoutcast / Icecast MP3 streams over http:// (and
+  https:// where the system has SSL), with the live artist and title from
+  the stream, redirects and .pls / .m3u station files.
+- A station list from the free radio-browser.info directory: top
+  stations, genres and a search; double-click to play, F for favourite.
+- Local MP3 files with a seek bar, and a playlist window.
+- Favourites, kept between runs.
+- A big LED-wall spectrum analyser (three modes) and 18 more visualiser
+  styles, in four colour themes.
+- Smooth true-colour graphics on RTG screens, or classic pens on
+  AGA / ECS.
+- MHI hardware decoders (for example the Z3660 and ZZ9000 drivers).
+- Volume, mute and equaliser presets.
+
+Requirements
+------------
+- AHI with a working sound mode.
+- A TCP/IP stack for radio (Roadshow, AmiTCP, Miami, or the system's
+  own). Local files play without one.
+- A screen with 64 or more colours looks best; RTG is ideal.
+
+Installation
+------------
+Unpack the archive anywhere and double-click AmiWave. It keeps its
+playlist, favourites and settings next to the program.
+
+Controls
+--------
+Space play / pause      B, N  previous / next     F  favourite
+M  next visualiser      T     colour theme        P  playlist window
+R  radio stations       Up/Down, + -  volume      Esc  quit
+Hold the right mouse button over the window for the menus.
+
+Licence
+-------
+GPL-2.0-or-later (it includes libmad). Source and the full manual:
+""" + URL + """
+
+History
+-------
+""" + VERSION + """  First release on Aminet.
+"""
+
+
+def readme(name, b):
+    lines = [
+        "Short:        " + b["short"],
+        "Author:       " + AUTHOR,
+        "Uploader:     " + UPLOADER,
+        "Type:         " + TYPE,
+        "Version:      " + VERSION,
+        "Architecture: " + b["arch"],
+        "Requires:     " + b["requires"],
+        "",
+        "AmiWave is a streaming radio and MP3 player. This archive is " ,
+    ]
+    text = "\n".join(lines).rstrip() + "\n" + b["intro"] + "\n\n"
+    if b["extra"]:
+        text += "\n".join(b["extra"]) + "\n\n"
+    text += COMMON
+    # Aminet's rules
+    assert len(b["short"]) <= 40, b["short"]
+    for ln in text.split("\n"):
+        assert len(ln) <= 78, (name, ln)
+    assert len(name) <= 30
+    return text
+
+
+os.makedirs("aminet", exist_ok=True)
+for t, b in BUILDS.items():
+    name = "AmiWave-%s.readme" % t
+    with open(os.path.join("aminet", name), "w", newline="\n") as f:
+        f.write(readme(name, b))
+    print(name)

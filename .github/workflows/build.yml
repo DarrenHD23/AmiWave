@@ -204,7 +204,7 @@ jobs:
           ls -la
           gh release delete latest-build --cleanup-tag -y -R "$GITHUB_REPOSITORY" || true
           sleep 3
-          gh release create latest-build AmiWave-*.lha AmiWave-*.zip -R "$GITHUB_REPOSITORY" \
+          gh release create latest-build AmiWave-*.lha AmiWave-*.zip AmiWave-*.readme -R "$GITHUB_REPOSITORY" \
             --prerelease --target "$GITHUB_SHA" --title "AmiWave latest build" \
             --notes "Automatic build of ${GITHUB_SHA::7}.
 
@@ -234,3 +234,4 @@ jobs:
           files: |
             AmiWave-*.lha
             AmiWave-*.zip
+            AmiWave-*.readme
