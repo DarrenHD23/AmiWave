@@ -1452,7 +1452,7 @@ static ULONG mpega_bs(register struct Hook *h __asm("a0"), register APTR obj __a
     (void)obj;
     switch (a->func) {
     case MPEGA_BSFUNC_OPEN:
-        a->data.open.stream_size = pl->src.is_net ? 0 : (LONG)pl->src.size;
+        a->data.open.stream_size = pl->src.is_net ? 0 : pl->src.audio_end;
         return 1;                               /* the "handle" */
     case MPEGA_BSFUNC_READ:
         /* blocks until there is data (commands are seen between frames) */
