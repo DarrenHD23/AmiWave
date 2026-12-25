@@ -23,6 +23,7 @@ enum {
     DEC_MHI,                    /* an MHI hardware decoder (mhi_driver)  */
     DEC_ZZ9K,                   /* the ZZ9000's ARM (MP3, FLAC, Ogg)     */
     DEC_DSP,                    /* 68k + the AA3000+'s DSP3210 (MP3)     */
+    DEC_MPEGA,                  /* mpega.library (68k assembly, MP1/2/3) */
     NDECODERS
 };
 

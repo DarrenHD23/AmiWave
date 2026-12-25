@@ -1379,6 +1379,181 @@ static int dsp_output(struct Player *pl, int wait)
     return 1;
 }
 
+/* ---- mpega.library: Stephane Tavenard's MPEG audio decoder (68k) ------- */
+#ifdef __mc68000__
+#include <utility/hooks.h>
+
+typedef struct MPEGA_ACCESS {
+    LONG func;
+    union {
+        struct { char *stream_name; LONG buffer_size; LONG stream_size; } open;
+        struct { void *buffer; LONG num_bytes; } read;
+        struct { LONG abs_byte_seek_pos; } seek;
+    } data;
+} MPEGA_ACCESS;
+typedef struct { WORD freq_div, quality; LONG freq_max; } MPEGA_OUTPUT;
+typedef struct { WORD force_mono; MPEGA_OUTPUT mono, stereo; } MPEGA_LAYER;
+typedef struct {
+    struct Hook *bs_access;
+    MPEGA_LAYER layer_1_2, layer_3;
+    WORD check_mpeg;
+    LONG stream_buffer_size;
+} MPEGA_CTRL;
+typedef struct {
+    WORD norm, layer, mode, bitrate;
+    LONG frequency;
+    WORD channels;
+    ULONG ms_duration;
+    WORD private_bit, copyright, original, dec_channels, dec_quality;
+    LONG dec_frequency;
+    void *handle;
+} MPEGA_STREAM;
+#define MPEGA_BSFUNC_OPEN  0
+#define MPEGA_BSFUNC_CLOSE 1
+#define MPEGA_BSFUNC_READ  2
+#define MPEGA_BSFUNC_SEEK  3
+#define MPEGA_QUALITY_HIGH 2
+#define MPEGA_ERR_EOF      (-1)
+#define MPEGA_ERR_BADFRAME (-2)
+
+static struct Library *MPEGABase;
+
+static MPEGA_STREAM *MPEGA_open(char *name, MPEGA_CTRL *ctrl)
+{
+    register MPEGA_STREAM *d0 __asm("d0");
+    register struct Library *a6 __asm("a6") = MPEGABase;
+    register char *a0 __asm("a0") = name;
+    register MPEGA_CTRL *a1 __asm("a1") = ctrl;
+    __asm volatile ("jsr a6@(-30:W)" : "=r"(d0), "+r"(a0), "+r"(a1) : "r"(a6) : "d1", "cc", "memory");
+    return d0;
+}
+static void MPEGA_close(MPEGA_STREAM *m)
+{
+    register struct Library *a6 __asm("a6") = MPEGABase;
+    register MPEGA_STREAM *a0 __asm("a0") = m;
+    __asm volatile ("jsr a6@(-36:W)" : "+r"(a0) : "r"(a6) : "d0", "d1", "a1", "cc", "memory");
+}
+static LONG MPEGA_decode_frame(MPEGA_STREAM *m, WORD *pcm[2])
+{
+    register LONG d0 __asm("d0");
+    register struct Library *a6 __asm("a6") = MPEGABase;
+    register MPEGA_STREAM *a0 __asm("a0") = m;
+    register WORD **a1 __asm("a1") = pcm;
+    __asm volatile ("jsr a6@(-42:W)" : "=r"(d0), "+r"(a0), "+r"(a1) : "r"(a6) : "d1", "cc", "memory");
+    return d0;
+}
+
+/* the bitstream comes from AmiWave's own source (files, http, https) */
+static ULONG mpega_bs(register struct Hook *h __asm("a0"), register APTR obj __asm("a2"),
+                      register MPEGA_ACCESS *a __asm("a1"))
+{
+    struct Player *pl = (struct Player *)h->h_Data;
+    LONG n, got = 0;
+    (void)obj;
+    switch (a->func) {
+    case MPEGA_BSFUNC_OPEN:
+        a->data.open.stream_size = pl->src.is_net ? 0 : (LONG)pl->src.size;
+        return 1;                               /* the "handle" */
+    case MPEGA_BSFUNC_READ:
+        /* blocks until there is data (commands are seen between frames) */
+        while (got < a->data.read.num_bytes) {
+            n = src_read(&pl->src, (UBYTE *)a->data.read.buffer + got, a->data.read.num_bytes - got, 0);
+            if (n <= 0) break;
+            got += n;
+        }
+        return (ULONG)got;
+    case MPEGA_BSFUNC_SEEK:
+        if (pl->src.is_net || !pl->src.seekable) return (ULONG)-1;
+        return src_seek_to(&pl->src, a->data.seek.abs_byte_seek_pos) == 0 ? 0 : (ULONG)-1;
+    default:
+        return 0;
+    }
+}
+
+/* 0 played, failed = 1 error, failed = 2 mpega couldn't take it (the 68k plays it) */
+static int run_mpega(struct Player *pl, int *finished, int *failed)
+{
+    static WORD pcm0[1152], pcm1[1152];
+    struct PlayerShared *ps = pl->ps;
+    struct Hook hook;
+    MPEGA_CTRL ctrl;
+    MPEGA_STREAM *ms;
+    WORD *pcm[2];
+    ULONG t_a, t_b, t_win = pl_eclock(), acc = 0;
+    int result = PC_NONE, started = 0, c, bad = 0;
+    LONG n, i;
+
+    *finished = *failed = 0;
+    if (!MPEGABase) MPEGABase = OpenLibrary((STRPTR)"mpega.library", 2);
+    if (!MPEGABase) { *failed = 2; return PC_NONE; }
+    memset(&hook, 0, sizeof(hook));
+    hook.h_Entry = (ULONG (*)())mpega_bs;
+    hook.h_Data = pl;
+    memset(&ctrl, 0, sizeof(ctrl));
+    ctrl.bs_access = &hook;
+    ctrl.layer_1_2.mono.freq_div = ctrl.layer_1_2.stereo.freq_div = 1;
+    ctrl.layer_3.mono.freq_div = ctrl.layer_3.stereo.freq_div = 1;
+    ctrl.layer_1_2.mono.quality = ctrl.layer_1_2.stereo.quality = MPEGA_QUALITY_HIGH;
+    ctrl.layer_3.mono.quality = ctrl.layer_3.stereo.quality = MPEGA_QUALITY_HIGH;
+    ctrl.layer_1_2.mono.freq_max = ctrl.layer_1_2.stereo.freq_max = 48000;
+    ctrl.layer_3.mono.freq_max = ctrl.layer_3.stereo.freq_max = 48000;
+reopen:
+    ms = MPEGA_open((char *)pl->url, &ctrl);
+    if (!ms) { if (!started) { *failed = 2; return PC_NONE; } set_state(pl, PS_ERROR, "mpega.library lost the stream"); *failed = 1; return PC_NONE; }
+    ObtainSemaphore(&ps->lock);
+    aw_strlcpy(ps->decoder, "mpega", sizeof(ps->decoder));
+    ReleaseSemaphore(&ps->lock);
+    pcm[0] = pcm0; pcm[1] = pcm1;
+
+    for (;;) {
+        if (SetSignal(0, 0) & CMD_SIGS) {
+            c = take_cmd(pl);
+            if (c == PC_PAUSE && pl->src.is_net) c = PC_STOP;
+            c = handle_cmd_playing(pl, c);
+            if (c == PC_SEEK) {
+                if (do_seek(pl)) { MPEGA_close(ms); goto reopen; }
+                c = 0;
+            }
+            if (c) { result = (c == PC_STOP) ? PC_NONE : c; break; }
+        }
+        t_a = pl_eclock();
+        n = MPEGA_decode_frame(ms, pcm);
+        t_b = pl_eclock();
+        acc += t_b - t_a;
+        update_info(pl);
+        if (t_b - t_win > pl_eclock_hz) {
+            ps->dec_pct = (UBYTE)((unsigned long long)acc * 100 / (t_b - t_win));
+            ps->synth_pct = 0;
+            acc = 0;
+            t_win = t_b;
+        }
+        if (n == MPEGA_ERR_BADFRAME) { if (++bad > 200) break; continue; }
+        if (n < 0) { if (n == MPEGA_ERR_EOF) *finished = 1; break; }
+        bad = 0;
+        if (n == 0) continue;
+        if (!started || (ULONG)ms->dec_frequency != pl->rate) {
+            if (pl->fill) ahi_send(pl);
+            pl->rate = ms->dec_frequency;
+            ObtainSemaphore(&ps->lock);
+            ps->samplerate = pl->rate;
+            if (!pl->src.bitrate) ps->bitrate = ms->bitrate;
+            ReleaseSemaphore(&ps->lock);
+            if (!started) set_state(pl, PS_PLAYING, NULL);
+            started = 1;
+        }
+        for (i = 0; i < n; i++) {
+            WORD *o = pl->buf[pl->cur] + pl->fill * 2;
+            o[0] = pcm0[i];
+            o[1] = ms->dec_channels == 2 ? pcm1[i] : pcm0[i];
+            if (++pl->fill == AUDIO_FRAMES) ahi_send(pl);
+        }
+    }
+    MPEGA_close(ms);
+    if (!started && !*finished && result == PC_NONE) *failed = 2;
+    return result;
+}
+#endif
+
 /* Plays pl->url. Returns the next command (PC_NONE when the track ended
    or failed, PC_PLAY / PC_QUIT if one arrived). */
 static int play(struct Player *pl)
@@ -1515,6 +1690,25 @@ static int play(struct Player *pl)
         update_info(pl);
     }
 
+#ifdef __mc68000__
+    if (ps->decoder_pref == DEC_MPEGA) {
+        int failed = 0;
+        result = run_mpega(pl, &finished, &failed);
+        if (failed == 1) { ahi_stop(pl); src_close(&pl->src); return result; }
+        if (failed != 2) goto finish;
+        /* mpega.library is missing or refused the stream: libmad plays it from the start */
+        src_close(&pl->src);
+        if (src_open(&pl->src, pl->url, CMD_SIGS) != 0) {
+            set_state(pl, PS_ERROR, pl->src.error);
+            src_close(&pl->src);
+            return PC_NONE;
+        }
+        update_info(pl);
+        ObtainSemaphore(&ps->lock);
+        aw_strlcpy(ps->message, MPEGABase ? "mpega.library refused the stream" : "mpega.library not found", AW_STR);
+        ReleaseSemaphore(&ps->lock);
+    }
+#endif
     if (want_ppc(pl)) {
         int failed = 0;
         ObtainSemaphore(&ps->lock);

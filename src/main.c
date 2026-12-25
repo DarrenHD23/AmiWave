@@ -1038,6 +1038,8 @@ static void build_texts(const char **title, const char **artist, char *status)
             if (strcmp(disp_decoder, "DSP decoding") == 0) strcat(status, "  DSP decoding");
             if (strcmp(disp_decoder, AW_CPU) == 0 && app.ps.synth_pct + app.ps.dec_pct)
                 sprintf(status + strlen(status), "  68k decode %d%% synth %d%%", app.ps.dec_pct, app.ps.synth_pct);
+            if (strcmp(disp_decoder, "mpega") == 0 && app.ps.dec_pct)
+                sprintf(status + strlen(status), "  mpega decode %d%%", app.ps.dec_pct);
             if (strcmp(disp_decoder, "68k+DSP") == 0 && app.ps.dec_pct) {
                 sprintf(status + strlen(status), "  68k decode %d%%", app.ps.dec_pct);
                 if (dsp_busy_pct >= 0) sprintf(status + strlen(status), ", DSP synth %d%%", dsp_busy_pct);
@@ -2316,7 +2318,7 @@ static void set_mode(int m)
 enum {
     MI_ABOUT = 1, MI_PLAYLIST, MI_RADIO, MI_ADDFILES, MI_QUIT,
     MI_PLAYPAUSE, MI_STOP, MI_NEXT, MI_PREV, MI_FAV, MI_VOLUP, MI_VOLDOWN,
-    MI_DEC_AUTO, MI_DEC_68K, MI_DEC_PPC, MI_DEC_MHI, MI_DEC_ZZ9K, MI_DEC_DSP, MI_MHI_DRIVER,
+    MI_DEC_AUTO, MI_DEC_68K, MI_DEC_PPC, MI_DEC_MHI, MI_DEC_ZZ9K, MI_DEC_DSP, MI_DEC_MPEGA, MI_MHI_DRIVER,
     MI_DSPVIS,
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
@@ -2350,12 +2352,13 @@ static struct NewMenu newmenu[] = {
 
     { NM_TITLE, (STRPTR)"Settings",             0, 0, 0, 0 },
     {  NM_ITEM, (STRPTR)"MP3 decoder",          0, ONLY_68K, 0, 0 },
-    {   NM_SUB, (STRPTR)"Auto",                 0, CHECKIT, MX(6, 0), (APTR)MI_DEC_AUTO },
-    {   NM_SUB, (STRPTR)"68k",                  0, CHECKIT, MX(6, 1), (APTR)MI_DEC_68K },
-    {   NM_SUB, (STRPTR)"PowerPC (WarpOS)",     0, CHECKIT | ONLY_PPC, MX(6, 2), (APTR)MI_DEC_PPC },
-    {   NM_SUB, (STRPTR)"MHI hardware decoder", 0, CHECKIT, MX(6, 3), (APTR)MI_DEC_MHI },
-    {   NM_SUB, (STRPTR)"ZZ9000 card (MP3, FLAC, Ogg)", 0, CHECKIT, MX(6, 4), (APTR)MI_DEC_ZZ9K },
-    {   NM_SUB, (STRPTR)"68k + DSP3210 (MP3)",  0, CHECKIT | ONLY_DSP, MX(6, 5), (APTR)MI_DEC_DSP },
+    {   NM_SUB, (STRPTR)"Auto",                 0, CHECKIT, MX(7, 0), (APTR)MI_DEC_AUTO },
+    {   NM_SUB, (STRPTR)"68k",                  0, CHECKIT, MX(7, 1), (APTR)MI_DEC_68K },
+    {   NM_SUB, (STRPTR)"PowerPC (WarpOS)",     0, CHECKIT | ONLY_PPC, MX(7, 2), (APTR)MI_DEC_PPC },
+    {   NM_SUB, (STRPTR)"MHI hardware decoder", 0, CHECKIT, MX(7, 3), (APTR)MI_DEC_MHI },
+    {   NM_SUB, (STRPTR)"ZZ9000 card (MP3, FLAC, Ogg)", 0, CHECKIT, MX(7, 4), (APTR)MI_DEC_ZZ9K },
+    {   NM_SUB, (STRPTR)"68k + DSP3210 (MP3)",  0, CHECKIT | ONLY_DSP, MX(7, 5), (APTR)MI_DEC_DSP },
+    {   NM_SUB, (STRPTR)"mpega.library",        0, CHECKIT | ONLY_68K, MX(7, 6), (APTR)MI_DEC_MPEGA },
     {  NM_ITEM, (STRPTR)"MHI driver...",        0, ONLY_68K, 0, (APTR)MI_MHI_DRIVER },
     {  NM_ITEM, (STRPTR)"MHI equaliser",        0, ONLY_68K, 0, 0 },
     {   NM_SUB, (STRPTR)"Flat",                 0, CHECKIT, MX(6, 0), (APTR)(MI_EQ0 + 0) },
@@ -2540,6 +2543,7 @@ static void menu_pick(UWORD code)
         case MI_DEC_PPC:    set_decoder(DEC_PPC); break;
         case MI_DEC_ZZ9K:   set_decoder(DEC_ZZ9K); break;
         case MI_DEC_DSP:    set_decoder(DEC_DSP); break;
+        case MI_DEC_MPEGA:  set_decoder(DEC_MPEGA); break;
         case MI_DEC_MHI:
             if (!app.ps.mhi_driver[0]) choose_mhi_driver();
             set_decoder(app.ps.mhi_driver[0] ? DEC_MHI : app.decoder);
