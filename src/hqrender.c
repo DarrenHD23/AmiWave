@@ -392,6 +392,7 @@ static void cv_do(void *c, const struct Op *o, int bx0, int by0, int bx1, int by
     if (cv_pass == 1) {
         uint32_t base = mix(mix(mix(0x9e3779b9UL, (uint32_t)o->kind), o->col), (uint32_t)o->a);
         long e0 = 0, e1 = 0, f0 = 0, f1 = 0, rin2 = 0;
+        int convex = 0;
         if (o->kind == OP_RRECT) {
             /* the inner edges, as rg_rrect works them out */
             long cx = (o->x0 + o->x1) / 2, cy = (o->y0 + o->y1) / 2;
@@ -405,8 +406,16 @@ static void cv_do(void *c, const struct Op *o, int bx0, int by0, int bx1, int by
             rin2 = rin * rin;
             base = mix(mix(mix(base, (uint32_t)o->x0), (uint32_t)o->y0), (uint32_t)o->r);
         } else if (o->kind == OP_POLY) {
-            int i;
+            int i, pos = 0, neg = 0;
             for (i = 0; i < o->n * 2; i++) base = mix(base, (uint32_t)o->pts[i]);
+            /* convex? then tiles wholly inside it are plain colour */
+            for (i = 0; i < o->n; i++) {
+                const int *p0 = o->pts + i * 2, *p1 = o->pts + ((i + 1) % o->n) * 2, *p2 = o->pts + ((i + 2) % o->n) * 2;
+                long cr = (long)(p1[0] - p0[0]) * (p2[1] - p1[1]) - (long)(p1[1] - p0[1]) * (p2[0] - p1[0]);
+                if (cr > 0) pos = 1;
+                if (cr < 0) neg = 1;
+            }
+            convex = pos ^ neg ? (pos ? 1 : -1) : 0;
         } else {
             const char *q;
             base = mix(mix(mix(mix(mix(base, (uint32_t)o->x0), (uint32_t)o->y0), (uint32_t)o->x1), (uint32_t)o->y1), (uint32_t)(o->r * 977 + o->t));
@@ -432,6 +441,21 @@ static void cv_do(void *c, const struct Op *o, int bx0, int by0, int bx1, int by
                     long ay = py0 * FX + FX / 2 - o->y0, byy = (py1 - 1) * FX + FX / 2 - o->y0;
                     long mx = ax * ax > bxx * bxx ? ax * ax : bxx * bxx, my = ay * ay > byy * byy ? ay * ay : byy * byy;
                     if (mx + my < rin2) h = mix(base, 0x51ed270bUL) ^ o->col;
+                } else if (o->kind == OP_POLY && convex) {
+                    /* the tile and a pixel around it inside every edge */
+                    long cxs[4], cys[4];
+                    int i, c, in = 1;
+                    cxs[0] = cxs[3] = px0 * FX - FX; cxs[1] = cxs[2] = px1 * FX + FX;
+                    cys[0] = cys[1] = py0 * FX - FX; cys[2] = cys[3] = py1 * FX + FX;
+                    for (i = 0; i < o->n && in; i++) {
+                        const int *p0 = o->pts + i * 2, *p1 = o->pts + ((i + 1) % o->n) * 2;
+                        if (p0[0] == p1[0] && p0[1] == p1[1]) continue;
+                        for (c = 0; c < 4; c++) {
+                            long cr = (long)(p1[0] - p0[0]) * (cys[c] - p0[1]) - (long)(p1[1] - p0[1]) * (cxs[c] - p0[0]);
+                            if (cr * convex <= 0) { in = 0; break; }
+                        }
+                    }
+                    if (in) h = mix(mix(mix(0x9e3779b9UL, 0x2545f491UL), o->col), (uint32_t)o->a);
                 }
                 th_cur[ty * tl_w + tx] = mix(th_cur[ty * tl_w + tx], h);
             }
