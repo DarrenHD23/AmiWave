@@ -362,20 +362,48 @@ mad_fixed_t const root_table[7] = {
  * cs[i] =    1 / sqrt(1 + c[i]^2)
  * ca[i] = c[i] / sqrt(1 + c[i]^2)
  */
+/* AmiWave: with FPM_DEFAULT every multiply rounds its second factor to
+   16 bits; for the tables below (and their users) that is done once, here */
+# if defined(FPM_DEFAULT) && defined(OPT_SPEED)
+#  define MAD_FT(v)          ((mad_fixed_t) ((v) >> 16))
+#  define mad_f_mulk(x, k)   (((x) >> 12) * (k))
+#  define mad_f_mulkn(x, k)  (((-(x)) >> 12) * (k))
+# elif defined(FPM_DEFAULT)
+#  define MAD_FT(v)          ((mad_fixed_t) (((v) + (1L << 15)) >> 16))
+#  define mad_f_mulk(x, k)   ((((x) + (1L << 11)) >> 12) * (k))
+#  define mad_f_mulkn(x, k)  ((((1L << 11) - (x)) >> 12) * (k))
+# else
+#  define MAD_FT(v)          (v)
+#  define mad_f_mulk(x, k)   mad_f_mul((x), (k))
+#  define mad_f_mulkn(x, k)  mad_f_mul(-(x), (k))
+# endif
+# if defined(FPM_DEFAULT)
+#  define MAD_HALF(x)        ((x) >> 1)     /* not /2: 1 op, and as accurate */
+# else
+#  define MAD_HALF(x)        ((x) / 2)
+# endif
+# if defined(FPM_DEFAULT)
+#  define MAD_F_ML0K(hi, lo, x, k)  ((lo)  = mad_f_mulk((x), (k)))
+#  define MAD_F_MLAK(hi, lo, x, k)  ((lo) += mad_f_mulk((x), (k)))
+# else
+#  define MAD_F_ML0K MAD_F_ML0
+#  define MAD_F_MLAK MAD_F_MLA
+# endif
+
 static
 mad_fixed_t const cs[8] = {
-  +MAD_F(0x0db84a81) /* +0.857492926 */, +MAD_F(0x0e1b9d7f) /* +0.881741997 */,
-  +MAD_F(0x0f31adcf) /* +0.949628649 */, +MAD_F(0x0fbba815) /* +0.983314592 */,
-  +MAD_F(0x0feda417) /* +0.995517816 */, +MAD_F(0x0ffc8fc8) /* +0.999160558 */,
-  +MAD_F(0x0fff964c) /* +0.999899195 */, +MAD_F(0x0ffff8d3) /* +0.999993155 */
+  MAD_FT(+MAD_F(0x0db84a81)) /* +0.857492926 */, MAD_FT(+MAD_F(0x0e1b9d7f)) /* +0.881741997 */,
+  MAD_FT(+MAD_F(0x0f31adcf)) /* +0.949628649 */, MAD_FT(+MAD_F(0x0fbba815)) /* +0.983314592 */,
+  MAD_FT(+MAD_F(0x0feda417)) /* +0.995517816 */, MAD_FT(+MAD_F(0x0ffc8fc8)) /* +0.999160558 */,
+  MAD_FT(+MAD_F(0x0fff964c)) /* +0.999899195 */, MAD_FT(+MAD_F(0x0ffff8d3)) /* +0.999993155 */
 };
 
 static
 mad_fixed_t const ca[8] = {
-  -MAD_F(0x083b5fe7) /* -0.514495755 */, -MAD_F(0x078c36d2) /* -0.471731969 */,
-  -MAD_F(0x05039814) /* -0.313377454 */, -MAD_F(0x02e91dd1) /* -0.181913200 */,
-  -MAD_F(0x0183603a) /* -0.094574193 */, -MAD_F(0x00a7cb87) /* -0.040965583 */,
-  -MAD_F(0x003a2847) /* -0.014198569 */, -MAD_F(0x000f27b4) /* -0.003699975 */
+  MAD_FT(-MAD_F(0x083b5fe7)) /* -0.514495755 */, MAD_FT(-MAD_F(0x078c36d2)) /* -0.471731969 */,
+  MAD_FT(-MAD_F(0x05039814)) /* -0.313377454 */, MAD_FT(-MAD_F(0x02e91dd1)) /* -0.181913200 */,
+  MAD_FT(-MAD_F(0x0183603a)) /* -0.094574193 */, MAD_FT(-MAD_F(0x00a7cb87)) /* -0.040965583 */,
+  MAD_FT(-MAD_F(0x003a2847)) /* -0.014198569 */, MAD_FT(-MAD_F(0x000f27b4)) /* -0.003699975 */
 };
 
 /*
@@ -399,26 +427,26 @@ mad_fixed_t const imdct_s[6][6] = {
  */
 static
 mad_fixed_t const window_l[36] = {
-  MAD_F(0x00b2aa3e) /* 0.043619387 */, MAD_F(0x0216a2a2) /* 0.130526192 */,
-  MAD_F(0x03768962) /* 0.216439614 */, MAD_F(0x04cfb0e2) /* 0.300705800 */,
-  MAD_F(0x061f78aa) /* 0.382683432 */, MAD_F(0x07635284) /* 0.461748613 */,
-  MAD_F(0x0898c779) /* 0.537299608 */, MAD_F(0x09bd7ca0) /* 0.608761429 */,
-  MAD_F(0x0acf37ad) /* 0.675590208 */, MAD_F(0x0bcbe352) /* 0.737277337 */,
-  MAD_F(0x0cb19346) /* 0.793353340 */, MAD_F(0x0d7e8807) /* 0.843391446 */,
+  MAD_FT(MAD_F(0x00b2aa3e)) /* 0.043619387 */, MAD_FT(MAD_F(0x0216a2a2)) /* 0.130526192 */,
+  MAD_FT(MAD_F(0x03768962)) /* 0.216439614 */, MAD_FT(MAD_F(0x04cfb0e2)) /* 0.300705800 */,
+  MAD_FT(MAD_F(0x061f78aa)) /* 0.382683432 */, MAD_FT(MAD_F(0x07635284)) /* 0.461748613 */,
+  MAD_FT(MAD_F(0x0898c779)) /* 0.537299608 */, MAD_FT(MAD_F(0x09bd7ca0)) /* 0.608761429 */,
+  MAD_FT(MAD_F(0x0acf37ad)) /* 0.675590208 */, MAD_FT(MAD_F(0x0bcbe352)) /* 0.737277337 */,
+  MAD_FT(MAD_F(0x0cb19346)) /* 0.793353340 */, MAD_FT(MAD_F(0x0d7e8807)) /* 0.843391446 */,
 
-  MAD_F(0x0e313245) /* 0.887010833 */, MAD_F(0x0ec835e8) /* 0.923879533 */,
-  MAD_F(0x0f426cb5) /* 0.953716951 */, MAD_F(0x0f9ee890) /* 0.976296007 */,
-  MAD_F(0x0fdcf549) /* 0.991444861 */, MAD_F(0x0ffc19fd) /* 0.999048222 */,
-  MAD_F(0x0ffc19fd) /* 0.999048222 */, MAD_F(0x0fdcf549) /* 0.991444861 */,
-  MAD_F(0x0f9ee890) /* 0.976296007 */, MAD_F(0x0f426cb5) /* 0.953716951 */,
-  MAD_F(0x0ec835e8) /* 0.923879533 */, MAD_F(0x0e313245) /* 0.887010833 */,
+  MAD_FT(MAD_F(0x0e313245)) /* 0.887010833 */, MAD_FT(MAD_F(0x0ec835e8)) /* 0.923879533 */,
+  MAD_FT(MAD_F(0x0f426cb5)) /* 0.953716951 */, MAD_FT(MAD_F(0x0f9ee890)) /* 0.976296007 */,
+  MAD_FT(MAD_F(0x0fdcf549)) /* 0.991444861 */, MAD_FT(MAD_F(0x0ffc19fd)) /* 0.999048222 */,
+  MAD_FT(MAD_F(0x0ffc19fd)) /* 0.999048222 */, MAD_FT(MAD_F(0x0fdcf549)) /* 0.991444861 */,
+  MAD_FT(MAD_F(0x0f9ee890)) /* 0.976296007 */, MAD_FT(MAD_F(0x0f426cb5)) /* 0.953716951 */,
+  MAD_FT(MAD_F(0x0ec835e8)) /* 0.923879533 */, MAD_FT(MAD_F(0x0e313245)) /* 0.887010833 */,
 
-  MAD_F(0x0d7e8807) /* 0.843391446 */, MAD_F(0x0cb19346) /* 0.793353340 */,
-  MAD_F(0x0bcbe352) /* 0.737277337 */, MAD_F(0x0acf37ad) /* 0.675590208 */,
-  MAD_F(0x09bd7ca0) /* 0.608761429 */, MAD_F(0x0898c779) /* 0.537299608 */,
-  MAD_F(0x07635284) /* 0.461748613 */, MAD_F(0x061f78aa) /* 0.382683432 */,
-  MAD_F(0x04cfb0e2) /* 0.300705800 */, MAD_F(0x03768962) /* 0.216439614 */,
-  MAD_F(0x0216a2a2) /* 0.130526192 */, MAD_F(0x00b2aa3e) /* 0.043619387 */,
+  MAD_FT(MAD_F(0x0d7e8807)) /* 0.843391446 */, MAD_FT(MAD_F(0x0cb19346)) /* 0.793353340 */,
+  MAD_FT(MAD_F(0x0bcbe352)) /* 0.737277337 */, MAD_FT(MAD_F(0x0acf37ad)) /* 0.675590208 */,
+  MAD_FT(MAD_F(0x09bd7ca0)) /* 0.608761429 */, MAD_FT(MAD_F(0x0898c779)) /* 0.537299608 */,
+  MAD_FT(MAD_F(0x07635284)) /* 0.461748613 */, MAD_FT(MAD_F(0x061f78aa)) /* 0.382683432 */,
+  MAD_FT(MAD_F(0x04cfb0e2)) /* 0.300705800 */, MAD_FT(MAD_F(0x03768962)) /* 0.216439614 */,
+  MAD_FT(MAD_F(0x0216a2a2)) /* 0.130526192 */, MAD_FT(MAD_F(0x00b2aa3e)) /* 0.043619387 */,
 };
 # endif  /* ASO_IMDCT */
 
@@ -430,12 +458,12 @@ mad_fixed_t const window_l[36] = {
  */
 static
 mad_fixed_t const window_s[12] = {
-  MAD_F(0x0216a2a2) /* 0.130526192 */, MAD_F(0x061f78aa) /* 0.382683432 */,
-  MAD_F(0x09bd7ca0) /* 0.608761429 */, MAD_F(0x0cb19346) /* 0.793353340 */,
-  MAD_F(0x0ec835e8) /* 0.923879533 */, MAD_F(0x0fdcf549) /* 0.991444861 */,
-  MAD_F(0x0fdcf549) /* 0.991444861 */, MAD_F(0x0ec835e8) /* 0.923879533 */,
-  MAD_F(0x0cb19346) /* 0.793353340 */, MAD_F(0x09bd7ca0) /* 0.608761429 */,
-  MAD_F(0x061f78aa) /* 0.382683432 */, MAD_F(0x0216a2a2) /* 0.130526192 */,
+  MAD_FT(MAD_F(0x0216a2a2)) /* 0.130526192 */, MAD_FT(MAD_F(0x061f78aa)) /* 0.382683432 */,
+  MAD_FT(MAD_F(0x09bd7ca0)) /* 0.608761429 */, MAD_FT(MAD_F(0x0cb19346)) /* 0.793353340 */,
+  MAD_FT(MAD_F(0x0ec835e8)) /* 0.923879533 */, MAD_FT(MAD_F(0x0fdcf549)) /* 0.991444861 */,
+  MAD_FT(MAD_F(0x0fdcf549)) /* 0.991444861 */, MAD_FT(MAD_F(0x0ec835e8)) /* 0.923879533 */,
+  MAD_FT(MAD_F(0x0cb19346)) /* 0.793353340 */, MAD_FT(MAD_F(0x09bd7ca0)) /* 0.608761429 */,
+  MAD_FT(MAD_F(0x061f78aa)) /* 0.382683432 */, MAD_FT(MAD_F(0x0216a2a2)) /* 0.130526192 */,
 };
 
 /*
@@ -933,7 +961,8 @@ static
 enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
 			      struct channel *channel,
 			      unsigned char const *sfbwidth,
-			      unsigned int part2_length)
+			      unsigned int part2_length,
+			      unsigned int *nzp)
 {
   signed int exponents[39], exp;
   signed int const *expptr;
@@ -1259,6 +1288,9 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
     fprintf(stderr, "%d stuffing bits\n", cachesz + bits_left);
 # endif
 
+  /* AmiWave: the lines past here are all 0 */
+  *nzp = xrptr - xr;
+
   /* rzero */
   while (xrptr < &xr[576]) {
     xrptr[0] = 0;
@@ -1328,7 +1360,8 @@ static
 enum mad_error III_stereo(mad_fixed_t xr[2][576],
 			  struct granule const *granule,
 			  struct mad_header *header,
-			  unsigned char const *sfbwidth)
+			  unsigned char const *sfbwidth,
+			  unsigned int nzlines)
 {
   short modes[39];
   unsigned int sfbi, l, n, i;
@@ -1512,7 +1545,8 @@ enum mad_error III_stereo(mad_fixed_t xr[2][576],
 
     invsqrt2 = root_table[3 + -2];
 
-    for (sfbi = l = 0; l < 576; ++sfbi, l += n) {
+    /* AmiWave: past nzlines both channels are 0, and stay so */
+    for (sfbi = l = 0; l < nzlines; ++sfbi, l += n) {
       n = sfbwidth[sfbi];
 
       if (modes[sfbi] != MS_STEREO)
@@ -1556,13 +1590,13 @@ void III_aliasreduce(mad_fixed_t xr[576], int lines)
 # if defined(ASO_ZEROCHECK)
       if (a | b) {
 # endif
-	MAD_F_ML0(hi, lo,  a, cs[i]);
-	MAD_F_MLA(hi, lo, -b, ca[i]);
+	MAD_F_ML0K(hi, lo,  a, cs[i]);
+	MAD_F_MLAK(hi, lo, -b, ca[i]);
 
 	xr[-1 - i] = MAD_F_MLZ(hi, lo);
 
-	MAD_F_ML0(hi, lo,  b, cs[i]);
-	MAD_F_MLA(hi, lo,  a, ca[i]);
+	MAD_F_ML0K(hi, lo,  b, cs[i]);
+	MAD_F_MLAK(hi, lo,  a, ca[i]);
 
 	xr[     i] = MAD_F_MLZ(hi, lo);
 # if defined(ASO_ZEROCHECK)
@@ -1652,9 +1686,9 @@ void sdctII(mad_fixed_t const x[18], mad_fixed_t X[18])
 
   /* scale[i] = 2 * cos(PI * (2 * i + 1) / (2 * 18)) */
   static mad_fixed_t const scale[9] = {
-    MAD_F(0x1fe0d3b4), MAD_F(0x1ee8dd47), MAD_F(0x1d007930),
-    MAD_F(0x1a367e59), MAD_F(0x16a09e66), MAD_F(0x125abcf8),
-    MAD_F(0x0d8616bc), MAD_F(0x08483ee1), MAD_F(0x02c9fad7)
+    MAD_FT(MAD_F(0x1fe0d3b4)), MAD_FT(MAD_F(0x1ee8dd47)), MAD_FT(MAD_F(0x1d007930)),
+    MAD_FT(MAD_F(0x1a367e59)), MAD_FT(MAD_F(0x16a09e66)), MAD_FT(MAD_F(0x125abcf8)),
+    MAD_FT(MAD_F(0x0d8616bc)), MAD_FT(MAD_F(0x08483ee1)), MAD_FT(MAD_F(0x02c9fad7))
   };
 
   /* divide the 18-point SDCT-II into two 9-point SDCT-IIs */
@@ -1672,9 +1706,9 @@ void sdctII(mad_fixed_t const x[18], mad_fixed_t X[18])
   /* odd input butterfly and scaling */
 
   for (i = 0; i < 9; i += 3) {
-    tmp[i + 0] = mad_f_mul(x[i + 0] - x[18 - (i + 0) - 1], scale[i + 0]);
-    tmp[i + 1] = mad_f_mul(x[i + 1] - x[18 - (i + 1) - 1], scale[i + 1]);
-    tmp[i + 2] = mad_f_mul(x[i + 2] - x[18 - (i + 2) - 1], scale[i + 2]);
+    tmp[i + 0] = mad_f_mulk(x[i + 0] - x[18 - (i + 0) - 1], scale[i + 0]);
+    tmp[i + 1] = mad_f_mulk(x[i + 1] - x[18 - (i + 1) - 1], scale[i + 1]);
+    tmp[i + 2] = mad_f_mulk(x[i + 2] - x[18 - (i + 2) - 1], scale[i + 2]);
   }
 
   fastsdct(tmp, &X[1]);
@@ -1697,20 +1731,20 @@ void dctIV(mad_fixed_t const y[18], mad_fixed_t X[18])
 
   /* scale[i] = 2 * cos(PI * (2 * i + 1) / (4 * 18)) */
   static mad_fixed_t const scale[18] = {
-    MAD_F(0x1ff833fa), MAD_F(0x1fb9ea93), MAD_F(0x1f3dd120),
-    MAD_F(0x1e84d969), MAD_F(0x1d906bcf), MAD_F(0x1c62648b),
-    MAD_F(0x1afd100f), MAD_F(0x1963268b), MAD_F(0x1797c6a4),
-    MAD_F(0x159e6f5b), MAD_F(0x137af940), MAD_F(0x11318ef3),
-    MAD_F(0x0ec6a507), MAD_F(0x0c3ef153), MAD_F(0x099f61c5),
-    MAD_F(0x06ed12c5), MAD_F(0x042d4544), MAD_F(0x0165547c)
+    MAD_FT(MAD_F(0x1ff833fa)), MAD_FT(MAD_F(0x1fb9ea93)), MAD_FT(MAD_F(0x1f3dd120)),
+    MAD_FT(MAD_F(0x1e84d969)), MAD_FT(MAD_F(0x1d906bcf)), MAD_FT(MAD_F(0x1c62648b)),
+    MAD_FT(MAD_F(0x1afd100f)), MAD_FT(MAD_F(0x1963268b)), MAD_FT(MAD_F(0x1797c6a4)),
+    MAD_FT(MAD_F(0x159e6f5b)), MAD_FT(MAD_F(0x137af940)), MAD_FT(MAD_F(0x11318ef3)),
+    MAD_FT(MAD_F(0x0ec6a507)), MAD_FT(MAD_F(0x0c3ef153)), MAD_FT(MAD_F(0x099f61c5)),
+    MAD_FT(MAD_F(0x06ed12c5)), MAD_FT(MAD_F(0x042d4544)), MAD_FT(MAD_F(0x0165547c))
   };
 
   /* scaling */
 
   for (i = 0; i < 18; i += 3) {
-    tmp[i + 0] = mad_f_mul(y[i + 0], scale[i + 0]);
-    tmp[i + 1] = mad_f_mul(y[i + 1], scale[i + 1]);
-    tmp[i + 2] = mad_f_mul(y[i + 2], scale[i + 2]);
+    tmp[i + 0] = mad_f_mulk(y[i + 0], scale[i + 0]);
+    tmp[i + 1] = mad_f_mulk(y[i + 1], scale[i + 1]);
+    tmp[i + 2] = mad_f_mulk(y[i + 2], scale[i + 2]);
   }
 
   /* SDCT-II */
@@ -1719,14 +1753,14 @@ void dctIV(mad_fixed_t const y[18], mad_fixed_t X[18])
 
   /* scale reduction and output accumulation */
 
-  X[0] /= 2;
+  X[0] = MAD_HALF(X[0]);
   for (i = 1; i < 17; i += 4) {
-    X[i + 0] = X[i + 0] / 2 - X[(i + 0) - 1];
-    X[i + 1] = X[i + 1] / 2 - X[(i + 1) - 1];
-    X[i + 2] = X[i + 2] / 2 - X[(i + 2) - 1];
-    X[i + 3] = X[i + 3] / 2 - X[(i + 3) - 1];
+    X[i + 0] = MAD_HALF(X[i + 0]) - X[(i + 0) - 1];
+    X[i + 1] = MAD_HALF(X[i + 1]) - X[(i + 1) - 1];
+    X[i + 2] = MAD_HALF(X[i + 2]) - X[(i + 2) - 1];
+    X[i + 3] = MAD_HALF(X[i + 3]) - X[(i + 3) - 1];
   }
-  X[17] = X[17] / 2 - X[16];
+  X[17] = MAD_HALF(X[17]) - X[16];
 }
 
 /*
@@ -2064,6 +2098,37 @@ void III_imdct_l(mad_fixed_t const X[18], mad_fixed_t z[36],
 {
   unsigned int i;
 
+# if !defined(ASO_IMDCT)
+  if (block_type == 0) {
+    /* AmiWave: the normal window straight from the DCT-IV, without the
+       reordered copy (the same results as imdct36() and the loop below) */
+# if defined(AW_ASM060) && defined(FPM_DEFAULT) && !defined(OPT_SPEED)
+    void III_imdct36w(mad_fixed_t const [18], mad_fixed_t [36]);
+    III_imdct36w(X, z);   /* the same, in 68060 code (imdct060.S) */
+# else
+    mad_fixed_t tmp[18];
+
+    dctIV(X, tmp);
+    for (i = 0; i < 9; i += 3) {
+      z[i + 0] = mad_f_mulk(tmp[9 + i + 0], window_l[i + 0]);
+      z[i + 1] = mad_f_mulk(tmp[9 + i + 1], window_l[i + 1]);
+      z[i + 2] = mad_f_mulk(tmp[9 + i + 2], window_l[i + 2]);
+    }
+    for (i = 9; i < 27; i += 3) {
+      z[i + 0] = mad_f_mulkn(tmp[26 - (i + 0)], window_l[i + 0]);
+      z[i + 1] = mad_f_mulkn(tmp[26 - (i + 1)], window_l[i + 1]);
+      z[i + 2] = mad_f_mulkn(tmp[26 - (i + 2)], window_l[i + 2]);
+    }
+    for (i = 27; i < 36; i += 3) {
+      z[i + 0] = mad_f_mulkn(tmp[i + 0 - 27], window_l[i + 0]);
+      z[i + 1] = mad_f_mulkn(tmp[i + 1 - 27], window_l[i + 1]);
+      z[i + 2] = mad_f_mulkn(tmp[i + 2 - 27], window_l[i + 2]);
+    }
+# endif
+    return;
+  }
+# endif
+
   /* IMDCT */
 
   imdct36(X, z);
@@ -2080,14 +2145,14 @@ void III_imdct_l(mad_fixed_t const X[18], mad_fixed_t z[36],
       tmp2 = window_l[1];
 
       for (i = 0; i < 34; i += 2) {
-	z[i + 0] = mad_f_mul(z[i + 0], tmp1);
+	z[i + 0] = mad_f_mulk(z[i + 0], tmp1);
 	tmp1 = window_l[i + 2];
-	z[i + 1] = mad_f_mul(z[i + 1], tmp2);
+	z[i + 1] = mad_f_mulk(z[i + 1], tmp2);
 	tmp2 = window_l[i + 3];
       }
 
-      z[34] = mad_f_mul(z[34], tmp1);
-      z[35] = mad_f_mul(z[35], tmp2);
+      z[34] = mad_f_mulk(z[34], tmp1);
+      z[35] = mad_f_mulk(z[35], tmp2);
     }
 # elif defined(ASO_INTERLEAVE2)
     {
@@ -2097,44 +2162,44 @@ void III_imdct_l(mad_fixed_t const X[18], mad_fixed_t z[36],
       tmp2 = window_l[0];
 
       for (i = 0; i < 35; ++i) {
-	z[i] = mad_f_mul(tmp1, tmp2);
+	z[i] = mad_f_mulk(tmp1, tmp2);
 	tmp1 = z[i + 1];
 	tmp2 = window_l[i + 1];
       }
 
-      z[35] = mad_f_mul(tmp1, tmp2);
+      z[35] = mad_f_mulk(tmp1, tmp2);
     }
 # elif 1
     for (i = 0; i < 36; i += 4) {
-      z[i + 0] = mad_f_mul(z[i + 0], window_l[i + 0]);
-      z[i + 1] = mad_f_mul(z[i + 1], window_l[i + 1]);
-      z[i + 2] = mad_f_mul(z[i + 2], window_l[i + 2]);
-      z[i + 3] = mad_f_mul(z[i + 3], window_l[i + 3]);
+      z[i + 0] = mad_f_mulk(z[i + 0], window_l[i + 0]);
+      z[i + 1] = mad_f_mulk(z[i + 1], window_l[i + 1]);
+      z[i + 2] = mad_f_mulk(z[i + 2], window_l[i + 2]);
+      z[i + 3] = mad_f_mulk(z[i + 3], window_l[i + 3]);
     }
 # else
-    for (i =  0; i < 36; ++i) z[i] = mad_f_mul(z[i], window_l[i]);
+    for (i =  0; i < 36; ++i) z[i] = mad_f_mulk(z[i], window_l[i]);
 # endif
     break;
 
   case 1:  /* start block */
     for (i =  0; i < 18; i += 3) {
-      z[i + 0] = mad_f_mul(z[i + 0], window_l[i + 0]);
-      z[i + 1] = mad_f_mul(z[i + 1], window_l[i + 1]);
-      z[i + 2] = mad_f_mul(z[i + 2], window_l[i + 2]);
+      z[i + 0] = mad_f_mulk(z[i + 0], window_l[i + 0]);
+      z[i + 1] = mad_f_mulk(z[i + 1], window_l[i + 1]);
+      z[i + 2] = mad_f_mulk(z[i + 2], window_l[i + 2]);
     }
     /*  (i = 18; i < 24; ++i) z[i] unchanged */
-    for (i = 24; i < 30; ++i) z[i] = mad_f_mul(z[i], window_s[i - 18]);
+    for (i = 24; i < 30; ++i) z[i] = mad_f_mulk(z[i], window_s[i - 18]);
     for (i = 30; i < 36; ++i) z[i] = 0;
     break;
 
   case 3:  /* stop block */
     for (i =  0; i <  6; ++i) z[i] = 0;
-    for (i =  6; i < 12; ++i) z[i] = mad_f_mul(z[i], window_s[i - 6]);
+    for (i =  6; i < 12; ++i) z[i] = mad_f_mulk(z[i], window_s[i - 6]);
     /*  (i = 12; i < 18; ++i) z[i] unchanged */
     for (i = 18; i < 36; i += 3) {
-      z[i + 0] = mad_f_mul(z[i + 0], window_l[i + 0]);
-      z[i + 1] = mad_f_mul(z[i + 1], window_l[i + 1]);
-      z[i + 2] = mad_f_mul(z[i + 2], window_l[i + 2]);
+      z[i + 0] = mad_f_mulk(z[i + 0], window_l[i + 0]);
+      z[i + 1] = mad_f_mulk(z[i + 1], window_l[i + 1]);
+      z[i + 2] = mad_f_mulk(z[i + 2], window_l[i + 2]);
     }
     break;
   }
@@ -2200,19 +2265,19 @@ void III_imdct_s(mad_fixed_t const X[18], mad_fixed_t z[36])
 
   for (i = 0; i < 6; ++i) {
     z[i +  0] = 0;
-    z[i +  6] = mad_f_mul(yptr[ 0 + 0], wptr[0]);
+    z[i +  6] = mad_f_mulk(yptr[ 0 + 0], wptr[0]);
 
-    MAD_F_ML0(hi, lo, yptr[ 0 + 6], wptr[6]);
-    MAD_F_MLA(hi, lo, yptr[12 + 0], wptr[0]);
+    MAD_F_ML0K(hi, lo, yptr[ 0 + 6], wptr[6]);
+    MAD_F_MLAK(hi, lo, yptr[12 + 0], wptr[0]);
 
     z[i + 12] = MAD_F_MLZ(hi, lo);
 
-    MAD_F_ML0(hi, lo, yptr[12 + 6], wptr[6]);
-    MAD_F_MLA(hi, lo, yptr[24 + 0], wptr[0]);
+    MAD_F_ML0K(hi, lo, yptr[12 + 6], wptr[6]);
+    MAD_F_MLAK(hi, lo, yptr[24 + 0], wptr[0]);
 
     z[i + 18] = MAD_F_MLZ(hi, lo);
 
-    z[i + 24] = mad_f_mul(yptr[24 + 6], wptr[6]);
+    z[i + 24] = mad_f_mulk(yptr[24 + 6], wptr[6]);
     z[i + 30] = 0;
 
     ++yptr;
@@ -2388,6 +2453,7 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
     struct granule *granule = &si->gr[gr];
     unsigned char const *sfbwidth[2];
     mad_fixed_t xr[2][576];
+    unsigned int nz[2] = { 576, 576 };      /* AmiWave: lines past these are 0 */
     unsigned int ch;
     enum mad_error error;
 
@@ -2411,7 +2477,7 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
 					gr == 0 ? 0 : si->scfsi[ch]);
       }
 
-      error = III_huffdecode(ptr, xr[ch], channel, sfbwidth[ch], part2_length);
+      error = III_huffdecode(ptr, xr[ch], channel, sfbwidth[ch], part2_length, &nz[ch]);
       if (error)
 	return error;
     }
@@ -2426,7 +2492,9 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
     /* joint stereo processing */
 
     if (header->mode == MAD_MODE_JOINT_STEREO && header->mode_extension) {
-      error = III_stereo(xr, granule, header, sfbwidth[0]);
+      if (nz[1] > nz[0]) nz[0] = nz[1];
+      nz[1] = nz[0];
+      error = III_stereo(xr, granule, header, sfbwidth[0], nz[0]);
       if (error)
 	return error;
     }
@@ -2454,8 +2522,11 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
 	  III_aliasreduce(xr[ch], 36);
 # endif
       }
-      else
-	III_aliasreduce(xr[ch], 576);
+      else {
+	/* AmiWave: a butterfly reaches 8 lines into either subband */
+	unsigned int al = (nz[ch] + 8 + 17) / 18 * 18;
+	III_aliasreduce(xr[ch], al < 576 ? al : 576);
+      }
 
       l = 0;
 
@@ -2495,6 +2566,11 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
       /* (nonzero) subbands 2-31 */
 
       i = 576;
+      if (channel->block_type != 2) {     /* AmiWave: past the alias reduction it's 0 */
+	i = (nz[ch] + 8 + 17) / 18 * 18;
+	if (i > 576) i = 576;
+	if (i < 36) i = 36;
+      }
       while (i > 36 && xr[ch][i - 1] == 0)
 	--i;
 
