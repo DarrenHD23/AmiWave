@@ -276,6 +276,7 @@ static struct {
     ULONG gui_mask;
     struct Process *proc;
     volatile int busy;
+    volatile int fresh;     /* a finished search the window hasn't taken yet */
     char path[400];
     struct RadioResult *res;          /* filled by the process */
 } R;
@@ -444,6 +445,7 @@ static void search_entry(void)
         SocketBase = NULL;
     }
     Forbid();               /* we are gone before the GUI can unload us */
+    R.fresh = 1;            /* a result for the window to take, once */
     R.busy = 0;
     R.proc = NULL;
     Signal(R.gui, R.gui_mask);
@@ -475,6 +477,7 @@ BOOL radio_search(int kind, const char *what, struct RadioResult *res, struct Ta
     R.res = res;
     R.gui = gui;
     R.gui_mask = gui_mask;
+    R.fresh = 0;
     R.busy = 1;
     R.proc = CreateNewProcTags(NP_Entry, AWT search_entry,
 #ifdef __MORPHOS__
@@ -489,6 +492,15 @@ BOOL radio_search(int kind, const char *what, struct RadioResult *res, struct Ta
 }
 
 BOOL radio_busy(void) { return R.busy != 0; }
+
+/* TRUE once per finished search: a signal alone can come from elsewhere
+   (WarpOS's async RunPPC, for one) */
+BOOL radio_take(void)
+{
+    if (R.busy || !R.fresh) return FALSE;
+    R.fresh = 0;
+    return TRUE;
+}
 
 void radio_stop(void)
 {

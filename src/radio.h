@@ -28,6 +28,7 @@ enum { RADIO_TOP, RADIO_TAG, RADIO_NAME };
    res is filled. FALSE if one is already running or it couldn't start. */
 BOOL radio_search(int kind, const char *what, struct RadioResult *res, struct Task *gui, ULONG gui_mask);
 BOOL radio_busy(void);
+BOOL radio_take(void);    /* TRUE once when a search has finished */
 void radio_stop(void);           /* stops a running search and waits */
 
 /* set when https:// stations can be played (AmiSSL is installed) */

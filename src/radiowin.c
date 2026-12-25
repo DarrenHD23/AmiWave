@@ -143,7 +143,7 @@ static void results_in(void)
 {
     struct RadioResult *t;
     char msg[80];
-    if (radio_busy() || !app.radiowin) return;
+    if (!app.radiowin || !radio_take()) return;
     if (incoming->error[0]) { set_status(incoming->error); return; }
     t = shown; shown = incoming; incoming = t;
     selected = -1;
