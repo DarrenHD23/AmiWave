@@ -67,6 +67,11 @@ ifeq ($(TARGET),morphos)
   MADCPU  =
   SYS     = -noixemul
   FPM     = -DFPM_64BIT -DOPT_ACCURACY
+  # https:// through MorphOS 3.20's openssl4.library (the SDK has it)
+  ifneq ($(wildcard /opt/ppc-morphos/ppc-morphos/lib/libnix/libssl_sharedext.a),)
+    DEFS += -DAW_HAVE_MOSSL
+    LIBS += -lssl_sharedext -lcrypto_sharedext
+  endif
 endif
 
 ifeq ($(TARGET),aros)

@@ -6,6 +6,11 @@
  * AmiSSL belongs to the task that opens it, like bsdsocket.library: the
  * player process opens it the first time it meets an https:// address.
  *
+ * MorphOS (3.20 on) has OpenSSL as a system library of its own,
+ * openssl4.library, built from the MorphOS SDK's headers. It opens its own
+ * bsdsocket.library, so AmiWave hands it the data through a small BIO that
+ * reads and writes the player's socket.
+ *
  * Certificates are not checked: a radio stream isn't secret, and many
  * Amigas have no up-to-date certificate store.
  */
@@ -13,7 +18,7 @@
 #include <exec/types.h>
 #include "tls.h"
 
-#ifdef AW_HAVE_AMISSL
+#if defined(AW_HAVE_AMISSL) || defined(AW_HAVE_MOSSL)
 
 #include <proto/exec.h>
 #include <errno.h>
@@ -22,21 +27,66 @@
 #else
 #include <proto/socket.h>
 #endif
+#ifdef AW_HAVE_AMISSL
 #include <proto/amisslmaster.h>
 #include <proto/amissl.h>
 #include <libraries/amisslmaster.h>
 #include <libraries/amissl.h>
 #include <amissl/amissl.h>
+#endif
 #include <openssl/ssl.h>
+#include <openssl/bio.h>
 #include <utility/tagitem.h>
 #include <exec/memory.h>
 #include <string.h>
+#include <sys/socket.h>
 #include "shared.h"
 
+#ifdef AW_HAVE_AMISSL
 struct Library *AmiSSLMasterBase = NULL, *AmiSSLBase = NULL, *AmiSSLExtBase = NULL;
 #ifdef __amigaos4__
 struct AmiSSLMasterIFace *IAmiSSLMaster = NULL;
 struct AmiSSLIFace *IAmiSSL = NULL;
+#endif
+#else
+/* MorphOS: the SDK's stubs ask for the library base through this */
+struct Library *OpenSSL4Base = NULL;
+struct Library *_fetch_OpenSSL4Base(void) { return OpenSSL4Base; }
+
+/* the player's socket, for OpenSSL: it has a bsdsocket.library of its own */
+static BIO_METHOD *sock_meth;
+
+static int sk_read(BIO *b, char *buf, int len)
+{
+    LONG r = recv((LONG)(aw_uptr)BIO_get_data(b), buf, len, 0);
+    BIO_clear_retry_flags(b);
+    if (r < 0) {
+        LONG e = Errno();
+        if (e == EWOULDBLOCK || e == EAGAIN || e == EINTR) BIO_set_retry_read(b);
+        return -1;
+    }
+    return (int)r;
+}
+
+static int sk_write(BIO *b, const char *buf, int len)
+{
+    LONG r = send((LONG)(aw_uptr)BIO_get_data(b), (APTR)buf, len, 0);
+    BIO_clear_retry_flags(b);
+    if (r < 0) {
+        LONG e = Errno();
+        if (e == EWOULDBLOCK || e == EAGAIN || e == EINTR) BIO_set_retry_write(b);
+        return -1;
+    }
+    return (int)r;
+}
+
+static long sk_ctrl(BIO *b, int cmd, long num, void *ptr)
+{
+    (void)b; (void)num; (void)ptr;
+    return cmd == BIO_CTRL_FLUSH ? 1 : 0;
+}
+
+static int sk_create(BIO *b) { BIO_set_init(b, 1); return 1; }
 #endif
 
 static SSL_CTX *ctx;
@@ -76,17 +126,38 @@ static void undo(void)
     for (i = 0; i < NSESS; i++)
         if (cache[i].sess) { SSL_SESSION_free(cache[i].sess); cache[i].sess = NULL; }
     if (ctx) { SSL_CTX_free(ctx); ctx = NULL; }
+#ifdef AW_HAVE_MOSSL
+    if (sock_meth) { BIO_meth_free(sock_meth); sock_meth = NULL; }
+    if (OpenSSL4Base) { CloseLibrary(OpenSSL4Base); OpenSSL4Base = NULL; }
+    opened = 0;
+#else
     if (opened) { CloseAmiSSL(); opened = 0; }
 #ifdef __amigaos4__
     if (IAmiSSLMaster) { DropInterface((struct Interface *)IAmiSSLMaster); IAmiSSLMaster = NULL; }
 #endif
     if (AmiSSLMasterBase) { CloseLibrary(AmiSSLMasterBase); AmiSSLMasterBase = NULL; }
     AmiSSLBase = AmiSSLExtBase = NULL;
+#endif
 }
 
 int tls_init(char *err, int errsize)
 {
     if (ctx) return 1;
+#ifdef AW_HAVE_MOSSL
+    OpenSSL4Base = OpenLibrary((STRPTR)"openssl4.library", 0);
+    if (!OpenSSL4Base) {
+        aw_strlcpy(err, "https:// needs MorphOS 3.20 (openssl4.library)", errsize);
+        return 0;
+    }
+    OPENSSL_init_ssl(OPENSSL_INIT_NO_LOAD_CONFIG, NULL);
+    sock_meth = BIO_meth_new(BIO_get_new_index() | BIO_TYPE_SOURCE_SINK, "AmiWave socket");
+    if (!sock_meth) { undo(); aw_strlcpy(err, "OpenSSL couldn't start", errsize); return 0; }
+    BIO_meth_set_read(sock_meth, sk_read);
+    BIO_meth_set_write(sock_meth, sk_write);
+    BIO_meth_set_ctrl(sock_meth, sk_ctrl);
+    BIO_meth_set_create(sock_meth, sk_create);
+    opened = 1;
+#else
     AmiSSLMasterBase = OpenLibrary((STRPTR)"amisslmaster.library", AMISSLMASTER_MIN_VERSION);
     if (!AmiSSLMasterBase) {
         aw_strlcpy(err, "https:// needs AmiSSL 5 or 6 (aminet)", errsize);
@@ -113,6 +184,7 @@ int tls_init(char *err, int errsize)
         return 0;
     }
     opened = 1;
+#endif
     ctx = SSL_CTX_new(TLS_client_method());
     if (!ctx) { undo(); aw_strlcpy(err, "AmiSSL couldn't start", errsize); return 0; }
     SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, NULL);
@@ -143,7 +215,16 @@ APTR tls_new(LONG sock, const char *host)
     c->s = SSL_new(ctx);
     if (!c->s) { FreeVec(c); return NULL; }
     aw_strlcpy(c->host, host, sizeof(c->host));
+#ifdef AW_HAVE_MOSSL
+    {
+        BIO *bio = BIO_new(sock_meth);
+        if (!bio) { SSL_free(c->s); FreeVec(c); return NULL; }
+        BIO_set_data(bio, (void *)(aw_uptr)sock);
+        SSL_set_bio(c->s, bio, bio);
+    }
+#else
     SSL_set_fd(c->s, (int)sock);
+#endif
     SSL_set_tlsext_host_name(c->s, (char *)host);  /* servers sharing one address need it */
     old = cache_get(host);
     if (old) SSL_set_session(c->s, old);
