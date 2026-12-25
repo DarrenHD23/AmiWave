@@ -43,6 +43,7 @@
 #include "vis.h"
 #include "tables.h"
 #include "dspvis.h"
+#include "dspmp3.h"
 #include "ppcdecoder.h"
 #include "armgfx.h"
 #include "meter.h"
@@ -193,6 +194,7 @@ __typeof__(ITimer) ITimer;
 static ULONG eclock_freq;
 static ULONG t_acc_draw, t_acc_copy, t_acc_fft, t_frames, t_window_start;   /* E-clock ticks */
 static ULONG t_draw_us, t_copy_us, t_fft_us, t_fps, t_load;                  /* last second */
+static int dsp_busy_pct = -1;           /* the DSP decoder's busy meter */
 static const char *copy_path = "";      /* how frames reach the screen: " direct", " P96", "" */
 
 static ULONG eclock(void)
@@ -1036,8 +1038,10 @@ static void build_texts(const char **title, const char **artist, char *status)
             if (strcmp(disp_decoder, "DSP decoding") == 0) strcat(status, "  DSP decoding");
             if (strcmp(disp_decoder, AW_CPU) == 0 && app.ps.synth_pct + app.ps.dec_pct)
                 sprintf(status + strlen(status), "  68k decode %d%% synth %d%%", app.ps.dec_pct, app.ps.synth_pct);
-            if (strcmp(disp_decoder, "68k+DSP") == 0 && app.ps.dec_pct)
-                sprintf(status + strlen(status), "  68k decode %d%%, synth on the DSP", app.ps.dec_pct);
+            if (strcmp(disp_decoder, "68k+DSP") == 0 && app.ps.dec_pct) {
+                sprintf(status + strlen(status), "  68k decode %d%%", app.ps.dec_pct);
+                if (dsp_busy_pct >= 0) sprintf(status + strlen(status), ", DSP synth %d%%", dsp_busy_pct);
+            }
             if (app.decoder == DEC_MHI && disp_mhi_times[0]) {
                 strcat(status, "  MHI ");
                 strcat(status, disp_mhi_times);
@@ -3075,6 +3079,7 @@ int main(int argc, char **argv)
                 tick_count++;
                 timing_roll();
                 if (dsp_share_due && !--dsp_share_due) dsp_share();
+                dsp_busy_pct = dspmp3_busy();
                 {   /* a long gap between ticks: the GUI (or the whole Amiga) was stuck */
                     static ULONG last, since;
                     struct DateStamp ds;

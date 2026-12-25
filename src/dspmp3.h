@@ -36,6 +36,11 @@ void dspmp3_release(void);          /* done with that result */
 /* drops queued work and clears the filter history (new stream, seek) */
 void dspmp3_reset(void);
 
+/* the DSP's busy meter: call often (the GUI does, 50 times a second);
+   returns the share of the last second the DSP was working, 0..100,
+   or -1 when it isn't decoding */
+int dspmp3_busy(void);
+
 /* the DSP crashed (ST_DEAD) */
 BOOL dspmp3_dead(void);
 
