@@ -953,6 +953,33 @@ mad_fixed_t III_requantize(unsigned int value, signed int exp)
 # define MASK1BIT(cache, sz)  \
     ((cache) & (1 << ((sz) - 1)))
 
+# if defined(AW_ASM060) && defined(FPM_DEFAULT) && !defined(OPT_SPEED)
+/* AmiWave: the big_values loop's state for III_bigvalues060() (imdct060.S:
+   the offsets there follow this layout) */
+struct aw_hst {
+  mad_fixed_t *xrptr;
+  mad_fixed_t const *sfbound;
+  unsigned char const *sfbwidth;
+  signed int const *expptr;
+  unsigned char const *byte;
+  unsigned long bitcache;
+  signed int cachesz, bits_left;
+  unsigned int big_values;
+  signed int exp;
+  unsigned int reqhits;
+  mad_fixed_t *reqcache;
+  union huffpair const *table;
+  unsigned int linbits, startbits, rcount, region;
+  unsigned char const *table_select;
+  unsigned int region1_count;
+  struct hufftable const *hufftab;
+  mad_fixed_t (*requantize)(unsigned int, signed int);
+};
+int III_bigvalues060(struct aw_hst *);
+typedef char aw_hst_layout[(sizeof(struct aw_hst) == 84 &&
+  sizeof(struct hufftable) == 8) ? 1 : -1];
+# endif
+
 /* AmiWave: on the 68k (big-endian, bit-fields from the top) the Huffman
    table entries are read as one 16-bit word and taken apart with shifts:
    gcc would use BFEXTU for each field, which is slow on the 68060 */
@@ -1067,6 +1094,31 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
     reqhits = 0;
 
     big_values = channel->big_values;
+
+# if defined(AW_ASM060) && defined(FPM_DEFAULT) && !defined(OPT_SPEED)
+    /* AmiWave: the loop below in 68060 code (imdct060.S); it refills the
+       bit cache in whole bytes, which needs peek on a byte boundary (it is,
+       after the first read above) */
+    if (peek.left == CHAR_BIT) {
+      struct aw_hst st;
+
+      st.xrptr = xrptr; st.sfbound = sfbound; st.sfbwidth = sfbwidth;
+      st.expptr = expptr; st.byte = peek.byte; st.bitcache = bitcache;
+      st.cachesz = cachesz; st.bits_left = bits_left; st.big_values = big_values;
+      st.exp = exp; st.reqhits = reqhits; st.reqcache = reqcache;
+      st.table = table; st.linbits = linbits; st.startbits = startbits;
+      st.rcount = rcount; st.region = region;
+      st.table_select = channel->table_select;
+      st.region1_count = channel->region1_count;
+      st.hufftab = mad_huff_pair_table; st.requantize = III_requantize;
+      if (III_bigvalues060(&st))
+	return MAD_ERROR_BADHUFFTABLE;
+      xrptr = st.xrptr; sfbound = st.sfbound; sfbwidth = st.sfbwidth;
+      expptr = st.expptr; peek.byte = st.byte; bitcache = st.bitcache;
+      cachesz = st.cachesz; bits_left = st.bits_left; exp = st.exp;
+      big_values = 0;
+    }
+# endif
 
     while (big_values-- && cachesz + bits_left > 0) {
       union huffpair const *pair;

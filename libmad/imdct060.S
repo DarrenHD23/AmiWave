@@ -852,3 +852,264 @@ SYM(III_aliasreduce060):
 	bcs 1b
 9:	moveml %sp@+,%d2-%d4
 	rts
+
+| III_bigvalues060(struct aw_hst *): III_huffdecode()'s big_values loop
+| d2 cachesz  d3 bitcache  d4 bits_left  d5 exp  d6 reqhits  d0/d1/d7 scratch
+| a1 table  a2 xrptr  a3 sfbound  a4 bytes  a5 state  a6 reqcache  a0 scratch
+H_XR = 0
+H_SFB = 4
+H_SFBW = 8
+H_EXPP = 12
+H_BYTE = 16
+H_CACHE = 20
+H_CSZ = 24
+H_LEFT = 28
+H_BIG = 32
+H_EXP = 36
+H_HITS = 40
+H_RQC = 44
+H_TAB = 48
+H_LIN = 52
+H_START = 56
+H_RCNT = 60
+H_REG = 64
+H_TSEL = 68
+H_R1 = 72
+H_HTAB = 76
+H_RQF = 80
+	.even
+	.globl SYM(III_bigvalues060)
+SYM(III_bigvalues060):
+	moveml %d2-%d7/%a2-%a6,%sp@-
+	moveal %sp@(48),%a5
+	moveal %a5@(H_XR),%a2
+	moveal %a5@(H_SFB),%a3
+	moveal %a5@(H_BYTE),%a4
+	movel %a5@(H_CACHE),%d3
+	movel %a5@(H_CSZ),%d2
+	movel %a5@(H_LEFT),%d4
+	movel %a5@(H_EXP),%d5
+	movel %a5@(H_HITS),%d6
+	moveal %a5@(H_RQC),%a6
+	moveal %a5@(H_TAB),%a1
+bv_top:
+	tstl %a5@(H_BIG)
+	beqw bv_done
+	subql #1,%a5@(H_BIG)
+	movel %d2,%d0
+	addl %d4,%d0
+	blew bv_done
+	cmpal %a3,%a2
+	bnew bv_fill
+| a new scale factor band
+	moveal %a5@(H_SFBW),%a0
+	moveq #0,%d0
+	moveb %a0@+,%d0
+	movel %a0,%a5@(H_SFBW)
+	lea %a3@(0,%d0:l:4),%a3
+	subql #1,%a5@(H_RCNT)
+	bnes bv_exp
+	moveq #0,%d0
+	tstl %a5@(H_REG)
+	bnes 1f
+	movel %a5@(H_R1),%d0
+	addql #1,%d0
+1:	movel %d0,%a5@(H_RCNT)
+	addql #1,%a5@(H_REG)
+	movel %a5@(H_REG),%d0
+	moveal %a5@(H_TSEL),%a0
+	moveq #0,%d1
+	moveb %a0@(0,%d0:l),%d1
+	moveal %a5@(H_HTAB),%a0
+	lea %a0@(0,%d1:l:8),%a0
+	moveal %a0@,%a1
+	moveq #0,%d0
+	movew %a0@(4),%d0
+	movel %d0,%a5@(H_LIN)
+	movew %a0@(6),%d0
+	movel %d0,%a5@(H_START)
+	movel %a1,%a5@(H_TAB)
+	cmpaw #0,%a1
+	beqw bv_bad
+bv_exp:
+	moveal %a5@(H_EXPP),%a0
+	movel %a0@+,%d0
+	movel %a0,%a5@(H_EXPP)
+	cmpl %d0,%d5
+	beqs bv_fill
+	movel %d0,%d5
+	moveq #0,%d6
+bv_fill:
+	moveq #20,%d0
+	cmpl %d0,%d2
+	bgts bv_hcod
+	moveq #31,%d1
+	subl %d2,%d1
+	andib #-8,%d1
+	lsll %d1,%d3
+	addl %d1,%d2
+	subl %d1,%d4
+	moveq #0,%d7
+1:	lsll #8,%d7
+	moveb %a4@+,%d7
+	subql #8,%d1
+	bnes 1b
+	orl %d7,%d3
+bv_hcod:
+	movel %a5@(H_START),%d1
+	movel %d2,%d0
+	subl %d1,%d0
+	movel %d3,%d7
+	lsrl %d0,%d7
+	andl %pc@(bv_masks,%d1:l:4),%d7
+	lea %a1@(0,%d7:l:2),%a0
+	movew %a0@,%d0
+	bmis bv_final
+bv_walk:
+	subl %d1,%d2
+	movel %d0,%d1
+	rolw #4,%d1
+	andil #7,%d1
+	andil #0xfff,%d0
+	moveal %d0,%a0
+	movel %d2,%d7
+	subl %d1,%d7
+	movel %d3,%d0
+	lsrl %d7,%d0
+	andl %pc@(bv_masks,%d1:l:4),%d0
+	addl %a0,%d0
+	lea %a1@(0,%d0:l:2),%a0
+	movew %a0@,%d0
+	bpls bv_walk
+bv_final:
+	movel %d0,%d1
+	rolw #4,%d1
+	andil #7,%d1
+	subl %d1,%d2
+	movel %d0,%d1
+	lsrw #4,%d1
+	andil #15,%d1
+	moveal %d1,%a0
+	lsrw #8,%d0
+	andil #15,%d0
+	movel %d0,%d1
+	tstl %a5@(H_LIN)
+	bnew bv_lin
+| no linbits: x then y (0..15)
+	tstl %d1
+	beqs 2f
+	jbsr bv_req
+	subql #1,%d2
+	btst %d2,%d3
+	beqs 1f
+	negl %d7
+1:	movel %d7,%a2@
+	bras 3f
+2:	clrl %a2@
+3:	movel %a0,%d1
+	tstl %d1
+	beqs 2f
+	jbsr bv_req
+	subql #1,%d2
+	btst %d2,%d3
+	beqs 1f
+	negl %d7
+1:	movel %d7,%a2@(4)
+	bras 3f
+2:	clrl %a2@(4)
+3:	addql #8,%a2
+	braw bv_top
+
+bv_lin:
+	moveq #2,%d0
+	jbsr bv_linval
+	movel %d7,%a2@
+	movel %a0,%d1
+	moveq #1,%d0
+	jbsr bv_linval
+	movel %d7,%a2@(4)
+	addql #8,%a2
+	braw bv_top
+
+| d1 = value (0..15), d0 = 2 for x, 1 for y: d7 = the signed sample
+| (keeps a0, a1)
+bv_linval:
+	tstl %d1
+	bnes 1f
+	moveq #0,%d7
+	rts
+1:	moveq #15,%d7
+	cmpl %d7,%d1
+	bnes 3f
+	addl %a5@(H_LIN),%d0
+	cmpl %d0,%d2
+	bges 2f
+	swap %d3
+	clrw %d3
+	moveb %a4@+,%d7
+	lslw #8,%d7
+	moveb %a4@+,%d7
+	orw %d7,%d3
+	addl #16,%d2
+	subl #16,%d4
+2:	movel %a5@(H_LIN),%d0
+	movel %d2,%d7
+	subl %d0,%d7
+	movel %d3,%d1
+	lsrl %d7,%d1
+	andl %pc@(bv_masks,%d0:l:4),%d1
+	addl #15,%d1
+	subl %d0,%d2
+	moveml %a0-%a1,%sp@-
+	movel %d5,%sp@-
+	movel %d1,%sp@-
+	moveal %a5@(H_RQF),%a0
+	jsr %a0@
+	addql #8,%sp
+	moveml %sp@+,%a0-%a1
+	movel %d0,%d7
+	bras 4f
+3:	jbsr bv_req
+4:	subql #1,%d2
+	btst %d2,%d3
+	beqs 5f
+	negl %d7
+5:	rts
+
+| d1 = value (1..14): d7 = reqcache[value], made if this band hasn't yet
+| (keeps a0, a1, d1)
+bv_req:
+	btst %d1,%d6
+	beqs 1f
+	movel %a6@(0,%d1:l:4),%d7
+	rts
+1:	bset %d1,%d6
+	moveml %d1/%a0-%a1,%sp@-
+	movel %d5,%sp@-
+	movel %d1,%sp@-
+	moveal %a5@(H_RQF),%a0
+	jsr %a0@
+	addql #8,%sp
+	moveml %sp@+,%d1/%a0-%a1
+	movel %d0,%d7
+	movel %d0,%a6@(0,%d1:l:4)
+	rts
+
+bv_done:
+	movel %a2,%a5@(H_XR)
+	movel %a3,%a5@(H_SFB)
+	movel %a4,%a5@(H_BYTE)
+	movel %d3,%a5@(H_CACHE)
+	movel %d2,%a5@(H_CSZ)
+	movel %d4,%a5@(H_LEFT)
+	movel %d5,%a5@(H_EXP)
+	movel %d6,%a5@(H_HITS)
+	moveq #0,%d0
+	bras 1f
+bv_bad:
+	moveq #1,%d0
+1:	moveml %sp@+,%d2-%d7/%a2-%a6
+	rts
+	.even
+bv_masks:
+	.long 0x0,0x1,0x3,0x7,0xf,0x1f,0x3f,0x7f,0xff,0x1ff,0x3ff,0x7ff,0xfff,0x1fff,0x3fff,0x7fff,0xffff,0x1ffff,0x3ffff,0x7ffff,0xfffff,0x1fffff,0x3fffff,0x7fffff,0xffffff,0x1ffffff,0x3ffffff,0x7ffffff,0xfffffff,0x1fffffff,0x3fffffff,0x7fffffff
