@@ -15,6 +15,8 @@ static short *ov_x0, *ov_x1;
 static int bg_key_w, bg_key_h, bg_key_bl;
 static const void *bg_key_theme;
 static unsigned long ov_key, ov_status_key;
+static long ov_pb_key, ov_vol_key;          /* what the seek bar and the volume showed */
+static int band_parts;                      /* which of them changed: 1 text, 2 seek bar, 4 volume */
 static int ov_valid;
 static unsigned long ov_text_key;   /* the status text the overlay holds */
 static struct RFont *f_title, *f_artist, *f_status;
@@ -25,6 +27,17 @@ static struct RFont *f_small_viz;
 static int fpx_viz;
 static int last_pb_pos = -100;
 static short *cm_s0, *cm_s1;      /* per cell-mask row: the fully opaque span */
+/* the LEDs' peak cap, drawn once (its rounded box) and blended from then on:
+   cap_w x cap_h, from (-1, -1) of the cell */
+static unsigned char *capmask;
+static int cap_key, cap_w, cap_h;
+/* every lit LED as it looks on its bit of background (each cell has one
+   colour: row_colour()), made the first time it lights, then copied */
+#define LC_MAX (3L << 20)
+static uint32_t *litcache;
+static unsigned char *litvalid;
+static int lc_cols, lc_rows, lc_pitch, lc_cell, lc_gx0, lc_gy0, lc_w, lc_h;
+static const void *lc_grad;
 static unsigned char *cstate;     /* what each LED cell showed last time */
 static uint32_t *th_prev, *th_cur;          /* per visualiser tile: the hash of what's drawn on it */
 static unsigned char *tdirty;
@@ -58,6 +71,8 @@ void hq_free(void)
     free(ov.px); ov.px = NULL; ov.w = ov.h = 0;
     free(ov_x0); free(ov_x1); ov_x0 = ov_x1 = NULL;
     free(cellmask); cellmask = NULL;
+    free(capmask); capmask = NULL; cap_key = 0;
+    free(litcache); free(litvalid); litcache = NULL; litvalid = NULL; lc_cols = 0;
     free(cm_s0); free(cm_s1); cm_s0 = cm_s1 = NULL;
     free(cstate); cstate = NULL; cs_valid = 0;
     free(th_prev); free(th_cur); free(tdirty); th_prev = th_cur = NULL; tdirty = NULL; tl_valid = 0;
@@ -74,6 +89,7 @@ void hq_free(void)
 
 static void build_background(const struct HQState *st)
 {
+    lc_cols = 0;            /* the lit-LED cache shows the old background */
     int x, y, w = st->w, h = st->h;
     rgb_t *col = malloc(w * sizeof(rgb_t));
     if (!col) return;
@@ -258,15 +274,80 @@ static void cell_states(const struct HQState *st, unsigned char *ns)
     }
 }
 
+static void build_capmask(int cell)
+{
+    struct RBuf m;
+    int t = cell / 3 < 2 ? 2 : cell / 3, i;
+    free(capmask);
+    cap_w = cell + 2; cap_h = t + 3;
+    capmask = malloc(cap_w * cap_h);
+    memset(&m, 0, sizeof(m));
+    m.w = cap_w; m.h = cap_h;
+    m.px = malloc(cap_w * cap_h * 4);
+    if (!capmask || !m.px) { free(capmask); free(m.px); capmask = NULL; cap_key = 0; return; }
+    rg_clear(&m, 0);
+    /* the same rounded box draw_cell used to draw for every cap */
+    rg_rrect(&m, TOFX(1) + FX / 4, TOFX(1), TOFX(1 + cell) - FX / 4, TOFX(1 + t),
+             TOFX(t) / 2, RGB(255, 255, 255), 255);
+    for (i = 0; i < cap_w * cap_h; i++) capmask[i] = m.px[i] >> 24;
+    free(m.px);
+    cap_key = cell;
+}
+
+static void lit_cell(struct RBuf *b, const struct HQState *st, int c, int r)
+{
+    int x0 = st->gx0 + c * st->pitch, y0 = st->gy0 + r * st->pitch, cell = st->cell, j;
+    long n = (long)st->cols * st->rows;
+    uint32_t *cp;
+    if (lc_cols != st->cols || lc_rows != st->rows || lc_pitch != st->pitch || lc_cell != cell ||
+        lc_gx0 != st->gx0 || lc_gy0 != st->gy0 || lc_w != b->w || lc_h != b->h || lc_grad != (const void *)st->grad) {
+        free(litcache); free(litvalid); litcache = NULL; litvalid = NULL;
+        if (n * cell * cell * 4 <= LC_MAX) {
+            litcache = malloc((size_t)(n * cell * cell * 4));
+            litvalid = calloc((size_t)n, 1);
+            if (!litcache || !litvalid) { free(litcache); free(litvalid); litcache = NULL; litvalid = NULL; }
+        }
+        lc_cols = st->cols; lc_rows = st->rows; lc_pitch = st->pitch; lc_cell = cell;
+        lc_gx0 = st->gx0; lc_gy0 = st->gy0; lc_w = b->w; lc_h = b->h; lc_grad = st->grad;
+    }
+    /* cells cut by the buffer's edge are drawn every time */
+    if (!litcache || x0 < 0 || y0 < 0 || x0 + cell > b->w || y0 + cell > b->h) {
+        led(b, st, c, r, row_colour(st, r, c));
+        return;
+    }
+    cp = litcache + ((long)c * st->rows + r) * cell * cell;
+    if (!litvalid[c * st->rows + r]) {
+        led(b, st, c, r, row_colour(st, r, c));
+        for (j = 0; j < cell; j++) memcpy(cp + j * cell, b->px + (y0 + j) * b->w + x0, (size_t)cell * 4);
+        litvalid[c * st->rows + r] = 1;
+        return;
+    }
+    for (j = 0; j < cell; j++) memcpy(b->px + (y0 + j) * b->w + x0, cp + j * cell, (size_t)cell * 4);
+}
+
 static void draw_cell(struct RBuf *b, const struct HQState *st, int c, int r, int s)
 {
-    if (s == 1) { led(b, st, c, r, row_colour(st, r, c)); return; }
+    if (s == 1) { lit_cell(b, st, c, r); return; }
     led(b, st, c, r, NO_LED);
     if (s == 2) {
-        int x = st->gx0 + c * st->pitch, y = st->gy0 + r * st->pitch;
-        int t = st->cell / 3 < 2 ? 2 : st->cell / 3;
-        rg_rrect(b, TOFX(x) + FX / 4, TOFX(y), TOFX(x + st->cell) - FX / 4, TOFX(y + t),
-                 TOFX(t) / 2, RGB(st->peak[0], st->peak[1], st->peak[2]), 255);
+        int x = st->gx0 + c * st->pitch - 1, y = st->gy0 + r * st->pitch - 1, j, xa = 0, xb;
+        rgb_t pc = RGB(st->peak[0], st->peak[1], st->peak[2]);
+        if (cap_key != st->cell) build_capmask(st->cell);
+        if (!capmask) return;
+        xb = cap_w;
+        if (x < 0) xa = -x;
+        if (x + xb > b->w) xb = b->w - x;
+        if (xb <= xa) return;
+        for (j = 0; j < cap_h; j++) {
+            int yy = y + j;
+            uint32_t *p;
+            if ((unsigned)yy >= (unsigned)b->h) continue;
+            p = b->px + yy * b->w + x;
+            /* over what is there (the cell was just restored, the gaps are
+               always the background) */
+            blend_run(p, p, capmask + j * cap_w, xa, xb, (pc >> 16) & 255, (pc >> 8) & 255, pc & 255,
+                      0xff000000UL | pc);
+        }
     }
 }
 
@@ -1000,7 +1081,12 @@ int hq_render(struct HQState *st, uint32_t *px)
     }
     if (cell_key != st->cell) build_cellmask(st->cell);
     key = overlay_key(st);
-    skey = (hash_str(5381, st->status) * 31 + (unsigned long)(st->pb_pos + 10)) * 67 + (unsigned long)st->vol;
+    {   /* the seek bar counts as changed when its knob moves a whole pixel */
+        long pbk = st->pb_pos < 0 ? st->pb_pos : 16 + (long)(st->pb_x1 - st->pb_x0) * st->pb_pos / 1000;
+        skey = (hash_str(5381, st->status) * 31 + (unsigned long)(pbk + 10)) * 67 + (unsigned long)st->vol;
+        band_parts = (pbk != ov_pb_key ? 2 : 0) | (st->vol != ov_vol_key ? 4 : 0);
+        ov_pb_key = pbk; ov_vol_key = st->vol;
+    }
     if (!ov_valid || key != ov_key) {
         build_overlay(st);
         ov_key = key;
@@ -1012,7 +1098,10 @@ int hq_render(struct HQState *st, uint32_t *px)
         /* only the status line or the seek bar changed: redraw that band too
            (the seek bar and volume aren't in the overlay: the text is) */
         unsigned long tkey = hash_str(5381, st->status);
-        if (tkey != ov_text_key && !status_only(st)) build_overlay(st);
+        if (tkey != ov_text_key) {
+            band_parts |= 1;
+            if (!status_only(st)) build_overlay(st);
+        }
         ov_text_key = tkey;
         ov_status_key = skey;
         band = 1;
@@ -1083,20 +1172,43 @@ int hq_render(struct HQState *st, uint32_t *px)
 
 status_band:
     if (band && !full) {
-        /* the seek knob reaches pb_t * 1.9 past the bar's start */
-        int bx0 = (st->status_x && st->status_x < st->pb_x0 - st->pb_t * 2 ? st->status_x : st->pb_x0 - st->pb_t * 2) - 3;
-        int by0 = st->pb_y - st->pb_t * 2 - 2, bx1 = st->w, by1 = st->status_y + st->status_px * 26 / 10 + 2;     /* two lines */
-        if (st->vol_x1 > st->vol_x0 && st->vol_y - st->vol_r - 2 < by0) by0 = st->vol_y - st->vol_r - 2;
-        if (st->status_x == 0 && st->text_x < bx0) bx0 = st->text_x - 2;
+        /* only the parts that changed: the status text, the seek bar (its
+           knob reaches pb_t * 1.9 past the bar's ends), the volume */
+        int bx0 = st->w, by0 = st->h, bx1 = 0, by1 = 0, kr = st->pb_t * 2 + 2;
+        if (band_parts & 1) {
+            int tx0 = (st->status_x ? st->status_x : st->text_x) - 3;
+            int ty0 = st->status_y - st->status_px / 4 - 2, ty1 = st->status_y + st->status_px * 26 / 10 + 2;  /* two lines */
+            if (tx0 < bx0) bx0 = tx0;
+            if (ty0 < by0) by0 = ty0;
+            bx1 = st->w;
+            if (ty1 > by1) by1 = ty1;
+        }
+        if ((band_parts & 2) && st->pb_x1 > st->pb_x0) {
+            if (st->pb_x0 - kr - 1 < bx0) bx0 = st->pb_x0 - kr - 1;
+            if (st->pb_x1 + kr + 2 > bx1) bx1 = st->pb_x1 + kr + 2;
+            if (st->pb_y - kr - 1 < by0) by0 = st->pb_y - kr - 1;
+            if (st->pb_y + kr + 2 > by1) by1 = st->pb_y + kr + 2;
+        }
+        if ((band_parts & 4) && st->vol_x1 > st->vol_x0) {
+            int vr = st->vol_r > kr ? st->vol_r : kr;
+            if (st->vol_icon_x - st->vol_r - 2 < bx0) bx0 = st->vol_icon_x - st->vol_r - 2;
+            if (st->vol_x1 + kr + 2 > bx1) bx1 = st->vol_x1 + kr + 2;
+            if (st->vol_y - vr - 2 < by0) by0 = st->vol_y - vr - 2;
+            if (st->vol_y + vr + 3 > by1) by1 = st->vol_y + vr + 3;
+        }
         if (bx0 < 0) bx0 = 0;
         if (by0 < 0) by0 = 0;
+        if (bx1 > st->w) bx1 = st->w;
         if (by1 > st->h) by1 = st->h;
         if (st->dirty_w && by0 < y1 && by1 > y0) by0 = y1 > by0 ? y1 : by0;     /* don't overlap the first rect */
         if (bx1 > bx0 && by1 > by0) {
             for (y = by0; y < by1; y++)
                 memcpy(px + y * st->w + bx0, bg.px + y * st->w + bx0, (size_t)(bx1 - bx0) * 4);
+            /* drawn only inside the restored area */
+            out.cx0 = bx0; out.cy0 = by0; out.cx1 = bx1; out.cy1 = by1;
             draw_progress(&out, st);
             draw_volume(&out, st);
+            out.cx1 = 0;
             rg_over_rect(&out, &ov, ov_x0, ov_x1, bx0, by0, bx1, by1);
             st->dirty2_x = bx0; st->dirty2_y = by0; st->dirty2_w = bx1 - bx0; st->dirty2_h = by1 - by0;
         }

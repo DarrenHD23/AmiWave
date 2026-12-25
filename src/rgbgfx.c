@@ -521,11 +521,34 @@ void rf_text(struct RBuf *b, struct RFont *f, int x, int y, const char *s, int m
         if (g->a) {
             gx = (int)(pen >> 16) + g->x;
             gy = y + g->y;
-            for (j = 0; j < g->h; j++) {
-                const unsigned char *row = g->a + j * g->w;
-                for (i = 0; i < g->w; i++)
-                    if (row[i]) plot(b, gx + i, gy + j, c, a * row[i] / 255);
-            }
+            if (a > 0 && gx >= XL(b) && gx + g->w - 1 <= XR(b) && gy >= YT(b) && gy + g->h - 1 <= YB(b)) {
+                /* wholly inside: plot() without its checks, and no divide */
+                unsigned cr = (c >> 16) & 255, cg = (c >> 8) & 255, cb = c & 255, aa = a > 255 ? 255 : a;
+                for (j = 0; j < g->h; j++) {
+                    const unsigned char *row = g->a + j * g->w;
+                    uint32_t *p = b->px + (gy + j) * b->w + gx;
+                    for (i = 0; i < g->w; i++) {
+                        unsigned v = row[i], al, a1, ia;
+                        uint32_t d;
+                        if (!v) continue;
+                        v *= aa;
+                        al = (v + (v >> 8) + 1) >> 8;       /* aa * row[i] / 255 */
+                        if (!al) continue;
+                        a1 = al + (al >> 7);
+                        ia = 256 - a1;
+                        d = p[i];
+                        p[i] = ((((d >> 24) * ia >> 8) + al) << 24)
+                             | (((((d >> 16) & 255) * ia + cr * a1) >> 8) << 16)
+                             | (((((d >> 8) & 255) * ia + cg * a1) >> 8) << 8)
+                             | ((((d & 255) * ia + cb * a1) >> 8));
+                    }
+                }
+            } else
+                for (j = 0; j < g->h; j++) {
+                    const unsigned char *row = g->a + j * g->w;
+                    for (i = 0; i < g->w; i++)
+                        if (row[i]) plot(b, gx + i, gy + j, c, a * row[i] / 255);
+                }
         }
         pen += adv;
     }
