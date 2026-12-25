@@ -793,36 +793,6 @@ static LONG mhi_fill(struct Player *pl, UBYTE *buf)
    - Not every driver signals reliably, so the loop also polls 25 times a
      second.
    - A driver that ran dry may need MHIStop + MHIPlay to start again. */
-/* dsp3210mpeg.device (behind mhimdev) plays only MPEG-1: layer II, or
-   layer III at 32 kHz and 112 kbit/s at most; it takes anything else
-   and stays silent. 0 if it can play mi, else why not. */
-static const char *mdev_cant(const struct Mp3Info *mi)
-{
-    unsigned long kbps;
-    if (!mi->samplerate || !mi->layer) return NULL;         /* not known: let it try */
-    if (mi->samplerate != 32000 && mi->samplerate != 44100 && mi->samplerate != 48000)
-        return " can't play MPEG-2 files: 68k decoding";
-    if (mi->layer == 2) return NULL;
-    kbps = mi->bitrate / 1000;
-    if (mi->duration_ms > 1000 && mi->bytes)                /* average, for VBR */
-        kbps = (unsigned long)((unsigned long long)mi->bytes * 8 / mi->duration_ms);
-    if (mi->samplerate != 32000 || kbps > 112)
-        return " plays only 32 kHz MP3s up to 112 kbps: 68k decoding";
-    return NULL;
-}
-
-static int is_mdev_path(const char *p)
-{
-    char lo[64];
-    int i;
-    const char *f = strrchr(p, '/'), *c = strrchr(p, ':');
-    if (!f || (c && c > f)) f = c;
-    f = f ? f + 1 : p;
-    for (i = 0; f[i] && i < 63; i++) lo[i] = (f[i] >= 'A' && f[i] <= 'Z') ? f[i] + 32 : f[i];
-    lo[i] = 0;
-    return strstr(lo, "mdev") != NULL;
-}
-
 static int run_mhi(struct Player *pl, int *finished, int *failed)
 {
     struct PlayerShared *ps = pl->ps;
@@ -854,10 +824,6 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
 
     *finished = 0;
     *failed = 0;
-    if (is_mdev_path(ps->mhi_driver)) {
-        const char *why = mdev_cant(&pl->src.mi);
-        if (why) { mhi_failed(pl, why); *failed = 1; return PC_NONE; }
-    }
     if (pl->mhi_keep) {
         fresh = 0;
         /* mhimdev's decoder from the last track: ready at once */
@@ -1047,12 +1013,6 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                     ps->samplerate = mi.samplerate;
                     if (!ps->bitrate) ps->bitrate = mi.bitrate / 1000;
                     ReleaseSemaphore(&ps->lock);
-                    if (mdev) {                 /* a stream dsp3210mpeg can't play */
-                        const char *why;
-                        mi.duration_ms = 0;
-                        why = mdev_cant(&mi);
-                        if (why) { mhi_failed(pl, why); *failed = 1; result = PC_NONE; goto out; }
-                    }
                 }
             }
             sizes[i] = n;
