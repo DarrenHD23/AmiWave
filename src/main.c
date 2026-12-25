@@ -1081,7 +1081,7 @@ static void build_texts(const char **title, const char **artist, char *status)
         typedef char names_complete[(sizeof(names) / sizeof(names[0]) == 7 && NDECODERS == 7) ? 1 : -1];
         (void)sizeof(names_complete);
         if (status[0]) strcat(status, "   ");
-        if (dsp_note[0]) strncat(status, dsp_note, sizeof(status) - strlen(status) - 1);
+        if (dsp_note[0]) strncat(status, dsp_note, 60);
         else if (app.decoder >= 0 && app.decoder < NDECODERS && names[app.decoder]) {
             strcat(status, names[app.decoder]);
             if (app.decoder == DEC_MHI) {
