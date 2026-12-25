@@ -953,6 +953,35 @@ mad_fixed_t III_requantize(unsigned int value, signed int exp)
 # define MASK1BIT(cache, sz)  \
     ((cache) & (1 << ((sz) - 1)))
 
+/* AmiWave: on the 68k (big-endian, bit-fields from the top) the Huffman
+   table entries are read as one 16-bit word and taken apart with shifts:
+   gcc would use BFEXTU for each field, which is slow on the 68060 */
+# if defined(__mc68000__) && defined(__GNUC__)
+#  define HP_WORD(p)       (*(unsigned short const *) (p))
+#  define HP_FINAL(p, w)   ((w) & 0x8000)
+#  define HP_BITS(p, w)    (((w) >> 12) & 7)
+#  define HP_OFFSET(p, w)  ((w) & 0xfff)
+#  define HP_HLEN(p, w)    (((w) >> 12) & 7)
+#  define HP_X(p, w)       (((w) >> 8) & 15)
+#  define HP_Y(p, w)       (((w) >> 4) & 15)
+#  define HQ_V(p, w)       ((w) & 0x0800)
+#  define HQ_W(p, w)       ((w) & 0x0400)
+#  define HQ_X(p, w)       ((w) & 0x0200)
+#  define HQ_Y(p, w)       ((w) & 0x0100)
+# else
+#  define HP_WORD(p)       0
+#  define HP_FINAL(p, w)   ((p)->final)
+#  define HP_BITS(p, w)    ((p)->ptr.bits)
+#  define HP_OFFSET(p, w)  ((p)->ptr.offset)
+#  define HP_HLEN(p, w)    ((p)->value.hlen)
+#  define HP_X(p, w)       ((p)->value.x)
+#  define HP_Y(p, w)       ((p)->value.y)
+#  define HQ_V(p, w)       ((p)->value.v)
+#  define HQ_W(p, w)       ((p)->value.w)
+#  define HQ_X(p, w)       ((p)->value.x)
+#  define HQ_Y(p, w)       ((p)->value.y)
+# endif
+
 /* AmiWave: III_huffdecode() reads its bit cache in whole bytes once the
    first read has lined it up (left == CHAR_BIT): the same as mad_bit_read()
    then, without the generality */
@@ -990,6 +1019,7 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
   register mad_fixed_t *xrptr;
   mad_fixed_t const *sfbound;
   register unsigned long bitcache;
+  unsigned int hw;          /* AmiWave: the table entry, see HP_WORD */
 
   bits_left = (signed) channel->part2_3_length - (signed) part2_length;
   if (bits_left < 0)
@@ -1085,19 +1115,21 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
       clumpsz = startbits;
       pair    = &table[MASK(bitcache, cachesz, clumpsz)];
 
-      while (!pair->final) {
+      hw = HP_WORD(pair);
+      while (!HP_FINAL(pair, hw)) {
 	cachesz -= clumpsz;
 
-	clumpsz = pair->ptr.bits;
-	pair    = &table[pair->ptr.offset + MASK(bitcache, cachesz, clumpsz)];
+	clumpsz = HP_BITS(pair, hw);
+	pair    = &table[HP_OFFSET(pair, hw) + MASK(bitcache, cachesz, clumpsz)];
+	hw      = HP_WORD(pair);
       }
 
-      cachesz -= pair->value.hlen;
+      cachesz -= HP_HLEN(pair, hw);
 
       if (linbits) {
 	/* x (0..14) */
 
-	value = pair->value.x;
+	value = HP_X(pair, hw);
 
 	switch (value) {
 	case 0:
@@ -1132,7 +1164,7 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
 
 	/* y (0..14) */
 
-	value = pair->value.y;
+	value = HP_Y(pair, hw);
 
 	switch (value) {
 	case 0:
@@ -1168,7 +1200,7 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
       else {
 	/* x (0..1) */
 
-	value = pair->value.x;
+	value = HP_X(pair, hw);
 
 	if (value == 0)
 	  xrptr[0] = 0;
@@ -1186,7 +1218,7 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
 
 	/* y (0..1) */
 
-	value = pair->value.y;
+	value = HP_Y(pair, hw);
 
 	if (value == 0)
 	  xrptr[1] = 0;
@@ -1233,14 +1265,16 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
       quad = &table[MASK(bitcache, cachesz, 4)];
 
       /* quad tables guaranteed to have at most one extra lookup */
-      if (!quad->final) {
+      hw = HP_WORD(quad);
+      if (!HP_FINAL(quad, hw)) {
 	cachesz -= 4;
 
-	quad = &table[quad->ptr.offset +
-		      MASK(bitcache, cachesz, quad->ptr.bits)];
+	quad = &table[HP_OFFSET(quad, hw) +
+		      MASK(bitcache, cachesz, HP_BITS(quad, hw))];
+	hw   = HP_WORD(quad);
       }
 
-      cachesz -= quad->value.hlen;
+      cachesz -= HP_HLEN(quad, hw);
 
       if (xrptr == sfbound) {
 	sfbound += *sfbwidth++;
@@ -1255,12 +1289,12 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
 
       /* v (0..1) */
 
-      xrptr[0] = quad->value.v ?
+      xrptr[0] = HQ_V(quad, hw) ?
 	(MASK1BIT(bitcache, cachesz--) ? -requantized : requantized) : 0;
 
       /* w (0..1) */
 
-      xrptr[1] = quad->value.w ?
+      xrptr[1] = HQ_W(quad, hw) ?
 	(MASK1BIT(bitcache, cachesz--) ? -requantized : requantized) : 0;
 
       xrptr += 2;
@@ -1278,12 +1312,12 @@ enum mad_error III_huffdecode(struct mad_bitptr *ptr, mad_fixed_t xr[576],
 
       /* x (0..1) */
 
-      xrptr[0] = quad->value.x ?
+      xrptr[0] = HQ_X(quad, hw) ?
 	(MASK1BIT(bitcache, cachesz--) ? -requantized : requantized) : 0;
 
       /* y (0..1) */
 
-      xrptr[1] = quad->value.y ?
+      xrptr[1] = HQ_Y(quad, hw) ?
 	(MASK1BIT(bitcache, cachesz--) ? -requantized : requantized) : 0;
 
       xrptr += 2;
