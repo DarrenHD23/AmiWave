@@ -334,21 +334,66 @@ static int draw_leds(struct RBuf *b, struct HQState *st, int only_changed)
 
 /* ---- Battery Buddy styles through the canvas ----------------------------- */
 
+/* ---- which parts of the visualiser a frame touches ----
+   The visualiser area is cut into TILE x TILE tiles; every shape marks the
+   tiles under it. A frame then restores, draws and sends only the tiles
+   this frame or the last one touched: the empty space between bars,
+   around a wave or around particles costs nothing. */
+#define TILE 16
+static unsigned char *tl_prev, *tl_cur;
+static int tl_w, tl_h, tl_x0, tl_y0, tl_valid, tl_on;
+
+static void tl_mark(int x0, int y0, int x1, int y1)     /* pixels, inclusive */
+{
+    int tx0, ty0, tx1, ty1, ty;
+    if (!tl_on) return;
+    x0 -= 2; y0 -= 2; x1 += 2; y1 += 2;                  /* antialiased edges */
+    tx0 = (x0 - tl_x0) / TILE; tx1 = (x1 - tl_x0) / TILE;
+    ty0 = (y0 - tl_y0) / TILE; ty1 = (y1 - tl_y0) / TILE;
+    if (x1 < tl_x0 || y1 < tl_y0) return;
+    if (tx0 < 0) tx0 = 0;
+    if (ty0 < 0) ty0 = 0;
+    if (tx1 >= tl_w) tx1 = tl_w - 1;
+    if (ty1 >= tl_h) ty1 = tl_h - 1;
+    for (ty = ty0; ty <= ty1; ty++)
+        if (tx1 >= tx0) memset(tl_cur + ty * tl_w + tx0, 1, (size_t)(tx1 - tx0 + 1));
+}
+#define TLF(v) ((v) / FX)
+
 static void cv_rect(void *c, int x0, int y0, int x1, int y1, uint32_t col, int a)
-{ rg_rrect((struct RBuf *)c, x0, y0, x1, y1, 0, col, a); }
+{ tl_mark(TLF(x0), TLF(y0), TLF(x1), TLF(y1)); rg_rrect((struct RBuf *)c, x0, y0, x1, y1, 0, col, a); }
 static void cv_rrect(void *c, int x0, int y0, int x1, int y1, int r, uint32_t col, int a)
-{ rg_rrect((struct RBuf *)c, x0, y0, x1, y1, r, col, a); }
+{ tl_mark(TLF(x0), TLF(y0), TLF(x1), TLF(y1)); rg_rrect((struct RBuf *)c, x0, y0, x1, y1, r, col, a); }
 static void cv_disc(void *c, int x, int y, int r, uint32_t col, int a)
-{ rg_disc((struct RBuf *)c, x, y, r, col, a); }
+{ tl_mark(TLF(x - r), TLF(y - r), TLF(x + r), TLF(y + r)); rg_disc((struct RBuf *)c, x, y, r, col, a); }
 static void cv_ring(void *c, int x, int y, int r, int t, uint32_t col, int a)
-{ rg_ring((struct RBuf *)c, x, y, r, t, col, a); }
+{ tl_mark(TLF(x - r - t), TLF(y - r - t), TLF(x + r + t), TLF(y + r + t)); rg_ring((struct RBuf *)c, x, y, r, t, col, a); }
 static void cv_line(void *c, int x0, int y0, int x1, int y1, int t, uint32_t col, int a)
-{ rg_capsule((struct RBuf *)c, x0, y0, x1, y1, t / 2 < FX / 2 ? FX / 2 : t / 2, col, a); }
+{
+    int rad = t / 2 < FX / 2 ? FX / 2 : t / 2;
+    tl_mark(TLF((x0 < x1 ? x0 : x1) - rad), TLF((y0 < y1 ? y0 : y1) - rad),
+            TLF((x0 > x1 ? x0 : x1) + rad), TLF((y0 > y1 ? y0 : y1) + rad));
+    rg_capsule((struct RBuf *)c, x0, y0, x1, y1, rad, col, a);
+}
 static void cv_poly(void *c, const int *p, int n, uint32_t col, int a)
-{ rg_poly((struct RBuf *)c, p, n, col, a); }
+{
+    int i, x0 = p[0], y0 = p[1], x1 = p[0], y1 = p[1];
+    for (i = 1; i < n; i++) {
+        if (p[i * 2] < x0) x0 = p[i * 2];
+        if (p[i * 2] > x1) x1 = p[i * 2];
+        if (p[i * 2 + 1] < y0) y0 = p[i * 2 + 1];
+        if (p[i * 2 + 1] > y1) y1 = p[i * 2 + 1];
+    }
+    tl_mark(TLF(x0), TLF(y0), TLF(x1), TLF(y1));
+    rg_poly((struct RBuf *)c, p, n, col, a);
+}
 static void cv_text(void *c, int x, int y, const char *s, uint32_t col, int a)
 {
-    if (f_small_viz) rf_text((struct RBuf *)c, f_small_viz, x / FX, y / FX + rf_ascent(f_small_viz) / 2, s, 400, col, a);
+    if (f_small_viz) {
+        int px = fpx_viz;
+        tl_mark(TLF(x) - 2, TLF(y) - px, TLF(x) + rf_width(f_small_viz, s) + 2, TLF(y) + px);
+        rf_text((struct RBuf *)c, f_small_viz, x / FX, y / FX + rf_ascent(f_small_viz) / 2, s, 400, col, a);
+    }
 }
 
 static void draw_viz(struct RBuf *b, const struct HQState *st)
@@ -651,6 +696,83 @@ static void build_overlay(const struct HQState *st)
     }
 }
 
+/* one frame of a visualiser style by tiles; 0: do it the whole way */
+static int tiles_frame(struct HQState *st, uint32_t *px)
+{
+    struct RBuf out;
+    int w = (st->vw + TILE - 1) / TILE, h = (st->vh + TILE - 1) / TILE, y, ty, tx, n = 0;
+    unsigned char *t;
+    /* the overlay must not reach into the visualiser */
+    for (y = st->vy < 0 ? 0 : st->vy; y < st->vy + st->vh && y < st->h; y++)
+        if (ov_x1[y] >= 0 && ov_x1[y] >= st->vx && ov_x0[y] < st->vx + st->vw) return 0;
+    if (!tl_valid || tl_w != w || tl_h != h || tl_x0 != st->vx || tl_y0 != st->vy) {
+        free(tl_prev); free(tl_cur);
+        tl_prev = malloc((size_t)w * h);
+        tl_cur = malloc((size_t)w * h);
+        if (!tl_prev || !tl_cur) { free(tl_prev); free(tl_cur); tl_prev = tl_cur = NULL; tl_valid = 0; return 0; }
+        tl_w = w; tl_h = h; tl_x0 = st->vx; tl_y0 = st->vy;
+        /* everything may hold an old picture: restore it all once */
+        memset(tl_prev, 1, (size_t)w * h);
+        tl_valid = 1;
+    }
+    /* put the background back where the last frame drew */
+    for (ty = 0; ty < h; ty++)
+        for (tx = 0; tx < w; tx++) {
+            int ya, yb, xa, xb, k;
+            if (!tl_prev[ty * w + tx]) continue;
+            k = tx;
+            while (k + 1 < w && tl_prev[ty * w + k + 1]) k++;
+            xa = st->vx + tx * TILE; xb = st->vx + (k + 1) * TILE;
+            ya = st->vy + ty * TILE; yb = ya + TILE;
+            if (xb > st->vx + st->vw) xb = st->vx + st->vw;
+            if (yb > st->vy + st->vh) yb = st->vy + st->vh;
+            if (xa < 0) xa = 0;
+            if (xb > st->w) xb = st->w;
+            for (y = ya < 0 ? 0 : ya; y < yb && y < st->h; y++)
+                memcpy(px + y * st->w + xa, bg.px + y * st->w + xa, (size_t)(xb - xa) * 4);
+            tx = k;
+        }
+    memset(tl_cur, 0, (size_t)w * h);
+    out.px = px; out.w = st->w; out.h = st->h;
+    tl_on = 1;
+    draw_viz(&out, st);
+    tl_on = 0;
+    /* send what either frame touched: runs of tiles per tile row, merged
+       with the row above when they line up */
+    st->dirty_x = st->dirty_y = st->dirty_w = st->dirty_h = 0;
+    st->nrects = 0;
+    for (ty = 0; ty < h; ty++)
+        for (tx = 0; tx < w; tx++) {
+            int k, xa, xb, ya, yb, j;
+            if (!(tl_prev[ty * w + tx] | tl_cur[ty * w + tx])) continue;
+            k = tx;
+            while (k + 1 < w && (tl_prev[ty * w + k + 1] | tl_cur[ty * w + k + 1])) k++;
+            xa = st->vx + tx * TILE; xb = st->vx + (k + 1) * TILE;
+            ya = st->vy + ty * TILE; yb = ya + TILE;
+            if (xb > st->vx + st->vw) xb = st->vx + st->vw;
+            if (yb > st->vy + st->vh) yb = st->vy + st->vh;
+            if (xa < 0) xa = 0;
+            if (ya < 0) ya = 0;
+            if (xb > st->w) xb = st->w;
+            if (yb > st->h) yb = st->h;
+            for (j = 0; j < st->nrects; j++)       /* the same run one row up */
+                if (st->rects[j].x == xa && st->rects[j].w == xb - xa && st->rects[j].y + st->rects[j].h == ya) break;
+            if (j < st->nrects) st->rects[j].h += yb - ya;
+            else if (st->nrects < HQ_MAX_RECTS) {
+                st->rects[st->nrects].x = xa; st->rects[st->nrects].y = ya;
+                st->rects[st->nrects].w = xb - xa; st->rects[st->nrects].h = yb - ya;
+                st->nrects++;
+            } else n = 1;                          /* too many: send the whole area */
+            tx = k;
+        }
+    if (n) {
+        st->nrects = 0;
+        st->dirty_x = st->vx; st->dirty_y = st->vy; st->dirty_w = st->vw; st->dirty_h = st->vh;
+    }
+    t = tl_prev; tl_prev = tl_cur; tl_cur = t;
+    return 1;
+}
+
 int hq_render(struct HQState *st, uint32_t *px)
 {
     struct RBuf out;
@@ -716,6 +838,12 @@ int hq_render(struct HQState *st, uint32_t *px)
             goto status_band;
         }
     }
+
+    /* a visualiser style: only the tiles this frame or the last one drew on,
+       when nothing of the overlay lies over the visualiser */
+    if (!full && !st->vis_off && st->mode >= 3 && st->viz && tiles_frame(st, px))
+        goto status_band;
+    tl_valid = 0;
 
     if (full) { x0 = 0; y0 = 0; x1 = st->w; y1 = st->h; }
     else if (st->vis_off) { x0 = y0 = x1 = y1 = 0; }
