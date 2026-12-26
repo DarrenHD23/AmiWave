@@ -2315,7 +2315,20 @@ static BOOL choose_mhi_driver(void)
             drawer[n] = 0;
         }
     }
-    fr = AllocAslRequestTags(ASL_FileRequest,
+    {   /* a size and place of its own: from the borderless window (no title
+           bar) ASL worked one out that left only its gadgets showing */
+        WORD rw = 340, rh = app.scr->Height * 6 / 10, rl, rt;
+        if (rh < 200) rh = 200;
+        if (rh > app.scr->Height - 20) rh = app.scr->Height - 20;
+        rl = app.win->LeftEdge + 20;
+        rt = app.win->TopEdge + 10;
+        if (rl + rw > app.scr->Width) rl = app.scr->Width - rw;
+        if (rt + rh > app.scr->Height) rt = app.scr->Height - rh;
+        if (rl < 0) rl = 0;
+        if (rt < app.scr->BarHeight + 1) rt = app.scr->BarHeight + 1;
+        fr = AllocAslRequestTags(ASL_FileRequest,
+                             ASLFR_InitialLeftEdge, rl, ASLFR_InitialTopEdge, rt,
+                             ASLFR_InitialWidth, rw, ASLFR_InitialHeight, rh,
                              ASLFR_TitleText, AWT "Choose the MHI driver",
                              ASLFR_InitialDrawer, AWT drawer,
                              ASLFR_InitialFile, AWT file,
@@ -2325,6 +2338,7 @@ static BOOL choose_mhi_driver(void)
                              ASLFR_Window, AWT app.win,
                              ASLFR_SleepWindow, TRUE,
                              TAG_DONE);
+    }
     if (!fr) return FALSE;
     if (AslRequest(fr, NULL) && fr->fr_File && fr->fr_File[0]) {
         char path[256];
