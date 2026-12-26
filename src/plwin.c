@@ -246,8 +246,27 @@ void plwin_add_files(void)
                                        ASLFR_RejectIcons, TRUE,
                                        TAG_DONE);
     if (!fr_files) return;
-    if (!AslRequestTags(fr_files, ASLFR_Window, AWT app.plwin, ASLFR_SleepWindow, TRUE, TAG_DONE))
-        return;
+    if (app.plwin) {
+        if (!AslRequestTags(fr_files, ASLFR_Window, AWT app.plwin, ASLFR_SleepWindow, TRUE, TAG_DONE))
+            return;
+    } else {
+        /* from the main window (a skin): a size and place of our own, as
+           ASL makes a useless one from a window without a title bar */
+        struct Screen *sc = app.scr;
+        WORD rw = 360, rh = sc->Height * 6 / 10, rl, rt;
+        if (rh < 200) rh = 200;
+        if (rh > sc->Height - 20) rh = sc->Height - 20;
+        rl = app.win ? app.win->LeftEdge + 20 : 40;
+        rt = app.win ? app.win->TopEdge + 10 : 20;
+        if (rl + rw > sc->Width) rl = sc->Width - rw;
+        if (rt + rh > sc->Height) rt = sc->Height - rh;
+        if (rl < 0) rl = 0;
+        if (rt < sc->BarHeight + 1) rt = sc->BarHeight + 1;
+        if (!AslRequestTags(fr_files, ASLFR_Window, AWT app.win, ASLFR_SleepWindow, TRUE,
+                            ASLFR_InitialLeftEdge, rl, ASLFR_InitialTopEdge, rt,
+                            ASLFR_InitialWidth, rw, ASLFR_InitialHeight, rh, TAG_DONE))
+            return;
+    }
 
     detach();
     if (fr_files->fr_NumArgs > 0) {
@@ -332,6 +351,13 @@ static void remove_selected(void)
     if (selected >= app.pl.count) selected = app.pl.count - 1;
     attach();
     app_playlist_changed();
+}
+
+/* the main window's skinned playlist removes an entry */
+void plwin_remove(LONG index)
+{
+    selected = index;
+    remove_selected();
 }
 
 static void move_selected(int dir)

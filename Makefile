@@ -99,7 +99,8 @@ LDFLAGS  = $(CPU) $(SYS) $(STRIP)
 SRC = src/main.c src/player.c src/source.c src/playlist.c src/plwin.c src/vis.c \
       src/ppcdecoder.c src/dspvis.c src/dspmp3.c src/rgbgfx.c src/hqrender.c src/fontdata.c \
       src/viz.c src/mp3info.c src/mhi.c src/mp3spec.c src/l3spec.c \
-      src/radio.c src/radiowin.c src/tls.c src/zz9k.c src/cardin.c src/armgfx.c
+      src/radio.c src/radiowin.c src/tls.c src/zz9k.c src/cardin.c src/armgfx.c \
+      src/skin.c src/skinwin.c src/inflate.c
 MAD = libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huffman.c \
       libmad/layer12.c libmad/layer3.c libmad/stream.c libmad/synth.c \
       libmad/timer.c libmad/version.c
@@ -207,6 +208,7 @@ dist: $(EXE)
 	  cp AmiWaveMP3.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWaveMP3.dsp not built (dsp/build.sh)"; \
 	  cp AmiWave.arm $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.arm not built (arm/Makefile)"; \
 	fi
+	mkdir -p $(DIST)/AmiWave/skins && cp skins/*.wsz $(DIST)/AmiWave/skins/
 	cp README.md $(DIST)/AmiWave/AmiWave.readme
 	cp $(ICON) $(DIST)/AmiWave/AmiWave.info 2>/dev/null || true
 	[ ! -f $(DIST)/AmiWave/DSPMonitor ] || cp extras/DSPMonitor-glow.info $(DIST)/AmiWave/DSPMonitor.info

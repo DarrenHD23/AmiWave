@@ -65,6 +65,13 @@ struct PlayerShared {
     unsigned char mhi_lg[128];  /* MHI: spectrum read from the MP3 data   */
     volatile ULONG mhi_seq;     /* changes when mhi_lg does               */
     volatile int mhi_eq;        /* EQ_... preset for the MHI driver       */
+    /* the graphic equaliser (68k libmad decoding and 10-band MHI drivers):
+       -12..+12 dB per band (60 Hz .. 16 kHz), a preamp of the same range;
+       eq_seq changes whenever any of it does */
+    volatile signed char eq_band[10];
+    volatile signed char eq_pre;
+    volatile int eq_on;
+    volatile ULONG eq_seq;
 
     /* player -> GUI (under lock) */
     int   state;

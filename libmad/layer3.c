@@ -2556,6 +2556,32 @@ void III_imdct_lo(mad_fixed_t const X[18], mad_fixed_t output[36],
  * NAME:	III_decode()
  * DESCRIPTION:	decode frame main_data
  */
+# if !defined(AW_L3_SPECTRUM)
+/* AmiWave: the graphic equaliser. The player points this at 576 gains for
+   the lines of a long block followed by 32 for the subbands of a short one
+   (whose lines are only 1/3 as fine); NULL when the curve is flat */
+mad_fixed_t const *volatile aw_eq_gain;
+
+static void aw_eq_apply(mad_fixed_t xr[576], struct channel const *channel, unsigned int n)
+{
+  mad_fixed_t const *g = aw_eq_gain;
+  unsigned int i = 0, sb;
+  if (!g) return;
+  if (n > 576) n = 576;
+  if (channel->block_type != 2 || (channel->flags & mixed_block_flag)) {
+    unsigned int e = channel->block_type == 2 ? 36 : n;
+    for (; i < e; ++i)
+      if (xr[i]) xr[i] = mad_f_mul(xr[i], g[i]);
+  }
+  for (sb = i / 18; sb < 32 && i < n; ++sb) {
+    mad_fixed_t k = g[576 + sb];
+    unsigned int e = (sb + 1) * 18;
+    for (; i < e && i < n; ++i)
+      if (xr[i]) xr[i] = mad_f_mul(xr[i], k);
+  }
+}
+# endif
+
 static
 enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
 			  struct sideinfo *si, unsigned int nch)
@@ -2674,6 +2700,9 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
 
       if (channel->block_type == 2) {
 	III_reorder(xr[ch], channel, sfbwidth[ch]);
+# if !defined(AW_L3_SPECTRUM)
+	if (aw_eq_gain) aw_eq_apply(xr[ch], channel, 576);
+# endif
 
 # if !defined(OPT_STRICT)
 	/*
@@ -2690,6 +2719,9 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
       else {
 	/* AmiWave: a butterfly reaches 8 lines into either subband */
 	unsigned int al = (nz[ch] + 8 + 17) / 18 * 18;
+# if !defined(AW_L3_SPECTRUM)
+	if (aw_eq_gain) aw_eq_apply(xr[ch], channel, nz[ch]);
+# endif
 	III_aliasreduce(xr[ch], al < 576 ? al : 576);
       }
 

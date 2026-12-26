@@ -38,6 +38,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <stdint.h>
+#include <stdlib.h>
 
 #include "app.h"
 #include "vis.h"
@@ -50,6 +51,8 @@
 #include "mhi.h"
 #include "hqrender.h"
 #include "viz.h"
+#include "skin.h"
+#include "skinwin.h"
 
 #ifdef __mc68000__
 long __oslibversion = 39;      /* auto-opened libraries: OS 3.0+ */
@@ -183,6 +186,7 @@ static struct Window *arm_win;
 static BOOL ppc_gfx_failed;     /* don't keep retrying */
 static LONG hq_fb_size;
 static BOOL reopen_pending;
+static int skin_mode;           /* the main window shows a Winamp skin */
 static char wintitle[AW_STR + 16];
 static ULONG last_vis_seq, ticks_since_vis, tick_count, idle_ticks;
 
@@ -388,7 +392,8 @@ static void setup_fonts(void)
 /* the LED wall needs one bar per column; the Battery Buddy styles use 32 */
 static void setup_vis(void)
 {
-    if (IS_BB(app.mode)) vis_setup(&vis, VIZ_BANDS, 64);
+    if (skin_mode) vis_setup(&vis, 19, 16);    /* the skin's own 19 bars */
+    else if (IS_BB(app.mode)) vis_setup(&vis, VIZ_BANDS, 64);
     else vis_setup(&vis, lay.cols, lay.rows);
 }
 
@@ -1588,6 +1593,8 @@ static void p96_free(void) { }
 static const char *direct_format(void) { return NULL; }
 #endif
 
+static void send_rects(struct HQRect *r, int n);
+
 /* sends what a frame changed: the main rectangle, the status band and the
    list of LED cell rectangles */
 static void hq_send(const struct HQState *s)
@@ -1600,6 +1607,13 @@ static void hq_send(const struct HQState *s)
         r[n].x = s->rects[i].x; r[n].y = s->rects[i].y; r[n].w = s->rects[i].w; r[n].h = s->rects[i].h;
         n++;
     }
+    if (n) send_rects(r, n);
+}
+
+/* sends rectangles of hq_fb to the window, the fastest way there is */
+static void send_rects(struct HQRect *r, int n)
+{
+    int i;
     if (!n) return;
     if (app.direct && direct_send(r, n)) { copy_path = " direct"; return; }
     /* many small LED cells: one call per cell costs more than sending the
@@ -1819,9 +1833,15 @@ static void render_hq(int ahead)
     t_acc_copy += eclock() - t1;
 }
 
+static void render_skin(void);
+
 static void render_frame(int ahead)
 {
     ULONG t0, t1;
+    if (skin_mode && hq_active) {
+        render_skin();
+        return;
+    }
     if (hq_active) {
         render_hq(ahead);
         if (hq_active) return;
@@ -2084,7 +2104,8 @@ static void next_track(int dir)
         app_play(app.cur);             /* back to the start of this one */
         return;
     }
-    app_play(app.cur + dir);
+    if (app.shuffle && dir > 0 && app.pl.count > 1) app_play(random_track());
+    else app_play(app.cur + dir);
 }
 
 static void toggle_fav(void)
@@ -2237,7 +2258,10 @@ static void status_changed(void)
         } else if (disp_state == PS_ERROR || (disp_state == PS_STOPPED && finished))
             pending_seek_pm = -1;
     }
-    if (finished && app.pl.count > 0) app_play(app.cur + 1);
+    if (finished && app.pl.count > 0) {
+        if (app.shuffle && app.pl.count > 1) app_play(random_track());
+        else if (app.repeat || app.cur + 1 < app.pl.count) app_play(app.cur + 1);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -2432,6 +2456,7 @@ static void set_hq(int on)
                sizeof(dsp_note));
     decoder_note = 75;
     sync_menus();
+    if (app.skin[0]) reopen_pending = TRUE;     /* the skin comes or goes with it */
 }
 
 static void set_theme(int t)
@@ -2459,6 +2484,12 @@ static void set_mode(int m)
 /* menus (right mouse button)                                           */
 /* ------------------------------------------------------------------ */
 
+#define MAX_SKINS 24
+static char skin_list[MAX_SKINS][48];
+static int nskins;
+static void set_skin(const char *name);
+static void skin_title(char *out, const char *n, int size);
+static int random_track(void);
 enum {
     MI_ABOUT = 1, MI_PLAYLIST, MI_RADIO, MI_ADDFILES, MI_QUIT,
     MI_PLAYPAUSE, MI_STOP, MI_NEXT, MI_PREV, MI_FAV, MI_VOLUP, MI_VOLDOWN,
@@ -2468,7 +2499,8 @@ enum {
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
     MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_PPCGFX, MI_DIRECT, MI_ARMGFX,
-    MI_EQ0, MI_EQ_LAST = MI_EQ0 + NEQ - 1
+    MI_EQ0, MI_EQ_LAST = MI_EQ0 + NEQ - 1,
+    MI_SKIN0, MI_SKIN_LAST = MI_SKIN0 + MAX_SKINS, MI_SKIN2X
 };
 
 #define MX(n, i) (~(1L << (i)) & ((1L << (n)) - 1))
@@ -2504,7 +2536,7 @@ static struct NewMenu newmenu[] = {
     {   NM_SUB, (STRPTR)"68k + DSP3210 (MP3)",  0, CHECKIT | ONLY_DSP, MX(7, 5), (APTR)MI_DEC_DSP },
     {   NM_SUB, (STRPTR)"mpega.library (files)", 0, CHECKIT | ONLY_68K, MX(7, 6), (APTR)MI_DEC_MPEGA },
     {  NM_ITEM, (STRPTR)"MHI driver...",        0, ONLY_68K, 0, (APTR)MI_MHI_DRIVER },
-    {  NM_ITEM, (STRPTR)"MHI equaliser",        0, ONLY_68K, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Equaliser",            0, 0, 0, 0 },
     {   NM_SUB, (STRPTR)"Flat",                 0, CHECKIT, MX(6, 0), (APTR)(MI_EQ0 + 0) },
     {   NM_SUB, (STRPTR)"Bass boost",           0, CHECKIT, MX(6, 1), (APTR)(MI_EQ0 + 1) },
     {   NM_SUB, (STRPTR)"Treble boost",         0, CHECKIT, MX(6, 2), (APTR)(MI_EQ0 + 2) },
@@ -2601,14 +2633,58 @@ static void sync_menus(void)
     check_item(menustrip, MI_WS_BORDERLESS, app.winstyle == WS_BORDERLESS);
     check_item(menustrip, MI_WS_STANDARD, app.winstyle == WS_STANDARD);
     check_item(menustrip, MI_HQ, app.hq != 0);
+    {
+        int k, found = 0;
+        for (k = 0; k < nskins; k++) {
+            int on = app.skin[0] && !strcmp(app.skin, skin_list[k]);
+            check_item(menustrip, MI_SKIN0 + 1 + k, on);
+            found |= on;
+        }
+        check_item(menustrip, MI_SKIN0, !found);
+        check_item(menustrip, MI_SKIN2X, app.skin_scale == 2);
+    }
     ResetMenuStrip(app.win, menustrip);
+}
+
+/* the menus with the skins that are in PROGDIR:skins right now */
+static struct NewMenu *menu_built;
+static char skin_titles[MAX_SKINS][40];
+
+static struct NewMenu *build_menu(void)
+{
+    int n = sizeof(newmenu) / sizeof(newmenu[0]), i, j, k = 0;
+    struct NewMenu *m;
+    skin_scan();                    /* new skins show up without a restart */
+    m = AllocVec(sizeof(struct NewMenu) * (n + nskins + 6), MEMF_ANY | MEMF_CLEAR);
+    if (!m) return NULL;
+    for (i = 0; i < n; i++) {
+        if (newmenu[i].nm_Type == NM_ITEM && newmenu[i].nm_Label != NM_BARLABEL &&
+            !strcmp((const char *)newmenu[i].nm_Label, "Graphics")) {
+            m[k].nm_Type = NM_ITEM; m[k].nm_Label = (STRPTR)"Winamp skin"; k++;
+            m[k].nm_Type = NM_SUB; m[k].nm_Label = (STRPTR)"None (AmiWave look)";
+            m[k].nm_Flags = CHECKIT; m[k].nm_MutualExclude = MX(nskins + 1, 0);
+            m[k].nm_UserData = (APTR)MI_SKIN0; k++;
+            for (j = 0; j < nskins; j++) {
+                skin_title(skin_titles[j], skin_list[j], sizeof(skin_titles[j]));
+                m[k].nm_Type = NM_SUB; m[k].nm_Label = (STRPTR)skin_titles[j];
+                m[k].nm_Flags = CHECKIT; m[k].nm_MutualExclude = MX(nskins + 1, j + 1);
+                m[k].nm_UserData = (APTR)(aw_uptr)(MI_SKIN0 + 1 + j); k++;
+            }
+            m[k].nm_Type = NM_SUB; m[k].nm_Label = NM_BARLABEL; k++;
+            m[k].nm_Type = NM_SUB; m[k].nm_Label = (STRPTR)"Double size";
+            m[k].nm_Flags = CHECKIT | MENUTOGGLE; m[k].nm_UserData = (APTR)MI_SKIN2X; k++;
+        }
+        m[k++] = newmenu[i];
+    }
+    return m;
 }
 
 static void setup_menus(void)
 {
     menu_vi = GetVisualInfo(app.scr, TAG_DONE);
     if (!menu_vi) return;
-    menustrip = CreateMenus(newmenu, GTMN_FrontPen, 0, TAG_DONE);
+    menu_built = build_menu();
+    menustrip = CreateMenus(menu_built ? menu_built : newmenu, GTMN_FrontPen, 0, TAG_DONE);
     if (!menustrip) return;
     if (!LayoutMenus(menustrip, menu_vi, GTMN_NewLookMenus, TRUE, TAG_DONE)) {
         FreeMenus(menustrip);
@@ -2629,6 +2705,10 @@ static void free_menus(void)
     if (menu_vi) {
         FreeVisualInfo(menu_vi);
         menu_vi = NULL;
+    }
+    if (menu_built) {
+        FreeVec(menu_built);
+        menu_built = NULL;
     }
 }
 
@@ -2744,12 +2824,28 @@ static void menu_pick(UWORD code)
             render();
             break;
         }
-        case MI_EQ0 ... MI_EQ_LAST:
-            app.ps.mhi_eq = (int)((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_EQ0);
-            aw_strlcpy(dsp_note, "MHI equaliser: ", sizeof(dsp_note));
-            strncat(dsp_note, mhi_eq_name[app.ps.mhi_eq], sizeof(dsp_note) - 17);
+        case MI_EQ0 ... MI_EQ_LAST: {
+            int k, p = (int)((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_EQ0);
+            app.ps.mhi_eq = p;
+            for (k = 0; k < 10; k++) app.ps.eq_band[k] = mhi_eq_preset[p][k];
+            app.ps.eq_pre = 0;
+            app.ps.eq_on = p != 0;
+            app.ps.eq_seq++;
+            aw_strlcpy(dsp_note, "Equaliser: ", sizeof(dsp_note));
+            strncat(dsp_note, mhi_eq_name[p], sizeof(dsp_note) - 13);
             decoder_note = 60;
             sync_menus();
+            render();
+            break;
+        }
+        case MI_SKIN0 ... MI_SKIN_LAST: {
+            int k = (int)((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_SKIN0);
+            set_skin(k == 0 || k > nskins ? "" : skin_list[k - 1]);
+            break;
+        }
+        case MI_SKIN2X:
+            app.skin_scale = (it->Flags & CHECKED) ? 2 : 1;
+            if (skin_mode) reopen_pending = TRUE;
             break;
         case MI_TIMINGS: app.timings = (it->Flags & CHECKED) ? 1 : 0; render(); break;
         case MI_FPS_12: set_slowfps(1);
@@ -2778,6 +2874,506 @@ static void press(int b)
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* Winamp 2.x skins                                                     */
+/* ------------------------------------------------------------------ */
+/* A skin replaces the whole main window: the player, and below it the
+   equaliser and the playlist when they are shown. It needs the smooth
+   (RTG) drawing; skinwin.c does the picture, this part the clicks. */
+
+static struct Skin skin_cur;
+static int skin_loaded;
+static struct SkinWin skw;
+static int sk_btn, sk_drag, sk_remaining, sk_vis, sk_top, sk_sel = -1, sk_dc_row = -1;
+static ULONG sk_dc_s, sk_dc_m;
+static char sk_note[64];
+static ULONG sk_note_until;
+static WORD norm_w = 480, norm_h = 250;     /* the window without a skin */
+
+static int ci_cmp(const char *a, const char *b)
+{
+    for (;; a++, b++) {
+        int x = (unsigned char)*a, y = (unsigned char)*b;
+        if (x >= 'A' && x <= 'Z') x += 32;
+        if (y >= 'A' && y <= 'Z') y += 32;
+        if (x != y || !x) return x - y;
+    }
+}
+
+/* the skins in PROGDIR:skins: .wsz / .zip files and unpacked drawers */
+static void skin_scan(void)
+{
+    BPTR lock = Lock((STRPTR)"PROGDIR:skins", ACCESS_READ);
+    struct FileInfoBlock *fib;
+    int i, j;
+    nskins = 0;
+    if (!lock) return;
+    fib = AllocDosObject(DOS_FIB, NULL);
+    if (fib && Examine(lock, fib)) {
+        while (nskins < MAX_SKINS && ExNext(lock, fib)) {
+            const char *n = (const char *)fib->fib_FileName;
+            LONG l = strlen(n);
+            if (l >= (LONG)sizeof(skin_list[0])) continue;
+            if (fib->fib_DirEntryType > 0 ||
+                (l > 4 && (!ci_cmp(n + l - 4, ".wsz") || !ci_cmp(n + l - 4, ".zip"))))
+                strcpy(skin_list[nskins++], n);
+        }
+    }
+    if (fib) FreeDosObject(DOS_FIB, fib);
+    UnLock(lock);
+    for (i = 1; i < nskins; i++)            /* in order of name */
+        for (j = i; j > 0 && ci_cmp(skin_list[j - 1], skin_list[j]) > 0; j--) {
+            char t[48];
+            strcpy(t, skin_list[j]); strcpy(skin_list[j], skin_list[j - 1]); strcpy(skin_list[j - 1], t);
+        }
+}
+
+/* a skin's name without .wsz, for the menu */
+static void skin_title(char *out, const char *n, int size)
+{
+    LONG l;
+    aw_strlcpy(out, n, size);
+    l = strlen(out);
+    if (l > 4 && (!ci_cmp(out + l - 4, ".wsz") || !ci_cmp(out + l - 4, ".zip"))) out[l - 4] = 0;
+}
+
+static unsigned char *read_whole(const char *path, long *len)
+{
+    BPTR fh = Open((STRPTR)path, MODE_OLDFILE);
+    unsigned char *b = NULL;
+    LONG n;
+    if (!fh) return NULL;
+    Seek(fh, 0, OFFSET_END);
+    n = Seek(fh, 0, OFFSET_BEGINNING);
+    if (n > 0 && n < 8L * 1024 * 1024 && (b = malloc(n)) != NULL) {
+        if (Read(fh, b, n) != n) { free(b); b = NULL; }
+        else *len = n;
+    }
+    Close(fh);
+    return b;
+}
+
+static unsigned char *skin_dir_read(void *ctx, const char *name, long *len)
+{
+    char path[400];
+    aw_strlcpy(path, (const char *)ctx, sizeof(path));
+    AddPart((STRPTR)path, (STRPTR)name, sizeof(path));
+    return read_whole(path, len);
+}
+
+static BOOL skin_load_named(struct Skin *s, const char *name, const struct Skin *base)
+{
+    char path[400];
+    BPTR lock;
+    BOOL dir = FALSE, ok = FALSE;
+    strcpy(path, "PROGDIR:skins");
+    AddPart((STRPTR)path, (STRPTR)name, sizeof(path));
+    lock = Lock((STRPTR)path, ACCESS_READ);
+    if (!lock) return FALSE;
+    {
+        struct FileInfoBlock *fib = AllocDosObject(DOS_FIB, NULL);
+        if (fib) {
+            if (Examine(lock, fib)) dir = fib->fib_DirEntryType > 0;
+            FreeDosObject(DOS_FIB, fib);
+        }
+    }
+    UnLock(lock);
+    if (dir) ok = skin_load_dir(s, skin_dir_read, path, base);
+    else {
+        long len = 0;
+        unsigned char *b = read_whole(path, &len);
+        if (b) { ok = skin_load_zip(s, b, len, base); free(b); }
+    }
+    return ok;
+}
+
+/* loads app.skin; what a skin leaves out comes from Modern */
+static void skin_apply(void)
+{
+    skw.skin = NULL;
+    if (skin_loaded) { skin_free(&skin_cur); skin_loaded = 0; }
+    if (!app.skin[0]) return;
+    if (!skin_load_named(&skin_cur, app.skin, NULL)) {
+        aw_strlcpy(dsp_note, "Can't read the skin ", sizeof(dsp_note));
+        strncat(dsp_note, app.skin, sizeof(dsp_note) - 21);
+        decoder_note = 125;
+        app.skin[0] = 0;
+        return;
+    }
+    if (skin_cur.loaded < SKS_N) {
+        struct Skin base;
+        if (skin_load_named(&base, "Modern.wsz", NULL)) {
+            skin_free(&skin_cur);
+            if (!skin_load_named(&skin_cur, app.skin, &base)) { skin_free(&base); app.skin[0] = 0; return; }
+            skin_free(&base);
+        }
+    }
+    skin_loaded = 1;
+}
+
+static void set_skin(const char *name)
+{
+    if (!strcmp(name, app.skin) && (skin_loaded || !name[0])) return;
+    skw.skin = NULL;                /* nothing draws with the old one now */
+    aw_strlcpy(app.skin, name, sizeof(app.skin));
+    skin_apply();
+    if (app.skin[0] && !skin_wanted()) {
+        aw_strlcpy(dsp_note, "Skins need a true colour (RTG) screen and smooth graphics", sizeof(dsp_note));
+        decoder_note = 150;
+    }
+    reopen_pending = TRUE;
+}
+
+static BOOL screen_rtg(void)
+{
+    struct BitMap *bm;
+    if (!CyberGfxBase || !app.scr) return FALSE;
+    bm = app.scr->RastPort.BitMap;
+    return GetCyberMapAttr(bm, CYBRMATTR_ISCYBERGFX) && GetCyberMapAttr(bm, CYBRMATTR_DEPTH) > 8;
+}
+
+/* a skin should be shown: one is chosen and the screen can show it */
+static BOOL skin_wanted(void)
+{
+    return app.skin[0] && skin_loaded && app.hq && screen_rtg();
+}
+
+static int skin_h(void) { return skinwin_height(app.skin_eq, app.skin_pl); }
+
+static const char *sk_pl_name(void *ctx, int i)
+{
+    struct PlItem *it = pl_get(&app.pl, i);
+    (void)ctx;
+    return it ? it->name : "";
+}
+
+static void skin_note(const char *s)
+{
+    aw_strlcpy(sk_note, s, sizeof(sk_note));
+    sk_note_until = tick_count + 50;
+}
+
+static void skin_state(struct SkinState *st)
+{
+    static char title[AW_STR * 2 + 40];
+    static int bars[19], peaks[19], scope[76];
+    int i, rows = skinwin_pl_rows(&skw);
+    memset(st, 0, sizeof(*st));
+    st->state = disp_state == PS_PAUSED ? 2 :
+                (disp_state == PS_PLAYING || disp_state == PS_BUFFERING || disp_state == PS_CONNECTING) ? 1 : 0;
+    st->elapsed = (long)disp_elapsed;
+    st->total = disp_stream ? 0 : (long)disp_duration;
+    st->remaining = sk_remaining;
+    if (sk_note[0] && (LONG)(sk_note_until - tick_count) > 0) st->title = sk_note;
+    else {
+        /* "3. Artist - Title (4:05)", as Winamp writes it */
+        char *p = title;
+        sk_note[0] = 0;
+        if (app.cur >= 0) { sprintf(p, "%ld. ", (long)app.cur + 1); p += strlen(p); }
+        if (disp_artist[0] && !strstr(disp_title, disp_artist)) { strcpy(p, disp_artist); strcat(p, " - "); p += strlen(p); }
+        strcpy(p, disp_title[0] ? disp_title : "AmiWave " AW_VERSION);
+        if (st->total) {
+            p += strlen(p);
+            sprintf(p, " (%ld:%02ld)", st->total / 60, st->total % 60);
+        }
+        if (disp_state == PS_ERROR && disp_msg[0]) aw_strlcpy(title, disp_msg, sizeof(title));
+        st->title = title;
+    }
+    st->kbps = (int)disp_bitrate;
+    st->khz = (int)((disp_rate + 500) / 1000);
+    st->stereo = st->state ? 1 : -1;
+    st->volume = app.volume * 100 / 64;
+    st->balance = 0;
+    if (!disp_stream && disp_seekable && disp_duration)
+        st->pos = (seeking || seek_show > 0) ? seek_pm : (int)(disp_elapsed * 1000 / disp_duration);
+    else
+        st->pos = -1;
+    if (st->pos > 1000) st->pos = 1000;
+    st->shuffle = app.shuffle;
+    st->repeat = app.repeat;
+    st->show_eq = app.skin_eq;
+    st->show_pl = app.skin_pl;
+    st->eq_on = app.ps.eq_on;
+    st->eq_auto = 0;
+    for (i = 0; i < 10; i++) st->eq[i] = app.ps.eq_band[i];
+    st->pre = app.ps.eq_pre;
+    st->vis_mode = app.visoff ? 2 : sk_vis;
+    for (i = 0; i < 19; i++) {
+        long l = vis.level[i] >> 8, k = vis.peak[i] >> 8;
+        bars[i] = l < 0 ? 0 : l > 16 ? 16 : (int)l;
+        peaks[i] = k < 0 ? 0 : k > 16 ? 16 : (int)k;
+    }
+    for (i = 0; i < 76; i++) {
+        long v = vis_window[i * VIS_SAMPLES / 76] / 2048;
+        scope[i] = v < -8 ? -8 : v > 7 ? 7 : (int)v;
+    }
+    st->bars = bars;
+    st->peaks = peaks;
+    st->scope = scope;
+    st->blink = disp_state != PS_PAUSED || (tick_count / 12) % 2 == 0;
+    st->active = (app.win->Flags & WFLG_WINDOWACTIVE) != 0;
+    if (sk_top > app.pl.count - rows) sk_top = app.pl.count - rows;
+    if (sk_top < 0) sk_top = 0;
+    if (sk_sel >= app.pl.count) sk_sel = app.pl.count - 1;
+    st->pl_count = (int)app.pl.count;
+    st->pl_cur = (int)app.cur;
+    st->pl_sel = sk_sel;
+    st->pl_top = sk_top;
+    st->pl_name = sk_pl_name;
+    st->pl_len = NULL;
+    st->pl_total = -1;
+    st->marquee_t = tick_count;
+}
+
+static void send_rects(struct HQRect *r, int n);
+
+static void render_skin(void)
+{
+    struct SkinState st;
+    struct SkinRect r[SKW_MAX_RECTS];
+    struct HQRect hr[SKW_MAX_RECTS];
+    LONG need = (LONG)lay.w * lay.h * 4;
+    int n, i, m = 0;
+    ULONG t0;
+    ppc_collect();
+    arm_collect();
+    if (need > hq_fb_size) {
+        if (hq_fb) FreeVec(hq_fb);
+        hq_fb = AllocVec(need, MEMF_ANY);
+        hq_fb_size = hq_fb ? need : 0;
+        if (!hq_fb) return;
+        hq_force_full = 1;
+    }
+    t0 = eclock();
+    skin_state(&st);
+    n = skinwin_draw(&skw, &st, hq_fb, lay.w, lay.h, r, hq_force_full);
+    hq_force_full = 0;
+    for (i = 0; i < n; i++) {
+        WORD x = r[i].x, y = r[i].y, w = r[i].w, h = r[i].h;
+        if (x + w > lay.w) w = lay.w - x;
+        if (y + h > lay.h) h = lay.h - y;
+        if (w <= 0 || h <= 0) continue;
+        hr[m].x = x; hr[m].y = y; hr[m].w = w; hr[m].h = h;
+        m++;
+    }
+    t_acc_draw += eclock() - t0;
+    t0 = eclock();
+    if (m) send_rects(hr, m);
+    t_acc_copy += eclock() - t0;
+    t_frames++;
+}
+
+/* the window's size follows what the skin shows */
+static void skin_resize(void)
+{
+    WORD w = SKW_W * app.skin_scale, h = skin_h() * app.skin_scale, t = app.win->TopEdge;
+    if (t + h > app.scr->Height) t = app.scr->Height - h;
+    if (t < 0) t = 0;
+    if (h > app.scr->Height) h = app.scr->Height;
+    ChangeWindowBox(app.win, app.win->LeftEdge, t, w, h);
+}
+
+static void eq_changed(void)
+{
+    app.ps.eq_seq++;
+    render();
+}
+
+static int random_track(void)
+{
+    static ULONG seed = 0x1234567UL;
+    LONG n = app.pl.count, k;
+    if (n <= 1) return 0;
+    seed = seed * 1103515245UL + 12345UL + tick_count;
+    k = (LONG)((seed >> 8) % (ULONG)(n - 1));
+    return (int)(k >= app.cur ? k + 1 : k);
+}
+
+static void skin_add_files(int play)
+{
+    LONG before = app.pl.count;
+    plwin_add_files();
+    if (play && app.pl.count > before) app_play(before);
+    render();
+}
+
+static void skin_action(int h)
+{
+    switch (h) {
+    case SKH_CLOSE: quit = TRUE; break;
+    case SKH_MINIMIZE: WindowToBack(app.win); break;
+    case SKH_OPTIONS: case SKH_ABOUT: about(); break;
+    case SKH_SHADE:
+        app.skin_eq = app.skin_pl = 0;
+        skin_resize();
+        break;
+    case SKH_PREV: case SKH_PL_PREV: next_track(-1); break;
+    case SKH_NEXT: case SKH_PL_NEXT: next_track(1); break;
+    case SKH_PLAY: case SKH_PL_PLAY:
+        if (disp_state == PS_PAUSED) player_command(&app.ps, PC_RESUME, NULL);
+        else if (sk_sel >= 0 && sk_sel != app.cur && app.skin_pl) app_play(sk_sel);
+        else app_play(app.cur < 0 ? 0 : app.cur);
+        break;
+    case SKH_PAUSE: case SKH_PL_PAUSE:
+        if (disp_state == PS_PLAYING || disp_state == PS_PAUSED) play_pause();
+        break;
+    case SKH_STOP: case SKH_PL_STOP: app_stop(); break;
+    case SKH_EJECT: case SKH_PL_EJECT: skin_add_files(1); break;
+    case SKH_SHUFFLE: app.shuffle = !app.shuffle; skin_note(app.shuffle ? "Shuffle on" : "Shuffle off"); break;
+    case SKH_REPEAT: app.repeat = !app.repeat; skin_note(app.repeat ? "Repeat on" : "Repeat off"); break;
+    case SKH_EQBTN: app.skin_eq = !app.skin_eq; skin_resize(); break;
+    case SKH_PLBTN: app.skin_pl = !app.skin_pl; skin_resize(); break;
+    case SKH_EQ_CLOSE: app.skin_eq = 0; skin_resize(); break;
+    case SKH_PL_CLOSE: app.skin_pl = 0; skin_resize(); break;
+    case SKH_EQ_ON:
+        app.ps.eq_on = !app.ps.eq_on;
+        skin_note(app.ps.eq_on ? "Equaliser on" : "Equaliser off");
+        eq_changed();
+        break;
+    case SKH_EQ_AUTO: skin_note("EQ: use Presets to step through"); break;
+    case SKH_EQ_PRESETS: {
+        int k, p = (app.ps.mhi_eq + 1) % NEQ;
+        char t[64];
+        app.ps.mhi_eq = p;
+        for (k = 0; k < 10; k++) app.ps.eq_band[k] = mhi_eq_preset[p][k];
+        app.ps.eq_pre = 0;
+        app.ps.eq_on = 1;
+        strcpy(t, "EQ preset: ");
+        strncat(t, mhi_eq_name[p], sizeof(t) - 12);
+        skin_note(t);
+        sync_menus();
+        eq_changed();
+        break;
+    }
+    case SKH_PL_ADD: skin_add_files(0); break;
+    case SKH_PL_REM:
+        if (sk_sel >= 0 && sk_sel < app.pl.count) {
+            plwin_remove(sk_sel);
+            pl_save(&app.pl, PLAYLIST_FILE);
+        }
+        break;
+    case SKH_PL_SEL: sk_sel = (int)app.cur; break;
+    case SKH_PL_MISC: radiowin_open(); break;
+    case SKH_PL_LISTBTN: if (app.plwin) plwin_close(); else plwin_open(); break;
+    }
+    render();
+}
+
+/* a slider follows the mouse */
+static void skin_slide(int what, WORD x, WORD y)
+{
+    struct SkinState st;
+    int v;
+    skin_state(&st);
+    v = skinwin_value(&skw, &st, what, x, y);
+    if (what == SKH_VOLUME) set_volume((v * 64 + 500) / 1000);
+    else if (what == SKH_POS) { seek_pm = v; render(); }
+    else if (what == SKH_PL_SCROLL) { sk_top = v; render(); }
+    else if (what == SKH_EQ_PRE) { if (app.ps.eq_pre != v) { app.ps.eq_pre = (signed char)v; eq_changed(); } }
+    else if (what >= SKH_EQ_BAND0 && what < SKH_EQ_BAND0 + 10) {
+        int b = what - SKH_EQ_BAND0;
+        if (app.ps.eq_band[b] != v) { app.ps.eq_band[b] = (signed char)v; eq_changed(); }
+    }
+}
+
+static void skin_down(WORD x, WORD y, ULONG secs, ULONG micros)
+{
+    struct SkinState st;
+    int h;
+    skin_state(&st);
+    h = skinwin_hit(&skw, &st, x, y);
+    switch (h) {
+    case SKH_NONE: break;
+    case SKH_DRAG:
+        dragging = 1;
+        break;
+    case SKH_TIME: sk_remaining = !sk_remaining; render(); break;
+    case SKH_VIS: sk_vis = (sk_vis + 1) % 3; render(); break;
+    case SKH_BALANCE: break;           /* AmiWave plays both channels as they are */
+    case SKH_PL_LIST: {
+        int row = skinwin_value(&skw, &st, SKH_PL_LIST, x, y);
+        if (row >= 0) {
+            if (row == sk_dc_row && DoubleClick(sk_dc_s, sk_dc_m, secs, micros)) { app_play(row); sk_dc_row = -1; }
+            else { sk_dc_row = row; sk_dc_s = secs; sk_dc_m = micros; }
+            sk_sel = row;
+        }
+        render();
+        break;
+    }
+    case SKH_VOLUME: case SKH_POS: case SKH_PL_SCROLL: case SKH_EQ_PRE:
+        if (h == SKH_POS) seeking = 1;
+        sk_drag = h;
+        skw.pressed = h;
+        skin_slide(h, x, y);
+        render();
+        break;
+    default:
+        if (h >= SKH_EQ_BAND0 && h < SKH_EQ_BAND0 + 10) {
+            sk_drag = h;
+            skw.pressed = h;
+            skin_slide(h, x, y);
+            render();
+        } else {
+            sk_btn = h;
+            skw.pressed = h;
+            render();
+        }
+        break;
+    }
+    drag_mx = app.scr->MouseX;
+    drag_my = app.scr->MouseY;
+    drag_wx = app.win->LeftEdge;
+    drag_wy = app.win->TopEdge;
+    drag_ww = app.win->Width;
+    drag_wh = app.win->Height;
+}
+
+static void skin_up(WORD x, WORD y)
+{
+    struct SkinState st;
+    if (sk_drag == SKH_POS) {
+        seeking = 0;
+        seek_show = 25;
+        app.ps.cmd_seek = seek_pm;
+        player_command(&app.ps, PC_SEEK, NULL);
+    }
+    if (sk_btn) {
+        int b = sk_btn;
+        skin_state(&st);
+        sk_btn = 0;
+        skw.pressed = 0;
+        if (skinwin_hit(&skw, &st, x, y) == b) skin_action(b);
+    }
+    sk_drag = 0;
+    skw.pressed = 0;
+    dragging = 0;
+    render();
+}
+
+static void skin_move(WORD x, WORD y)
+{
+    if (sk_drag) skin_slide(sk_drag, x, y);
+    else if (sk_btn) {
+        struct SkinState st;
+        int p;
+        skin_state(&st);
+        p = skinwin_hit(&skw, &st, x, y) == sk_btn ? sk_btn : 0;
+        if (p != skw.pressed) { skw.pressed = p; render(); }
+    }
+}
+
+/* the mouse wheel: over the playlist it scrolls, elsewhere the volume */
+static BOOL skin_wheel(int dir)
+{
+    WORD y = app.win->MouseY / app.skin_scale;
+    if (app.skin_pl && y >= SKW_MAINH + (app.skin_eq ? SKW_EQH : 0)) {
+        sk_top += dir * 3;
+        render();
+        return TRUE;
+    }
+    return FALSE;
+}
+
 static void handle_window(void)
 {
     struct IntuiMessage *im;
@@ -2788,6 +3384,7 @@ static void handle_window(void)
         ULONG cls = im->Class;
         UWORD code = im->Code;
         UWORD imsg_qual = im->Qualifier;
+        ULONG isecs = im->Seconds, imicros = im->Micros;
         WORD x = im->MouseX - CX0, y = im->MouseY - CY0;
         ReplyMsg((struct Message *)im);
 
@@ -2802,6 +3399,7 @@ static void handle_window(void)
             hq_force_full = 1;
             if (alloc_offscreen()) {
                 do_layout();
+                if (skin_mode) skinwin_setup(&skw, &skin_cur, app.skin_scale, app.skin_eq, app.skin_pl);
                 render();
             }
             break;
@@ -2812,6 +3410,11 @@ static void handle_window(void)
             render();
             break;
         case IDCMP_MOUSEBUTTONS:
+            if (skin_mode) {
+                if (code == SELECTDOWN) skin_down(x, y, isecs, imicros);
+                else if (code == SELECTUP) skin_up(x, y);
+                break;
+            }
             if (code == SELECTDOWN) {
                 int b = hit(x, y), vh = b < 0 ? volume_hit(x, y) : 0;
                 if (vh == 1) {
@@ -2860,6 +3463,7 @@ static void handle_window(void)
             mx = app.scr->MouseX;
             my = app.scr->MouseY;
             if (dragging) moved = TRUE;
+            if (skin_mode) { skin_move(x, y); break; }
             if (resizing) sized = TRUE;
             if (pressed >= 0) hover_press = hit(x, y);
             if (seeking) { seek_pm = progress_at(x); render(); }
@@ -2891,8 +3495,8 @@ static void handle_window(void)
             case 0x4D: set_volume(app.volume - 4); break;   /* down */
             case 0x4E: next_track(1); break;                /* right */
             case 0x4F: next_track(-1); break;               /* left */
-            case 0x7A: set_volume(app.volume + 2); break;   /* mouse wheel (NewMouse) */
-            case 0x7B: set_volume(app.volume - 2); break;
+            case 0x7A: if (!skin_mode || !skin_wheel(-1)) set_volume(app.volume + 2); break;   /* mouse wheel (NewMouse) */
+            case 0x7B: if (!skin_mode || !skin_wheel(1)) set_volume(app.volume - 2); break;
             }
             break;
         }
@@ -2949,11 +3553,38 @@ static void load_prefs(void)
             if (w >= 280 && h >= 130) { pref_w = w; pref_h = h; }
         }
     }
-    if (FGets(fh, (STRPTR)line, sizeof(line))) {
+    {   /* the equaliser follows the preset, unless the file says more */
+        int k;
+        for (k = 0; k < 10; k++) app.ps.eq_band[k] = mhi_eq_preset[app.ps.mhi_eq][k];
+        app.ps.eq_on = app.ps.mhi_eq != 0;
+    }
+    while (FGets(fh, (STRPTR)line, sizeof(line))) {
         LONG n = strlen(line);
         while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) line[--n] = 0;
         if (strncmp(line, "mhi=", 4) == 0) aw_strlcpy(app.ps.mhi_driver, line + 4, sizeof(app.ps.mhi_driver));
+        else if (strncmp(line, "skin=", 5) == 0) aw_strlcpy(app.skin, line + 5, sizeof(app.skin));
+        else if (strncmp(line, "skinopt=", 8) == 0) {
+            int sc = 1, e = 0, p = 1, sh = 0, rp = 1, rem = 0, vm = 0;
+            if (sscanf(line + 8, "%d %d %d %d %d %d %d", &sc, &e, &p, &sh, &rp, &rem, &vm) >= 5) {
+                app.skin_scale = sc == 2 ? 2 : 1;
+                app.skin_eq = e ? 1 : 0;
+                app.skin_pl = p ? 1 : 0;
+                app.shuffle = sh ? 1 : 0;
+                app.repeat = rp ? 1 : 0;
+                sk_remaining = rem ? 1 : 0;
+                sk_vis = vm >= 0 && vm < 3 ? vm : 0;
+            }
+        } else if (strncmp(line, "eq=", 3) == 0) {
+            int v[12], k;
+            if (sscanf(line + 3, "%d %d %d %d %d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5],
+                       &v[6], &v[7], &v[8], &v[9], &v[10], &v[11]) == 12) {
+                app.ps.eq_on = v[0] ? 1 : 0;
+                app.ps.eq_pre = (signed char)(v[1] < -12 ? -12 : v[1] > 12 ? 12 : v[1]);
+                for (k = 0; k < 10; k++) app.ps.eq_band[k] = (signed char)(v[k + 2] < -12 ? -12 : v[k + 2] > 12 ? 12 : v[k + 2]);
+            }
+        }
     }
+    app.ps.eq_seq++;
     Close(fh);
 }
 
@@ -2964,11 +3595,19 @@ static void save_prefs(void)
     if (!fh) return;
     sprintf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
             app.win ? app.win->LeftEdge : -1, app.win ? app.win->TopEdge : -1,
-            app.win ? CW : 480, app.win ? CH : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps, app.timings, app.ppcgfx, app.ps.mhi_eq, app.direct, app.armgfx);
+            app.win ? (skin_mode ? norm_w : CW) : 480, app.win ? (skin_mode ? norm_h : CH) : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps, app.timings, app.ppcgfx, app.ps.mhi_eq, app.direct, app.armgfx);
     FPuts(fh, (STRPTR)line);
     FPuts(fh, (STRPTR)"mhi=");
     FPuts(fh, (STRPTR)app.ps.mhi_driver);
-    FPuts(fh, (STRPTR)"\n");
+    FPuts(fh, (STRPTR)"\nskin=");
+    FPuts(fh, (STRPTR)app.skin);
+    sprintf(line, "\nskinopt=%d %d %d %d %d %d %d\n", app.skin_scale, app.skin_eq, app.skin_pl,
+            app.shuffle, app.repeat, sk_remaining, sk_vis);
+    FPuts(fh, (STRPTR)line);
+    sprintf(line, "eq=%d %d %d %d %d %d %d %d %d %d %d %d\n", app.ps.eq_on, app.ps.eq_pre,
+            app.ps.eq_band[0], app.ps.eq_band[1], app.ps.eq_band[2], app.ps.eq_band[3], app.ps.eq_band[4],
+            app.ps.eq_band[5], app.ps.eq_band[6], app.ps.eq_band[7], app.ps.eq_band[8], app.ps.eq_band[9]);
+    FPuts(fh, (STRPTR)line);
     Close(fh);
 }
 
@@ -3026,7 +3665,30 @@ static BOOL open_main_window(WORD left, WORD top, WORD cw, WORD ch)
     hq_force_full = 1;
     if (cw < 280) cw = 280;
     if (ch < 130) ch = 130;
-    if (app.winstyle == WS_STANDARD) {
+    skin_mode = skin_wanted();
+    if (skin_mode) {
+        /* a Winamp skin: its own size, and nothing of ours around it */
+        WORD sw = SKW_W * app.skin_scale, sh = skin_h() * app.skin_scale;
+        if (sh > app.scr->Height) sh = app.scr->Height;
+        if (top + sh > app.scr->Height) top = app.scr->Height - sh;
+        if (left + sw > app.scr->Width) left = app.scr->Width - sw;
+        if (top < 0) top = 0;
+        if (left < 0) left = 0;
+        app.win = OpenWindowTags(NULL,
+            WA_Left, left, WA_Top, top,
+            WA_Width, sw, WA_Height, sh,
+            WA_MinWidth, SKW_W, WA_MinHeight, SKW_MAINH,
+            WA_MaxWidth, ~0, WA_MaxHeight, ~0,
+            WA_Borderless, TRUE,
+            WA_Activate, TRUE,
+            WA_NewLookMenus, TRUE,
+            WA_ReportMouse, TRUE,
+            WA_SimpleRefresh, TRUE,
+            WA_ScreenTitle, AWT "AmiWave " AW_VERSION,
+            WA_PubScreen, AWT app.scr,
+            WA_IDCMP, main_idcmp,
+            TAG_DONE);
+    } else if (app.winstyle == WS_STANDARD) {
         app.win = OpenWindowTags(NULL,
             WA_Left, left, WA_Top, top,
             WA_InnerWidth, cw, WA_InnerHeight, ch,
@@ -3072,6 +3734,8 @@ static BOOL open_main_window(WORD left, WORD top, WORD cw, WORD ch)
     if (!app.win) return FALSE;
 
     hq_active = app.hq && hq_possible();
+    if (skin_mode && !hq_active) skin_mode = 0;
+    if (skin_mode && !skinwin_setup(&skw, &skin_cur, app.skin_scale, app.skin_eq, app.skin_pl)) skin_mode = 0;
     setup_menus();
     if (!alloc_offscreen()) return FALSE;
     do_layout();
@@ -3102,6 +3766,8 @@ static void close_main_window(void)
 static void reopen_main_window(void)
 {
     WORD left = app.win->LeftEdge, top = app.win->TopEdge, cw = CW, ch = CH;
+    if (skin_mode) { cw = norm_w; ch = norm_h; }      /* back to the size it had */
+    else { norm_w = cw; norm_h = ch; }
     reopen_pending = FALSE;
     pressed = hover_press = -1;
     dragging = resizing = 0;
@@ -3127,12 +3793,19 @@ int main(int argc, char **argv)
     app.ppcgfx = 1;
     app.direct = 1;
     app.armgfx = 1;
+    app.repeat = 1;
+    app.skin_scale = 1;
+    app.skin_eq = app.skin_pl = 1;
     pl_init(&app.pl);
     pl_init(&app.favs);
     InitSemaphore(&app.ps.lock);
     (void)version;
 
     load_prefs();
+    norm_w = pref_w;
+    norm_h = pref_h;
+    skin_scan();
+    skin_apply();
     pl_load(&app.pl, PLAYLIST_FILE);
     pl_load(&app.favs, FAVS_FILE);
     first_new = app.pl.count;
@@ -3285,6 +3958,8 @@ out:
     plwin_close();
     plwin_cleanup();
     radiowin_cleanup();
+    skinwin_free(&skw);
+    if (skin_loaded) skin_free(&skin_cur);
     if (timereq) {
         if (timer_pending) {
             AbortIO((struct IORequest *)timereq);

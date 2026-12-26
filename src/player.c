@@ -949,11 +949,12 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         int c, busy = 0;
 
         /* the equaliser preset (0 .. 50 flat .. 100 is taken as -12 .. +12 dB) */
-        if (mdev && ps->mhi_eq != last_eq) last_eq = ps->mhi_eq;   /* mhimdev: leave its sound alone */
-        if (ps->mhi_eq != last_eq && ps->mhi_eq >= 0 && ps->mhi_eq < NEQ) {
-            const signed char *g = mhi_eq_preset[ps->mhi_eq];
+        if (mdev && (int)ps->eq_seq != last_eq) last_eq = (int)ps->eq_seq;   /* mhimdev: leave its sound alone */
+        if ((int)ps->eq_seq != last_eq) {
+            signed char g[MHI_EQ_BANDS];
             int k, boost = 0;
-            last_eq = ps->mhi_eq;
+            last_eq = (int)ps->eq_seq;
+            for (k = 0; k < MHI_EQ_BANDS; k++) g[k] = ps->eq_on ? ps->eq_band[k] : 0;
             for (k = 0; k < MHI_EQ_BANDS; k++) if (g[k] > boost) boost = g[k];
             if (eq10)
                 for (k = 0; k < MHI_EQ_BANDS; k++)
@@ -964,7 +965,10 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 mhi_set_param(b, h, MHIP_TREBLE, (ULONG)(50 + (g[7] + g[8] + g[9]) * 50 / 36));
             }
             /* turn the input down by the largest boost, so it can't clip */
-            if (has_pre && (eq10 || eq3)) mhi_set_param(b, h, MHIP_PREFACTOR, (ULONG)(50 - boost * 50 / 12));
+            if (has_pre && (eq10 || eq3)) {
+                int pf = 50 + ((ps->eq_on ? ps->eq_pre : 0) - boost) * 50 / 12;
+                mhi_set_param(b, h, MHIP_PREFACTOR, (ULONG)(pf < 0 ? 0 : pf > 100 ? 100 : pf));
+            }
         }
 
         /* commands first */
@@ -1588,6 +1592,75 @@ static int run_mpega(struct Player *pl, int *finished, int *failed)
 
 /* Plays pl->url. Returns the next command (PC_NONE when the track ended
    or failed, PC_PLAY / PC_QUIT if one arrived). */
+
+/* ---- the graphic equaliser for libmad ----------------------------- */
+extern mad_fixed_t const *volatile aw_eq_gain;   /* layer3.c */
+static mad_fixed_t eq_tab[576 + 32];
+static ULONG eq_tab_seq = ~0UL, eq_tab_rate;
+
+/* 10^(dB/20) in mad's fixed point, -24 .. +18 dB */
+static const LONG eq_db[43] = {
+    16937132,19003775,21322586,23924335,26843546,30118954,33794022,37917516,42544153,47735324,53559915,
+    60095213,67427938,75655391,84886745,95244494,106866080,119905714,134536424,150952350,169371322,
+    190037749,213225862,239243352,268435456,301189535,337940217,379175160,425441527,477353244,535599149,
+    600952130,674279380,756553907,848867446,952444939,1068660799,1199057137,1345364236,1509523501,
+    1693713225,1900377495,2132258619
+};
+static const UWORD eq_fc[10] = { 60, 170, 310, 600, 1000, 3000, 6000, 12000, 14000, 16000 };
+
+/* log2(x) in 1/256 (a straight line between the powers of two is
+   close enough for where between two bands a line falls) */
+static LONG ilog2q8(ULONG x)
+{
+    int n = 0;
+    if (!x) return 0;
+    while ((x >> n) > 1) n++;
+    return ((LONG)n << 8) + (LONG)(n >= 8 ? (x >> (n - 8)) & 255 : (x << (8 - n)) & 255);
+}
+
+/* the gain at f Hz, from the bands and the preamp (dB in 1/16) */
+static mad_fixed_t eq_gain_at(struct PlayerShared *ps, ULONG f)
+{
+    LONG db16, lf = ilog2q8(f), q;
+    int k;
+    if (f <= eq_fc[0]) db16 = ps->eq_band[0] * 16;
+    else if (f >= eq_fc[9]) db16 = ps->eq_band[9] * 16;
+    else {
+        for (k = 0; k < 9 && f > eq_fc[k + 1]; k++) ;
+        {
+            LONG la = ilog2q8(eq_fc[k]), lb = ilog2q8(eq_fc[k + 1]);
+            LONG t = lb > la ? ((lf - la) << 8) / (lb - la) : 0;      /* 0..256 */
+            db16 = (ps->eq_band[k] * 16 * (256 - t) + ps->eq_band[k + 1] * 16 * t) >> 8;
+        }
+    }
+    db16 += ps->eq_pre * 16;
+    if (db16 < -24 * 16) db16 = -24 * 16;
+    if (db16 > 18 * 16) db16 = 18 * 16;
+    q = db16 + 24 * 16;
+    k = (int)(q >> 4);
+    if (k >= 42) return eq_db[42];
+    return eq_db[k] + (mad_fixed_t)(((eq_db[k + 1] - eq_db[k]) >> 4) * (q & 15));
+}
+
+/* rebuilds the gains when the settings or the sample rate change */
+static void eq_refresh(struct PlayerShared *ps, ULONG rate)
+{
+    int i, flat;
+    if (ps->eq_seq == eq_tab_seq && rate == eq_tab_rate) return;
+    eq_tab_seq = ps->eq_seq;
+    eq_tab_rate = rate;
+    flat = 1;
+    if (ps->eq_on) {
+        flat = ps->eq_pre == 0;
+        for (i = 0; i < 10 && flat; i++) if (ps->eq_band[i]) flat = 0;
+    }
+    if (flat) { aw_eq_gain = NULL; return; }
+    aw_eq_gain = NULL;              /* while the table changes */
+    for (i = 0; i < 576; i++) eq_tab[i] = eq_gain_at(ps, (ULONG)((2 * i + 1) * rate / 2304));
+    for (i = 0; i < 32; i++) eq_tab[576 + i] = eq_gain_at(ps, (ULONG)((2 * i + 1) * rate / 128));
+    aw_eq_gain = eq_tab;
+}
+
 static int play(struct Player *pl)
 {
     ULONG t_a = 0, t_b, t_c, t_win = pl_eclock(), acc_dec = 0, acc_syn = 0;
@@ -1841,6 +1914,7 @@ static int play(struct Player *pl)
 
         t_a = pl_eclock();
         if (df) fp = &df->fr[dsub % DSP_NFR];
+        eq_refresh(ps, pl->rate ? pl->rate : 44100);
         if (mad_frame_decode(fp, &d->stream)) {
             if (d->stream.error == MAD_ERROR_BUFLEN) continue;
             if (MAD_RECOVERABLE(d->stream.error)) continue;

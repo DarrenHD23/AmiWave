@@ -34,6 +34,10 @@ struct App {
     struct Window *win;       /* main window */
     struct Window *plwin;     /* playlist window, NULL when closed */
     struct Window *radiowin;  /* radio station window, NULL when closed */
+    char   skin[48];          /* Winamp skin in PROGDIR:skins, "" for none */
+    int    skin_scale;        /* 1 or 2 */
+    int    skin_eq, skin_pl;  /* the skin shows its equaliser / playlist */
+    int    shuffle, repeat;
     int    ui_hold;           /* ticks to leave the visualiser alone while a list scrolls */
 };
 
@@ -57,6 +61,7 @@ ULONG plwin_sigmask(void);
 void  plwin_update(void);          /* list or current item changed */
 void  plwin_cleanup(void);         /* free the file requester etc. */
 void  plwin_add_files(void);       /* file requester, adds to the playlist */
+void  plwin_remove(LONG index);     /* removes an entry (stops it if it plays) */
 
 /* radiowin.c */
 BOOL  radiowin_open(void);
