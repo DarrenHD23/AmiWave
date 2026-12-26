@@ -214,8 +214,13 @@ dist: $(EXE)
 	[ ! -f $(DIST)/AmiWave/DSPMonitor ] || cp extras/DSPMonitor-glow.info $(DIST)/AmiWave/DSPMonitor.info
 	[ ! -f $(DIST)/AmiWave/ARMMonitor ] || cp extras/ARMMonitor-glow.info $(DIST)/AmiWave/ARMMonitor.info
 	cp $(DRAWER_ICON) $(DIST)/AmiWave.info 2>/dev/null || true
-	cd $(DIST) && (lha ao5 ../../AmiWave-$(TARGET).lha AmiWave AmiWave.info >/dev/null 2>&1 || \
-	               lha a ../../AmiWave-$(TARGET).lha AmiWave >/dev/null 2>&1 || true)
+	# files only, no directory entries: Unix lha writes those as -lhd-
+	# headers, which some Amiga LhA versions unpack as an empty file named
+	# after the drawer (and then can't make the drawer)
+	rm -f AmiWave-$(TARGET).lha
+	cd $(DIST) && (find AmiWave AmiWave.info -type f | sort | tr '\n' '\0' | \
+	               xargs -0 lha ao5 ../../AmiWave-$(TARGET).lha >/dev/null 2>&1 || true)
+	lha v AmiWave-$(TARGET).lha 2>/dev/null || true
 	cd $(DIST) && zip -qr ../../AmiWave-$(TARGET).zip AmiWave AmiWave.info
 	# Aminet: the readme that goes with AmiWave-$(TARGET).lha (tools/mkaminet.py)
 	cp aminet/AmiWave-$(TARGET).readme . 2>/dev/null || true
