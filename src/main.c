@@ -2958,7 +2958,10 @@ static BOOL open_main_window(WORD left, WORD top, WORD cw, WORD ch)
             WA_ReportMouse, TRUE,
             WA_SimpleRefresh, TRUE,
             WA_AutoAdjust, TRUE,
-            WA_Title, AWT "AmiWave",
+            /* no window title: with one, Intuition gives even a borderless
+               window a title bar, above our own frame (and its text can run
+               out of the bar with a tall screen font) */
+            WA_ScreenTitle, AWT "AmiWave " AW_VERSION,
             WA_PubScreen, AWT app.scr,
             WA_IDCMP, main_idcmp,
             TAG_DONE);
