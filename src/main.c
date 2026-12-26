@@ -1123,6 +1123,11 @@ static void build_texts(const char **title, const char **artist, char *status, i
             const char *f = FilePart((STRPTR)app.ps.mhi_driver);
             sprintf(q_mhi, "MHI %.40s", f);
             perf_add(q_mhi);
+            if (app.ps.dec_pct) {
+                char q[40];
+                sprintf(q, "68k spectrum %d%%", app.ps.dec_pct);
+                perf_add(q);
+            }
         }
     }
     if (decoder_note > 0) {

@@ -834,6 +834,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     int i, queued = 0, eof = 0, result = PC_NONE, last_vol = -1, started = 0, dry = 0, vol_full = 100;
     int last_eq = -1, eq10 = 0, eq3 = 0, has_pre = 0, mdev = 0;
     ULONG t_q1 = 0, t_spec = 0;         /* 1/50 s: the first MHIQueueBuffer, the spectra */
+    ULONG spec_acc = 0, spec_win = pl_eclock();   /* E-clock: the 68k's time in the spectra */
     ULONG tail = 0;                     /* polls since the last buffer went to the driver */
     unsigned long long done = 0;        /* audio bytes played (returned by the driver) */
     unsigned long long qbytes = 0;      /* audio bytes given to the driver */
@@ -855,6 +856,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
 
     *finished = 0;
     *failed = 0;
+    ps->dec_pct = ps->synth_pct = 0;
     if (pl->mhi_keep) {
         fresh = 0;
         /* mhimdev's decoder from the last track: ready at once */
@@ -1052,9 +1054,18 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             }
             sizes[i] = n;
             {
-                ULONG t = ticks50();
+                ULONG t = ticks50(), e0 = pl_eclock(), e1;
                 if (spec) mp3spec_feed(spec, bufs[i], n);
                 if (!started) t_spec += ticks50() - t;
+                e1 = pl_eclock();
+                spec_acc += e1 - e0;
+                if (e1 - spec_win > 2 * pl_eclock_hz) {
+                    /* the visualiser's share of the 68k (shown as "68k spectrum") */
+                    ps->dec_pct = (UBYTE)((unsigned long long)spec_acc * 100 / (e1 - spec_win));
+                    ps->synth_pct = 0;
+                    spec_acc = 0;
+                    spec_win = e1;
+                }
             }
             if (mdev && fresh && !started) {
                 /* a new mhimdev decoder starts the DSP at its first buffer,
