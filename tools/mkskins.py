@@ -346,9 +346,43 @@ class Look:
 # the five skins
 
 class Modern(Look):
-    """brushed silver, steel blue, a pale blue display with navy figures,
-    round transport buttons"""
     name = 'Modern'
+    radius = 3
+    brushed = 0.022
+    ghosts = False
+    seg_slant = 0.08
+    body0, body1 = hexc('e9ecf0'), hexc('b7bec8')
+    hl, sh = hexc('ffffff'), hexc('6d7784')
+    lcd0, lcd1 = hexc('0d2547'), hexc('081a33')
+    lcd_fg, lcd_dim = hexc('9fdcff'), hexc('1a3a62')
+    panel_hl, panel_sh = hexc('f5f7fa'), hexc('5d6875')
+    edge2 = hexc('3a6ea8')
+    btn0, btn1 = hexc('fbfcfd'), hexc('c4ccd6')
+    btn_p0, btn_p1 = hexc('a9b4c2'), hexc('d5dbe3')
+    btn_edge = hexc('7a8594')
+    btn_hl, btn_sh = hexc('ffffff'), hexc('7a8594')
+    glyph, glyph_p, lit, lamp_off = hexc('2f5e96'), hexc('1c4272'), hexc('49a6ff'), hexc('8d99a8')
+    title0, title1 = hexc('f3f5f8'), hexc('cfd6de')
+    title_i0, title_i1 = hexc('dfe2e6'), hexc('c9ced4')
+    title_text, title_text_i = hexc('2b4c78'), hexc('7d8794')
+    groove_hl, groove_sh = hexc('ffffff'), hexc('9aa6b4')
+    label = hexc('3b4f6b')
+    slot0, slot1 = hexc('5f6b7a'), hexc('a6b0bd')
+    fill0, fill1 = hexc('9fd6ff'), hexc('2f6fb5')
+    vis_top, vis_mid, vis_bot = hexc('e8f7ff'), hexc('5fb4ff'), hexc('1b4f94')
+    peak = hexc('ffffff')
+    pl_normal, pl_current, pl_bg, pl_sel = '9FDCFF', 'FFFFFF', '0A1F3D', '2C5D96'
+
+    def body_extra(self, cv, x, y, w, h):
+        # a thin steel-blue line under the top edge
+        pass
+
+
+class RoundLook(Look):
+    """the shapes of Graphite: one rounded display, round transport
+    buttons, pill buttons, blue title bars (the colours here are a light
+    version of it)"""
+    name = 'Round'
     radius = 5
     brushed = 0.018
     ghosts = True
@@ -463,7 +497,7 @@ class Modern(Look):
         song's title and its info) and deeper on the left (time and
         visualiser); d insets it"""
         c = cv.c
-        x0, y0, x1, yb, xm, ya, r = 19 + d, 21 + d, 271 - d, 56 - d, 106 - d, 64 - d, 6 - d
+        x0, y0, x1, yb, xm, ya, r = 10 + d, 21 + d, 271 - d, 56 - d, 106 - d, 64 - d, 6 - d
         c.new_path()
         c.move_to(x0 + r, y0)
         c.line_to(x1 - r, y0)
@@ -486,7 +520,7 @@ class Modern(Look):
             cv.c.set_source_rgba(*col, a)
             cv.c.fill()
         # a gloss along the top, clear of everything drawn there
-        cv.rrect(21, 22, 263, 3, 1.5, (1, 1, 1), self.gloss * 1.2)
+        cv.rrect(12, 22, 272 - 12, 3, 1.5, (1, 1, 1), self.gloss * 1.2)
         # the info row: little boxes for the bit rate and the sample rate
         for (x, w) in ((108, 21), (153, 16)):
             cv.rrect(x, 40, w, 10, 1.5, self.lcd_fg, 0.85)
@@ -520,7 +554,7 @@ class Modern(Look):
         cv.vline(x + 1, y + 1, h - 2, self.hl)
 
 
-class Graphite(Modern):
+class Graphite(RoundLook):
     """dark graphite metal with blue light, in the manner of the Winamp 5
     era players (an original design)"""
     name = 'Graphite'
@@ -726,7 +760,7 @@ def main_bmp(L):
     if hasattr(L, 'main_display'):
         L.main_display(cv)
     else:
-        L.panel(cv, 20, 22, 83, 40)
+        L.panel(cv, 10, 22, 93, 40)     # (no clutter bar: the display takes its place)
     for cy in (30, 35):         # the colon of the time
         if L.glow:
             cv.rect(71, cy - 1, 4, 4, L.lcd_fg, 0.3)
