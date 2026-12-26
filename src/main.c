@@ -2723,7 +2723,7 @@ static void free_menus(void)
 static void about(void)
 {
     struct EasyStruct es;
-    char body[400];
+    char body[800];
     char dec[24];
     aw_strlcpy(dec, disp_decoder[0] ? disp_decoder : "-", sizeof(dec));
     sprintf(body,
@@ -2737,7 +2737,10 @@ static void about(void)
 #endif
             "Visualiser: %s\n"
             "Current decoder: %s\n\n"
-            "DSP3210 support uses the drivers by Thomas Winischhofer.",
+            "DSP3210 support uses the drivers by Thomas Winischhofer.\n\n"
+            "Program author: Darren Eveland\n"
+            "Support: darrenhd@gmail.com\n"
+            "Donations via PayPal to darrenhd@gmail.com",
             dspvis_active() ? "DSP3210" : "CPU", dec);
     es.es_StructSize = sizeof(es);
     es.es_Flags = 0;

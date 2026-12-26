@@ -51,6 +51,19 @@ M  next visualiser      T     colour theme        P  playlist window
 R  radio stations       Up/Down, + -  volume      Esc  quit
 Hold the right mouse button over the window for the menus.
 
+Winamp skins
+------------
+Hundreds of Winamp 2.x skins can be downloaded from the Winamp Skin
+Museum: https://skins.webamp.org/ - copy the .wsz file into AmiWave's
+skins drawer and pick it from Settings > Winamp skin.
+
+Support
+-------
+Program author: Darren Eveland. For support, email darrenhd@gmail.com.
+Suggestions and bug reports are welcome.
+If you like AmiWave and want to encourage its continued development, a
+small donation through PayPal to darrenhd@gmail.com is much appreciated.
+
 Licence
 -------
 GPL-2.0-or-later (it includes libmad). Source and the full manual:

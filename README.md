@@ -246,7 +246,11 @@ back.
 - The skins are the files in the `skins` drawer next to AmiWave: `.wsz`
   archives (Winamp's own format, a ZIP file) or drawers of unpacked skins.
   Any classic Winamp 2.x skin works; copy one in and it is in the menu as
-  soon as you click back on AmiWave's window, no restart needed. Modern skins (`.wal`, Winamp 3 and later) don't.
+  soon as you click back on AmiWave's window, no restart needed. Modern
+  skins (`.wal`, Winamp 3 and later) don't.
+- **Hundreds of Winamp skins** can be downloaded from the Winamp Skin
+  Museum: <https://skins.webamp.org/>. Download the `.wsz` file and copy it
+  into the `skins` drawer.
 - AmiWave comes with six skins of its own, drawn for it: **Modern**,
   **Graphite**, **Classic Amiga**, **Dark**, **LCD** and **Neon**. What a skin leaves out
   comes from Modern.
@@ -409,6 +413,16 @@ dsp3210.device / dsp3210.resource / dsp3210.library 7+ (DSP3210 package 4.x).
 
 The smooth text uses DejaVu Sans, embedded by `tools/genfont.py`
 (Bitstream Vera licence).
+
+## Support
+
+Program author: **Darren Eveland**.
+
+For support, email **darrenhd@gmail.com**. Suggestions and bug reports are
+welcome.
+
+If you like AmiWave and want to encourage its continued development, a small
+donation through **PayPal** to **darrenhd@gmail.com** is much appreciated.
 
 ## Licence
 
