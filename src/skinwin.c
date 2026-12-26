@@ -185,7 +185,8 @@ static unsigned long part_key(const struct SkinWin *w, const struct SkinState *s
         break;
     case P_VIS:
         h = mix(h, st->vis_mode);
-        if (st->vis_mode == 0) {
+        if (st->vis_mode >= SKV_STYLE) h = mix(h, st->vis_frame);
+        else if (st->vis_mode == 0) {
             for (i = 0; i < 19; i++) { h = mix(h, st->bars ? st->bars[i] : 0); h = mix(h, st->peaks ? st->peaks[i] : 0); }
         } else if (st->vis_mode == 1)
             for (i = 0; i < 76; i++) h = mix(h, st->scope ? st->scope[i] + 9 : 0);
@@ -233,6 +234,10 @@ static void draw_vis(const struct Skin *sk, const struct SkinState *st)
 {
     int x, y, i;
     const int X = 24, Y = 43;
+    if (st->vis_mode >= SKV_STYLE) {      /* drawn later, at the window's size */
+        fill(X, Y, 76, 16, sk->vis[0]);
+        return;
+    }
     for (y = 0; y < 16; y++)
         for (x = 0; x < 76; x++)
             pset(X + x, Y + y, ((x & 1) && (y & 1)) ? sk->vis[1] : sk->vis[0]);
@@ -545,6 +550,43 @@ static void scale_out(const struct SkinWin *w, uint32_t *dst, int dw, int dh, in
     }
 }
 
+/* AmiWave's own visualiser styles in the skin's display, drawn at the
+   window's size with the skin's visualiser colours */
+static void vc_rect(void *c, int x0, int y0, int x1, int y1, uint32_t col, int a) { rg_rrect(c, x0, y0, x1, y1, 0, col, a); }
+static void vc_rrect(void *c, int x0, int y0, int x1, int y1, int r, uint32_t col, int a) { rg_rrect(c, x0, y0, x1, y1, r, col, a); }
+static void vc_disc(void *c, int x, int y, int r, uint32_t col, int a) { rg_disc(c, x, y, r, col, a); }
+static void vc_ring(void *c, int x, int y, int r, int t, uint32_t col, int a) { rg_ring(c, x, y, r, t, col, a); }
+static void vc_line(void *c, int x0, int y0, int x1, int y1, int t, uint32_t col, int a)
+{
+    rg_capsule(c, x0, y0, x1, y1, t / 2 < FX / 2 ? FX / 2 : t / 2, col, a);
+}
+static void vc_poly(void *c, const int *p, int n, uint32_t col, int a) { rg_poly(c, p, n, col, a); }
+
+static void vis_style(struct SkinWin *w, const struct SkinState *st, uint32_t *dst, int dw, int dh)
+{
+    static unsigned char grad[5][3];
+    static const int pick[5] = { 2, 6, 10, 13, 17 };
+    struct RBuf b;
+    struct VizCanvas cv;
+    struct VizColours vc;
+    int s = w->scale, i;
+    if (!st->viz) return;
+    for (i = 0; i < 5; i++) {
+        uint32_t c = w->skin->vis[pick[i]];
+        grad[i][0] = (unsigned char)(c >> 16); grad[i][1] = (unsigned char)(c >> 8); grad[i][2] = (unsigned char)c;
+    }
+    vc.grad = (const unsigned char (*)[3])grad;
+    vc.cap = w->skin->vis[23] & 0xffffff;
+    b.px = dst; b.w = dw; b.h = dh;
+    b.cx0 = 24 * s; b.cy0 = 43 * s; b.cx1 = (24 + 76) * s; b.cy1 = (43 + 16) * s;
+    if (b.cx1 > dw) b.cx1 = dw;
+    if (b.cy1 > dh) b.cy1 = dh;
+    if (b.cx1 <= b.cx0 || b.cy1 <= b.cy0) return;
+    cv.ctx = &b; cv.rect = vc_rect; cv.rrect = vc_rrect; cv.disc = vc_disc; cv.ring = vc_ring;
+    cv.line = vc_line; cv.poly = vc_poly; cv.text = NULL;
+    viz_draw(st->viz, &cv, st->vis_mode - SKV_STYLE + 1, 24 * s, 43 * s, 76 * s, 16 * s, &vc, st->wave);
+}
+
 static void list_text(struct SkinWin *w, const struct SkinState *st, uint32_t *dst, int dw, int dh)
 {
     struct RBuf b;
@@ -580,7 +622,7 @@ static void list_text(struct SkinWin *w, const struct SkinState *st, uint32_t *d
 int skinwin_draw(struct SkinWin *w, const struct SkinState *st, uint32_t *dst, int dw, int dh,
                  struct SkinRect *rects, int force)
 {
-    int p, n = 0, list_dirty = 0, all = force || w->full;
+    int p, n = 0, list_dirty = 0, vis_dirty = 0, all = force || w->full;
     if (!w->fb || !w->skin) return 0;
     FB = w->fb; FBW = SKW_W; FBH = w->h1;
 
@@ -606,6 +648,7 @@ int skinwin_draw(struct SkinWin *w, const struct SkinState *st, uint32_t *dst, i
         last_key[p] = k;
         draw_part(w, st, p);
         if (p == P_PLLIST) list_dirty = 1;
+        if (p == P_VIS) vis_dirty = 1;
         if (!all && n < SKW_MAX_RECTS) {
             rects[n].x = (short)(x * w->scale); rects[n].y = (short)(y * w->scale);
             rects[n].w = (short)(pw * w->scale); rects[n].h = (short)(ph * w->scale);
@@ -623,6 +666,7 @@ int skinwin_draw(struct SkinWin *w, const struct SkinState *st, uint32_t *dst, i
         list_dirty = 1;
     }
     if (st->show_pl && list_dirty) list_text(w, st, dst, dw, dh);
+    if (st->vis_mode >= SKV_STYLE && (vis_dirty || all)) vis_style(w, st, dst, dw, dh);
     w->full = 0;
     return n;
 }

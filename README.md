@@ -255,7 +255,9 @@ back.
 - The main window works as in Winamp: the transport buttons, eject (adds
   files and plays the first), the volume and position sliders, shuffle and
   repeat, EQ and PL to show or hide the equaliser and the playlist. Click the
-  time for the time left, the visualiser for analyser / scope / off. Drag the
+  time for the time left, the visualiser for the next style: Winamp's
+  analyser and scope, then all 18 of AmiWave's own styles, then off
+  (Shift-click goes back; Settings ▸ Visualiser picks one too). Drag the
   window by any empty part. The balance slider doesn't do anything: AmiWave
   plays both channels as they are.
 - **Equaliser**: ON turns it on and off, PRESETS steps through Flat, Bass

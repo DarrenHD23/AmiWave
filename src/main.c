@@ -187,6 +187,7 @@ static BOOL ppc_gfx_failed;     /* don't keep retrying */
 static LONG hq_fb_size;
 static BOOL reopen_pending;
 static int skin_mode;           /* the main window shows a Winamp skin */
+static int sk_vis;              /* the skin's visualiser: SkinState.vis_mode */
 static void skin_scan(void);
 static BOOL skin_wanted(void);
 static int random_track(void);
@@ -395,7 +396,7 @@ static void setup_fonts(void)
 /* the LED wall needs one bar per column; the Battery Buddy styles use 32 */
 static void setup_vis(void)
 {
-    if (skin_mode) vis_setup(&vis, 19, 16);    /* the skin's own 19 bars */
+    if (skin_mode) vis_setup(&vis, VIZ_BANDS, 64);    /* the skin's 19 bars come from these */
     else if (IS_BB(app.mode)) vis_setup(&vis, VIZ_BANDS, 64);
     else vis_setup(&vis, lay.cols, lay.rows);
 }
@@ -1881,7 +1882,7 @@ static void feed_viz(void)
     int bands[VIZ_BANDS], peaks[VIZ_BANDS], i;
     viz_ms += 40;
     if (seek_show > 0) seek_show--;
-    if (!IS_BB(app.mode)) return;
+    if (!IS_BB(app.mode) && !(skin_mode && sk_vis >= SKV_STYLE)) return;
     for (i = 0; i < VIZ_BANDS; i++) {
         long l = vis.level[i] * 4096 / (vis.nrows * 256L), p = vis.peak[i] * 4096 / (vis.nrows * 256L);
         bands[i] = l > 4096 ? 4096 : l < 0 ? 0 : (int)l;
@@ -2480,6 +2481,11 @@ static void set_mode(int m)
     aw_strlcpy(dsp_note, "Visualiser: ", sizeof(dsp_note));
     strncat(dsp_note, IS_BB(app.mode) ? viz_style_names[BB_STYLE(app.mode)] : led[app.mode], sizeof(dsp_note) - 13);
     decoder_note = 60;
+    if (skin_mode) {
+        /* in a skin: LED spectrum / mirror become its analyser, LED scope its scope */
+        sk_vis = IS_BB(app.mode) ? SKV_STYLE + BB_STYLE(app.mode) - 1 : app.mode == MODE_SCOPE ? 1 : 0;
+        render();
+    }
     sync_menus();
 }
 
@@ -2886,7 +2892,7 @@ static void press(int b)
 static struct Skin skin_cur;
 static int skin_loaded;
 static struct SkinWin skw;
-static int sk_btn, sk_drag, sk_remaining, sk_vis, sk_top, sk_sel = -1, sk_dc_row = -1;
+static int sk_btn, sk_drag, sk_remaining, sk_top, sk_sel = -1, sk_dc_row = -1;
 static ULONG sk_dc_s, sk_dc_m;
 static char sk_note[64];
 static ULONG sk_note_until;
@@ -3141,8 +3147,13 @@ static void skin_state(struct SkinState *st)
     for (i = 0; i < 10; i++) st->eq[i] = app.ps.eq_band[i];
     st->pre = app.ps.eq_pre;
     st->vis_mode = app.visoff ? 2 : sk_vis;
+    st->viz = &viz;
+    st->wave = vis_window;
+    st->vis_frame = tick_count;
     for (i = 0; i < 19; i++) {
-        long l = vis.level[i] >> 8, k = vis.peak[i] >> 8;
+        /* 32 bands of 64 rows: to 19 bars of 16 */
+        int b = i * VIZ_BANDS / 19;
+        long l = vis.level[b] >> 10, k = vis.peak[b] >> 10;
         bars[i] = l < 0 ? 0 : l > 16 ? 16 : (int)l;
         peaks[i] = k < 0 ? 0 : k > 16 ? 16 : (int)k;
     }
@@ -3320,7 +3331,7 @@ static void skin_slide(int what, WORD x, WORD y)
     }
 }
 
-static void skin_down(WORD x, WORD y, ULONG secs, ULONG micros)
+static void skin_down(WORD x, WORD y, ULONG secs, ULONG micros, UWORD qual)
 {
     struct SkinState st;
     int h;
@@ -3332,7 +3343,22 @@ static void skin_down(WORD x, WORD y, ULONG secs, ULONG micros)
         dragging = 1;
         break;
     case SKH_TIME: sk_remaining = !sk_remaining; render(); break;
-    case SKH_VIS: sk_vis = (sk_vis + 1) % 3; render(); break;
+    case SKH_VIS: {
+        /* analyser, scope, AmiWave's 18 styles, off; with Shift backwards */
+        static const char *const own[3] = { "Visualiser: analyser", "Visualiser: scope", "Visualiser: off" };
+        int last = SKV_STYLE + VIZ_STYLES - 2, back = (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
+        if (!back) sk_vis = sk_vis == 1 ? SKV_STYLE : sk_vis == last ? 2 : sk_vis == 2 ? 0 : sk_vis + 1;
+        else sk_vis = sk_vis == SKV_STYLE ? 1 : sk_vis == 0 ? 2 : sk_vis == 2 ? last : sk_vis - 1;
+        if (sk_vis >= SKV_STYLE) {
+            char t[64];
+            strcpy(t, "Visualiser: ");
+            strcat(t, viz_style_names[sk_vis - SKV_STYLE + 1]);
+            skin_note(t);
+        } else
+            skin_note(own[sk_vis]);
+        render();
+        break;
+    }
     case SKH_BALANCE: break;           /* AmiWave plays both channels as they are */
     case SKH_PL_LIST: {
         int row = skinwin_value(&skw, &st, SKH_PL_LIST, x, y);
@@ -3472,7 +3498,7 @@ static void handle_window(void)
             break;
         case IDCMP_MOUSEBUTTONS:
             if (skin_mode) {
-                if (code == SELECTDOWN) skin_down(x, y, isecs, imicros);
+                if (code == SELECTDOWN) skin_down(x, y, isecs, imicros, imsg_qual);
                 else if (code == SELECTUP) skin_up(x, y);
                 break;
             }
@@ -3633,7 +3659,7 @@ static void load_prefs(void)
                 app.shuffle = sh ? 1 : 0;
                 app.repeat = rp ? 1 : 0;
                 sk_remaining = rem ? 1 : 0;
-                sk_vis = vm >= 0 && vm < 3 ? vm : 0;
+                sk_vis = vm >= 0 && vm < SKV_STYLE + VIZ_STYLES - 1 ? vm : 0;
             }
         } else if (strncmp(line, "eq=", 3) == 0) {
             int v[12], k;

@@ -8,6 +8,7 @@
 
 #include <stdint.h>
 #include "skin.h"
+#include "viz.h"
 
 #define SKW_W     275
 #define SKW_MAINH 116
@@ -44,7 +45,10 @@ struct SkinState {
     int show_eq, show_pl;
     int eq_on, eq_auto;
     int eq[10], pre;        /* -12..+12 dB */
-    int vis_mode;           /* 0 analyser, 1 scope, 2 off */
+    int vis_mode;           /* 0 analyser, 1 scope, 2 off, 3.. AmiWave's styles 1.. (SKV_STYLE) */
+    struct Viz *viz;        /* for those styles: the visualiser's state */
+    const short *wave;      /* and the recent samples (the oscilloscope style) */
+    unsigned long vis_frame;    /* changes every frame they move */
     const int *bars;        /* 19 heights 0..16 */
     const int *peaks;       /* 19 heights 0..16, or NULL */
     const int *scope;       /* 76 values -8..8 */
@@ -75,6 +79,8 @@ struct SkinWin {
     unsigned long mq_hash;
     int mq_off;
 };
+
+#define SKV_STYLE 3          /* vis_mode of AmiWave's style 1 */
 
 struct SkinRect { short x, y, w, h; };
 #define SKW_MAX_RECTS 40
