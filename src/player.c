@@ -900,7 +900,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     LONG sizes[MHI_NBUF];
     ULONG seq[MHI_NBUF], next_seq = 1;  /* 0: not queued */
     int i, queued = 0, eof = 0, result = PC_NONE, last_vol = -1, started = 0, dry = 0, vol_full = 100;
-    int last_eq = -1, eq10 = 0, eq3 = 0, has_pre = 0, mdev = 0;
+    int last_eq = -1, eq10 = 0, eq3 = 0, has_pre = 0, mdev = 0, was_empty = 0;
     ULONG t_q1 = 0, t_spec = 0;         /* 1/50 s: the first MHIQueueBuffer, the spectra */
     ULONG spec_acc = 0, spec_win = pl_eclock();   /* E-clock: the 68k's time in the spectra */
     ULONG tail = 0;                     /* polls since the last buffer went to the driver */
@@ -925,6 +925,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     *finished = 0;
     *failed = 0;
     ps->dec_pct = ps->synth_pct = 0;
+    ps->mhi_dry = 0;
     mhi_carry_n = 0;
     if (pl->mhi_keep) {
         fresh = 0;
@@ -1098,6 +1099,13 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                     if (seq[i] && seq[i] <= upto) { seq[i] = 0; queued--; done += sizes[i]; returned++; }
                 busy = 1;
             }
+            /* every buffer back while playing: the driver has (nearly) run
+               out of music - counted for the status line ("MHI ran dry") */
+            if (started && !eof && queued == 0) {
+                if (!was_empty) ps->mhi_dry++;
+                was_empty = 1;
+            } else if (queued > 0)
+                was_empty = 0;
         }
 
         /* keep every free buffer filled and queued, oldest data first */

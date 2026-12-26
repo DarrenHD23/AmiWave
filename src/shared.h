@@ -64,6 +64,7 @@ struct PlayerShared {
     char mhi_driver[256];       /* path of the MHI library, under lock    */
     unsigned char mhi_lg[128];  /* MHI: spectrum read from the MP3 data   */
     volatile ULONG mhi_seq;     /* changes when mhi_lg does               */
+    volatile ULONG mhi_dry;     /* times the MHI driver had no buffer left (this track) */
     volatile int mhi_eq;        /* EQ_... preset for the MHI driver       */
     /* the graphic equaliser (68k libmad decoding and 10-band MHI drivers):
        -12..+12 dB per band (60 Hz .. 16 kHz), a preamp of the same range;

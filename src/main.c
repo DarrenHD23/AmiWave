@@ -1128,6 +1128,11 @@ static void build_texts(const char **title, const char **artist, char *status, i
                 sprintf(q, "68k spectrum %d%%", app.ps.dec_pct);
                 perf_add(q);
             }
+            if (app.ps.mhi_dry) {
+                char q[40];
+                sprintf(q, "MHI ran dry %lu", (unsigned long)app.ps.mhi_dry);
+                perf_add(q);
+            }
         }
     }
     if (decoder_note > 0) {
