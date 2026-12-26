@@ -375,6 +375,9 @@ class Modern(Look):
     peak = hexc('0f2850')
     blue0, blue1 = hexc('6f97cc'), hexc('2f5690')
     pl_normal, pl_current, pl_bg, pl_sel = 'EEF3FA', 'FFFFFF', '5F7FAB', '8EA9CE'
+    gloss, rim = 0.45, 0.8
+    frame_col = hexc('4a5870')
+    btn_dark_edge = hexc('24406a')
 
     # buttons: pills and rounded boxes with a glossy face
     def button(self, cv, x, y, w, h, pressed=False, lit=False):
@@ -383,11 +386,11 @@ class Modern(Look):
         cv.rrect(x, y, w, h, r, self.btn_edge)
         cv.rrect_grad(x + 1, y + 1, w - 2, h - 2, max(1.0, r - 1), top, bot)
         if not pressed:
-            cv.rrect(x + 2, y + 1.5, w - 4, (h - 2) / 2.0, max(1.0, r - 2), (1, 1, 1), 0.45)
+            cv.rrect(x + 2, y + 1.5, w - 4, (h - 2) / 2.0, max(1.0, r - 2), (1, 1, 1), self.gloss)
 
     def small_button(self, cv, x, y, kind, pressed=False):
         c0, c1 = (self.blue1, self.blue0) if pressed else (self.blue0, self.blue1)
-        cv.rrect(x, y, 9, 9, 2, hexc('24406a'))
+        cv.rrect(x, y, 9, 9, 2, self.btn_dark_edge)
         cv.rrect_grad(x + 1, y + 1, 7, 7, 1.5, c0, c1)
         g = (1, 1, 1)
         if kind == 'x':
@@ -425,7 +428,7 @@ class Modern(Look):
             c.scale(r * 0.72, r * 0.45)
             c.arc(0, 0, 1, 0, 2 * math.pi)
             c.restore()
-            c.set_source_rgba(1, 1, 1, 0.45 if play else 0.7)
+            c.set_source_rgba(1, 1, 1, 0.45 if play else min(0.7, self.gloss * 1.6))
             c.fill()
         col = (1, 1, 1) if play else (self.glyph_p if pressed else self.glyph)
         s = 0.75
@@ -478,12 +481,12 @@ class Modern(Look):
         c.close_path()
 
     def main_display(self, cv):
-        for d, col, a in ((-1, (1, 1, 1), 0.8), (0, self.panel_sh, 1.0), (1, self.lcd0, 1.0)):
+        for d, col, a in ((-1, (1, 1, 1), self.rim), (0, self.panel_sh, 1.0), (1, self.lcd0, 1.0)):
             self.display_path(cv, d)
             cv.c.set_source_rgba(*col, a)
             cv.c.fill()
         # a gloss along the top, clear of everything drawn there
-        cv.rrect(21, 22, 263, 3, 1.5, (1, 1, 1), 0.55)
+        cv.rrect(21, 22, 263, 3, 1.5, (1, 1, 1), self.gloss * 1.2)
         # the info row: little boxes for the bit rate and the sample rate
         for (x, w) in ((108, 21), (153, 16)):
             cv.rrect(x, 40, w, 10, 1.5, self.lcd_fg, 0.85)
@@ -512,9 +515,42 @@ class Modern(Look):
         Look.title_bar(self, cv, x, y, w, active, text)
 
     def body_edge(self, cv, x, y, w, h):
-        cv.frame(x, y, w, h, hexc('4a5870'))
+        cv.frame(x, y, w, h, self.frame_col)
         cv.hline(x + 1, y + 1, w - 2, self.hl)
         cv.vline(x + 1, y + 1, h - 2, self.hl)
+
+
+class Graphite(Modern):
+    """dark graphite metal with blue light, in the manner of the Winamp 5
+    era players (an original design)"""
+    name = 'Graphite'
+    brushed = 0.012
+    ghosts = True
+    body0, body1 = hexc('45494f'), hexc('25282c')
+    hl, sh = hexc('5d626a'), hexc('0c0d0f')
+    lcd0, lcd1 = hexc('0b0e12'), hexc('0b0e12')
+    lcd_fg, lcd_dim = hexc('8fc8ff'), hexc('16212d')
+    panel_hl, panel_sh = hexc('5d626a'), hexc('050608')
+    edge2 = hexc('2c6fc0')
+    btn0, btn1 = hexc('575c64'), hexc('2c2f34')
+    btn_p0, btn_p1 = hexc('1f2226'), hexc('3a3e44')
+    btn_edge = hexc('0f1013')
+    btn_hl, btn_sh = hexc('6b7079'), hexc('0f1013')
+    glyph, glyph_p, lit, lamp_off = hexc('d9dde3'), hexc('7fbfff'), hexc('3d9bff'), hexc('3a3e44')
+    title0, title1 = hexc('3a3e44'), hexc('22252a')
+    title_i0, title_i1 = hexc('2c2f34'), hexc('202226')
+    title_text, title_text_i = hexc('dfe4ea'), hexc('7b818a')
+    groove_hl, groove_sh = hexc('4a4f56'), hexc('141619')
+    label = hexc('a9b0ba')
+    slot0, slot1 = hexc('0b0c0e'), hexc('2a2d32')
+    fill0, fill1 = hexc('7fc0ff'), hexc('1f5fae')
+    vis_top, vis_mid, vis_bot = hexc('d8ecff'), hexc('4fa3ff'), hexc('1a4c96')
+    peak = hexc('ffffff')
+    blue0, blue1 = hexc('3d82d6'), hexc('1c4a8c')
+    pl_normal, pl_current, pl_bg, pl_sel = 'B9D7F5', 'FFFFFF', '111418', '23518C'
+    gloss, rim = 0.16, 0.18
+    btn_dark_edge = hexc('0b1e3a')
+    frame_col = hexc('0a0b0d')
 
 
 class ClassicAmiga(Look):
@@ -1147,7 +1183,7 @@ def write_wsz(path, files):
             z.writestr(zi, files[name])
 
 
-LOOKS = [Modern, ClassicAmiga, Dark, LCD, Neon]
+LOOKS = [Modern, Graphite, ClassicAmiga, Dark, LCD, Neon]
 
 
 def main():

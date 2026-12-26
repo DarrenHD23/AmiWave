@@ -90,7 +90,8 @@ Features
 - On 68k Amigas, mpega.library as a decoder for local files, if it is
   installed in LIBS: (AmiWave falls back to its own decoder if not).
 - Winamp 2.x skins on RTG screens (player, equaliser and playlist, at 1x
-  or 2x), with five skins included: Modern, Classic Amiga, Dark, LCD, Neon.
+  or 2x), with six skins included: Modern, Graphite, Classic Amiga, Dark, LCD,
+  Neon.
 - Volume, mute, a 10-band graphic equaliser, shuffle and repeat.
 
 Requirements
@@ -120,8 +121,8 @@ GPL-2.0-or-later (it includes libmad). Source and the full manual:
 History
 -------
 1.1   Winamp 2.x skins (.wsz) for the main window, with the equaliser and
-      the playlist, at 1x or 2x; five skins of AmiWave's own (Modern,
-      Classic Amiga, Dark, LCD, Neon). A 10-band graphic equaliser for the
+      the playlist, at 1x or 2x; six skins of AmiWave's own (Modern,
+      Graphite, Classic Amiga, Dark, LCD, Neon). A 10-band graphic equaliser for the
       68k decoders and MHI drivers. Shuffle and repeat.
       Faster MP3 decoding: less work on silent bands everywhere, and on the
       classic build libmad's busiest parts in 68060 assembly (same output),

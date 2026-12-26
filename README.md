@@ -24,9 +24,9 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
 
 - **Winamp 2.x skins** (Settings ▸ Winamp skin, RTG screens): the main window
   turns into a classic Winamp player, with its equaliser and playlist below it
-  (the EQ and PL buttons show or hide them). Five skins come with AmiWave in
+  (the EQ and PL buttons show or hide them). Six skins come with AmiWave in
   the `skins` drawer: **Modern** (brushed silver with a blue display),
-  **Classic Amiga** (the Workbench 1.3 colours), **Dark**, **LCD** and
+  **Graphite** (dark metal with blue light), **Classic Amiga** (the Workbench 1.3 colours), **Dark**, **LCD** and
   **Neon**. Copy any Winamp 2.x skin (`.wsz`, or an unpacked drawer) into
   `skins` and it shows up in the menu. **Double size** draws the skin at 2x.
 - **A 10-band graphic equaliser** with a preamp, for the 68k decoder (and
@@ -243,8 +243,8 @@ back.
   Any classic Winamp 2.x skin works; add one and it is in the menu the next
   time the menus are built (switching the skin or the window style rebuilds
   them). Modern skins (`.wal`, Winamp 3 and later) don't.
-- AmiWave comes with five skins of its own, drawn for it: **Modern**,
-  **Classic Amiga**, **Dark**, **LCD** and **Neon**. What a skin leaves out
+- AmiWave comes with six skins of its own, drawn for it: **Modern**,
+  **Graphite**, **Classic Amiga**, **Dark**, **LCD** and **Neon**. What a skin leaves out
   comes from Modern.
 - **Double size** draws everything twice as big (the playlist's names stay
   sharp).
