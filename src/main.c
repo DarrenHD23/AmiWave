@@ -59,6 +59,11 @@ long __oslibversion = 39;      /* auto-opened libraries: OS 3.0+ */
 #endif
 
 static const char version[] __attribute__((used)) = AW_VERSTAG("AmiWave") AW_BUILD;
+#ifdef __amigaos4__
+/* AmigaOS 4 gives at least this much stack, however it is started (the
+   icon's 32 KB or the Shell's setting) */
+static const char stack_cookie[] __attribute__((used)) = "$STACK:262144";
+#endif
 
 struct App app;
 
