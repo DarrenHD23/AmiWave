@@ -1629,6 +1629,10 @@ static LONG ilog2q8(ULONG x)
     return ((LONG)n << 8) + (LONG)(n >= 8 ? (x >> (n - 8)) & 255 : (x << (8 - n)) & 255);
 }
 
+/* the level is turned down by the largest boost, so the curve never
+   lifts anything above full scale (where it would clip: clicks) */
+static int eq_headroom;
+
 /* the gain at f Hz, from the bands and the preamp (dB in 1/16) */
 static mad_fixed_t eq_gain_at(struct PlayerShared *ps, ULONG f)
 {
@@ -1644,7 +1648,7 @@ static mad_fixed_t eq_gain_at(struct PlayerShared *ps, ULONG f)
             db16 = (ps->eq_band[k] * 16 * (256 - t) + ps->eq_band[k + 1] * 16 * t) >> 8;
         }
     }
-    db16 += ps->eq_pre * 16;
+    db16 += ps->eq_pre * 16 - eq_headroom * 16;
     if (db16 < -24 * 16) db16 = -24 * 16;
     if (db16 > 18 * 16) db16 = 18 * 16;
     q = db16 + 24 * 16;
@@ -1667,6 +1671,8 @@ static void eq_refresh(struct PlayerShared *ps, ULONG rate)
     }
     if (flat) { aw_eq_gain = NULL; return; }
     aw_eq_gain = NULL;              /* while the table changes */
+    eq_headroom = 0;
+    for (i = 0; i < 10; i++) if (ps->eq_band[i] + ps->eq_pre > eq_headroom) eq_headroom = ps->eq_band[i] + ps->eq_pre;
     for (i = 0; i < 576; i++) eq_tab[i] = eq_gain_at(ps, (ULONG)((2 * i + 1) * rate / 2304));
     for (i = 0; i < 32; i++) eq_tab[576 + i] = eq_gain_at(ps, (ULONG)((2 * i + 1) * rate / 128));
     aw_eq_gain = eq_tab;
