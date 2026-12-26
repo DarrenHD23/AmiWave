@@ -262,6 +262,10 @@ back.
   scrolls. ADD adds files, REM removes the selected one, SEL selects the one
   that plays, MISC opens the radio stations, LIST opens AmiWave's own
   playlist window.
+- A **status line** along the bottom shows which decoder plays and its
+  figures (68k decode %, synthesis %, the DSP's load and rate, the MHI
+  driver), and AmiWave's messages. Winamp's "clutter bar" (the O A I D V
+  strip) isn't shown: it has nothing to do in AmiWave.
 - The right mouse button still gives AmiWave's menus.
 
 ## Menus

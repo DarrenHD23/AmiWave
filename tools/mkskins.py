@@ -243,6 +243,10 @@ class Look:
             cv.vgrad(x, y, w, h, top, bot)
             cv.bevel(x, y, w, h, self.btn_hl, self.btn_sh, inset=pressed)
 
+    def slot(self, cv, x, y, w, h):
+        cv.rect(x, y, w, h, self.slot0)
+        cv.bevel(x, y, w, h, self.sh, self.hl)
+
     def glyph_col(self, pressed=False, lit=False):
         if lit:
             return self.lit
@@ -342,36 +346,175 @@ class Look:
 # the five skins
 
 class Modern(Look):
+    """brushed silver, steel blue, a pale blue display with navy figures,
+    round transport buttons"""
     name = 'Modern'
-    radius = 3
-    brushed = 0.022
-    ghosts = False
-    seg_slant = 0.08
-    body0, body1 = hexc('e9ecf0'), hexc('b7bec8')
-    hl, sh = hexc('ffffff'), hexc('6d7784')
-    lcd0, lcd1 = hexc('0d2547'), hexc('081a33')
-    lcd_fg, lcd_dim = hexc('9fdcff'), hexc('1a3a62')
-    panel_hl, panel_sh = hexc('f5f7fa'), hexc('5d6875')
-    edge2 = hexc('3a6ea8')
-    btn0, btn1 = hexc('fbfcfd'), hexc('c4ccd6')
-    btn_p0, btn_p1 = hexc('a9b4c2'), hexc('d5dbe3')
-    btn_edge = hexc('7a8594')
-    btn_hl, btn_sh = hexc('ffffff'), hexc('7a8594')
-    glyph, glyph_p, lit, lamp_off = hexc('2f5e96'), hexc('1c4272'), hexc('49a6ff'), hexc('8d99a8')
-    title0, title1 = hexc('f3f5f8'), hexc('cfd6de')
-    title_i0, title_i1 = hexc('dfe2e6'), hexc('c9ced4')
-    title_text, title_text_i = hexc('2b4c78'), hexc('7d8794')
-    groove_hl, groove_sh = hexc('ffffff'), hexc('9aa6b4')
-    label = hexc('3b4f6b')
-    slot0, slot1 = hexc('5f6b7a'), hexc('a6b0bd')
-    fill0, fill1 = hexc('9fd6ff'), hexc('2f6fb5')
-    vis_top, vis_mid, vis_bot = hexc('e8f7ff'), hexc('5fb4ff'), hexc('1b4f94')
-    peak = hexc('ffffff')
-    pl_normal, pl_current, pl_bg, pl_sel = '9FDCFF', 'FFFFFF', '0A1F3D', '2C5D96'
+    radius = 5
+    brushed = 0.018
+    ghosts = True
+    seg_slant = 0.06
+    body0, body1 = hexc('eef1f5'), hexc('c2c9d3')
+    hl, sh = hexc('ffffff'), hexc('5d6a7e')
+    lcd0, lcd1 = hexc('d3e0ee'), hexc('d3e0ee')
+    lcd_fg, lcd_dim = hexc('132f5c'), hexc('c1d1e3')
+    panel_hl, panel_sh = hexc('ffffff'), hexc('46597a')
+    edge2 = hexc('46597a')
+    btn0, btn1 = hexc('fdfeff'), hexc('c3cbd6')
+    btn_p0, btn_p1 = hexc('aab6c6'), hexc('dde3ea')
+    btn_edge = hexc('6c7a90')
+    btn_hl, btn_sh = hexc('ffffff'), hexc('6c7a90')
+    glyph, glyph_p, lit, lamp_off = hexc('1f3d6c'), hexc('0f2850'), hexc('3f86e0'), hexc('9aa6b6')
+    title0, title1 = hexc('f7f9fb'), hexc('d2d9e2')
+    title_i0, title_i1 = hexc('e6e9ed'), hexc('d3d8de')
+    title_text, title_text_i = hexc('1f3d6c'), hexc('808a98')
+    groove_hl, groove_sh = hexc('ffffff'), hexc('a3aebd')
+    label = hexc('2a4268')
+    slot0, slot1 = hexc('56657b'), hexc('98a5b6')
+    fill0, fill1 = hexc('8fc0f5'), hexc('2e66b0')
+    vis_top, vis_mid, vis_bot = hexc('0f2850'), hexc('2c4c7c'), hexc('5f7fa8')
+    peak = hexc('0f2850')
+    blue0, blue1 = hexc('6f97cc'), hexc('2f5690')
+    pl_normal, pl_current, pl_bg, pl_sel = 'EEF3FA', 'FFFFFF', '5F7FAB', '8EA9CE'
 
-    def body_extra(self, cv, x, y, w, h):
-        # a thin steel-blue line under the top edge
-        pass
+    # buttons: pills and rounded boxes with a glossy face
+    def button(self, cv, x, y, w, h, pressed=False, lit=False):
+        r = min(h / 2.0, 5.0)
+        top, bot = (self.btn_p0, self.btn_p1) if pressed else (self.btn0, self.btn1)
+        cv.rrect(x, y, w, h, r, self.btn_edge)
+        cv.rrect_grad(x + 1, y + 1, w - 2, h - 2, max(1.0, r - 1), top, bot)
+        if not pressed:
+            cv.rrect(x + 2, y + 1.5, w - 4, (h - 2) / 2.0, max(1.0, r - 2), (1, 1, 1), 0.45)
+
+    def small_button(self, cv, x, y, kind, pressed=False):
+        c0, c1 = (self.blue1, self.blue0) if pressed else (self.blue0, self.blue1)
+        cv.rrect(x, y, 9, 9, 2, hexc('24406a'))
+        cv.rrect_grad(x + 1, y + 1, 7, 7, 1.5, c0, c1)
+        g = (1, 1, 1)
+        if kind == 'x':
+            cv.line(x + 2.8, y + 2.8, x + 6.2, y + 6.2, g, 1.2)
+            cv.line(x + 6.2, y + 2.8, x + 2.8, y + 6.2, g, 1.2)
+        elif kind == '_':
+            cv.rect(x + 2, y + 5, 5, 2, g)
+        elif kind in 'sS':
+            cv.rect(x + 2, y + 2, 5, 1, g)
+            cv.rect(x + 2, y + (6 if kind == 'S' else 4), 5, 1, g)
+        elif kind == 'o':
+            cv.poly([(x + 2, y + 3), (x + 7, y + 3), (x + 4.5, y + 6.5)], g)
+
+    def round_button(self, cv, x, y, w, h, pressed, kind):
+        d = min(w, h) - 1
+        cx, cy, r = x + w / 2.0, y + h / 2.0, d / 2.0
+        play = kind == 'play'
+        c = cv.c
+        c.arc(cx, cy, r, 0, 2 * math.pi)
+        c.set_source_rgb(*(hexc('2c4a78') if play else self.btn_edge))
+        c.fill()
+        if play:
+            c0, c1 = (self.blue1, self.blue0) if pressed else (self.blue0, self.blue1)
+        else:
+            c0, c1 = (self.btn_p0, self.btn_p1) if pressed else (self.btn0, self.btn1)
+        g = cairo.LinearGradient(0, cy - r, 0, cy + r)
+        g.add_color_stop_rgb(0, *c0)
+        g.add_color_stop_rgb(1, *c1)
+        c.arc(cx, cy, r - 1, 0, 2 * math.pi)
+        c.set_source(g)
+        c.fill()
+        if not pressed:
+            c.save()
+            c.translate(cx, cy - r * 0.38)
+            c.scale(r * 0.72, r * 0.45)
+            c.arc(0, 0, 1, 0, 2 * math.pi)
+            c.restore()
+            c.set_source_rgba(1, 1, 1, 0.45 if play else 0.7)
+            c.fill()
+        col = (1, 1, 1) if play else (self.glyph_p if pressed else self.glyph)
+        s = 0.75
+        if kind == 'prev':
+            cv.rect(int(cx - 4), int(cy - 3), 1, 6, col)
+            tri(cv, cx - 3, cy - 3, 3.5, 6, col, left=True)
+            tri(cv, cx + 0.5, cy - 3, 3.5, 6, col, left=True)
+        elif kind == 'next':
+            tri(cv, cx - 4, cy - 3, 3.5, 6, col)
+            tri(cv, cx - 0.5, cy - 3, 3.5, 6, col)
+            cv.rect(int(cx + 3), int(cy - 3), 1, 6, col)
+        elif kind == 'play':
+            tri(cv, cx - 2.2, cy - 3.5, 6, 7, col)
+        elif kind == 'pause':
+            cv.rect(cx - 3, cy - 3, 2, 6, col)
+            cv.rect(cx + 1, cy - 3, 2, 6, col)
+        elif kind == 'stop':
+            cv.rect(cx - 3, cy - 3, 6, 6, col)
+        elif kind == 'eject':
+            cv.poly([(cx - 4, cy + 0.5), (cx + 4, cy + 0.5), (cx, cy - 3.5)], col)
+            cv.rect(cx - 4, cy + 2, 8, 1.5, col)
+        del s
+
+    # the display: one rounded panel round the time, the visualiser and the song info
+    def panel(self, cv, x, y, w, h):
+        cv.rrect(x, y, w, h, 2.5, self.panel_sh)
+        cv.rrect(x + 1, y + 1, w - 2, h - 2, 1.5, self.lcd0)
+        cv.hline(x + 2, y + 1, w - 4, (1, 1, 1), 0.5)
+
+    def display_path(self, cv, d):
+        """the display's outline: one rounded shape, wide at the top (the
+        song's title and its info) and deeper on the left (time and
+        visualiser); d insets it"""
+        c = cv.c
+        x0, y0, x1, yb, xm, ya, r = 19 + d, 21 + d, 271 - d, 56 - d, 106 - d, 64 - d, 6 - d
+        c.new_path()
+        c.move_to(x0 + r, y0)
+        c.line_to(x1 - r, y0)
+        c.arc(x1 - r, y0 + r, r, -math.pi / 2, 0)
+        c.line_to(x1, yb - r)
+        c.arc(x1 - r, yb - r, r, 0, math.pi / 2)
+        c.line_to(xm + 3, yb)
+        c.arc_negative(xm + 3, yb + 3, 3, -math.pi / 2, math.pi)
+        c.line_to(xm, ya - r)
+        c.arc(xm - r, ya - r, r, 0, math.pi / 2)
+        c.line_to(x0 + r, ya)
+        c.arc(x0 + r, ya - r, r, math.pi / 2, math.pi)
+        c.line_to(x0, y0 + r)
+        c.arc(x0 + r, y0 + r, r, math.pi, 3 * math.pi / 2)
+        c.close_path()
+
+    def main_display(self, cv):
+        for d, col, a in ((-1, (1, 1, 1), 0.8), (0, self.panel_sh, 1.0), (1, self.lcd0, 1.0)):
+            self.display_path(cv, d)
+            cv.c.set_source_rgba(*col, a)
+            cv.c.fill()
+        # a gloss along the top, clear of everything drawn there
+        cv.rrect(21, 22, 263, 3, 1.5, (1, 1, 1), 0.55)
+        # the info row: little boxes for the bit rate and the sample rate
+        for (x, w) in ((108, 21), (153, 16)):
+            cv.rrect(x, 40, w, 10, 1.5, self.lcd_fg, 0.85)
+            cv.rect(x + 1, 41, w - 2, 8, self.lcd0)
+        cv.text(131, 43, 'kbps', self.lcd_fg)
+        cv.text(171, 43, 'khz', self.lcd_fg)
+        # the volume groove and the position groove sit on the body
+
+    def slot(self, cv, x, y, w, h):
+        cv.rrect(x, y + 1, w, h - 2, 1.5, self.slot0)
+        cv.hline(x + 1, y + h - 1, w - 2, (1, 1, 1), 0.7)
+
+    def posbar_bg(self, cv):
+        cv.rrect(0, 3, 248, 4, 2, self.slot0)
+        cv.hline(2, 7, 244, (1, 1, 1), 0.8)
+
+    def title_bar(self, cv, x, y, w, active, text):
+        if 'EQUALIZER' in text or 'PLAYLIST' in text:
+            # the equaliser and the playlist: a blue bar, white letters
+            c0, c1 = (self.blue0, self.blue1) if active else (hexc('a9b6c8'), hexc('8695ab'))
+            cv.vgrad(x, y, w, 14, c0, c1)
+            cv.hline(x, y, w, lighten(c0, 0.4))
+            cv.hline(x, y + 13, w, hexc('24406a'))
+            cv.text_c(x + w // 2, y + 5, text, (1, 1, 1) if active else hexc('e6eaf0'))
+            return
+        Look.title_bar(self, cv, x, y, w, active, text)
+
+    def body_edge(self, cv, x, y, w, h):
+        cv.frame(x, y, w, h, hexc('4a5870'))
+        cv.hline(x + 1, y + 1, w - 2, self.hl)
+        cv.vline(x + 1, y + 1, h - 2, self.hl)
 
 
 class ClassicAmiga(Look):
@@ -544,19 +687,23 @@ def main_bmp(L):
     L.title_bar(cv, 0, 0, 275, True, 'AMIWAVE')
     L.body_edge(cv, 0, 0, 275, 116)
     # the time and visualiser display
-    L.panel(cv, 20, 22, 83, 40)
+    if hasattr(L, 'main_display'):
+        L.main_display(cv)
+    else:
+        L.panel(cv, 20, 22, 83, 40)
     for cy in (30, 35):         # the colon of the time
         if L.glow:
             cv.rect(71, cy - 1, 4, 4, L.lcd_fg, 0.3)
         cv.rect(72, cy, 2, 2, L.lcd_fg)
     # the song title display and the info row
-    L.panel(cv, 108, 22, 160, 13)
-    L.panel(cv, 108, 40, 21, 10)
-    cv.text(131, 43, 'kbps', L.label)
-    L.panel(cv, 153, 40, 16, 10)
-    cv.text(171, 43, 'khz', L.label)
-    # behind the sliders and the window buttons
-    cv.rect(16, 72, 248, 10, L.slot0)
+    if not hasattr(L, 'main_display'):
+        L.panel(cv, 108, 22, 160, 13)
+        L.panel(cv, 108, 40, 21, 10)
+        cv.text(131, 43, 'kbps', L.label)
+        L.panel(cv, 153, 40, 16, 10)
+        cv.text(171, 43, 'khz', L.label)
+        # behind the sliders and the window buttons
+        cv.rect(16, 72, 248, 10, L.slot0)
     # the logo in the corner: three waves
     lx, ly = 253, 91
     for i in range(3):
@@ -610,11 +757,17 @@ def cbuttons_bmp(L, M):
     for pr in (0, 1):
         for kind, x0, w in kinds:
             cv.copy(16 + x0, 88, w, 18, x0, pr * 18, M)
-            L.button(cv, x0, pr * 18, w, 18, pr)
-            transport_glyph(L, cv, kind, x0, pr * 18, w, 18, pr)
+            if hasattr(L, 'round_button'):
+                L.round_button(cv, x0, pr * 18, w, 18, pr, kind)
+            else:
+                L.button(cv, x0, pr * 18, w, 18, pr)
+                transport_glyph(L, cv, kind, x0, pr * 18, w, 18, pr)
         cv.copy(136, 89, 22, 16, 114, pr * 16, M)
-        L.button(cv, 114, pr * 16, 22, 16, pr)
-        transport_glyph(L, cv, 'eject', 114, pr * 16, 22, 16, pr)
+        if hasattr(L, 'round_button'):
+            L.round_button(cv, 114, pr * 16, 22, 16, pr, 'eject')
+        else:
+            L.button(cv, 114, pr * 16, 22, 16, pr)
+            transport_glyph(L, cv, 'eject', 114, pr * 16, 22, 16, pr)
     return cv
 
 
@@ -652,9 +805,13 @@ def shufrep_bmp(L, M):
 
 def posbar_bmp(L, M):
     cv = Canvas(307, 10, L.body1)
-    cv.rect(0, 0, 248, 10, L.slot0)
-    cv.vgrad(1, 3, 246, 4, L.slot0, L.slot1)
-    cv.bevel(0, 2, 248, 6, L.sh, L.hl)
+    if hasattr(L, 'posbar_bg'):
+        cv.copy(16, 72, 248, 10, 0, 0, M)
+        L.posbar_bg(cv)
+    else:
+        cv.rect(0, 0, 248, 10, L.slot0)
+        cv.vgrad(1, 3, 246, 4, L.slot0, L.slot1)
+        cv.bevel(0, 2, 248, 6, L.sh, L.hl)
     for i, x0 in enumerate((248, 278)):
         cv.copy(100, 0, 29, 10, x0, 0)
         L.button(cv, x0, 0, 29, 10, i == 1)
@@ -673,8 +830,7 @@ def slider_frames(L, M, w, n=28, balance=False):
         sw = 38 if balance else 68
         cv.rect(0, y0, 68, 15, L.body1)
         cv.copy(177 if balance else 107, 57, sw, 13, x0, y0, M)
-        cv.rect(x0, y0 + 4, sw, 5, L.slot0)
-        cv.bevel(x0, y0 + 4, sw, 5, L.sh, L.hl)
+        L.slot(cv, x0, y0 + 4, sw, 5)
         t = i / (n - 1.0)
         if balance:
             # a bar from the middle, as far as the balance goes
@@ -841,12 +997,18 @@ def pledit_bmp(L):
 
     def top_piece(x0, y0, w, act, title=None, corner=None):
         L.body(cv, x0, y0, w, 20)
-        c0, c1 = (L.title0, L.title1) if act else (L.title_i0, L.title_i1)
+        blue = hasattr(L, 'blue0')
+        if blue:
+            c0, c1 = (L.blue0, L.blue1) if act else (hexc('a9b6c8'), hexc('8695ab'))
+        else:
+            c0, c1 = (L.title0, L.title1) if act else (L.title_i0, L.title_i1)
         cv.vgrad(x0, y0 + 3, w, 14, c0, c1)
-        cv.hline(x0, y0 + 3, w, L.hl if act else c0)
-        cv.hline(x0, y0 + 16, w, L.sh)
+        cv.hline(x0, y0 + 3, w, lighten(c0, 0.4) if blue else (L.hl if act else c0))
+        cv.hline(x0, y0 + 16, w, hexc('24406a') if blue else L.sh)
         if title:
-            cv.text_c(x0 + w // 2, y0 + 8, title, L.title_text if act else L.title_text_i)
+            cv.text_c(x0 + w // 2, y0 + 8, title, (1, 1, 1) if blue else (L.title_text if act else L.title_text_i))
+        elif blue:
+            pass
         else:
             for k in (7, 10, 13):
                 cv.hline(x0, y0 + k - 1, w, L.groove_sh if act else c1)

@@ -3063,6 +3063,39 @@ static void skin_note(const char *s)
     sk_note_until = tick_count + 50;
 }
 
+/* the status line under the skin: which decoder plays, and its figures
+   (what the AmiWave look shows under its buttons at the top right) */
+static const char *skin_status(void)
+{
+    static char line[160];
+    static const char *pref[NDECODERS] = { "Auto", "68k", "PowerPC", "MHI", "ZZ9000 card", "68k + DSP3210", "mpega.library" };
+    const char *t, *a;
+    char status[320], *p;
+    build_texts(&t, &a, status, 1);
+    if (decoder_note > 0 && dsp_note[0]) {
+        aw_strlcpy(line, dsp_note, sizeof(line));
+        return line;
+    }
+    if (disp_state == PS_PLAYING || disp_state == PS_PAUSED) {
+        aw_strlcpy(line, disp_decoder[0] ? disp_decoder : "-", 40);
+        for (p = perf; *p && strlen(line) < sizeof(line) - 4; p++) {
+            /* the figures, one after another */
+            if (p == perf || *p == '\n') strcat(line, "  ");
+            if (*p != '\n') { LONG n = strlen(line); line[n] = *p; line[n + 1] = 0; }
+        }
+    } else if (disp_state == PS_CONNECTING || disp_state == PS_BUFFERING) {
+        strcpy(line, disp_state == PS_CONNECTING ? "Connecting..." : "Buffering...");
+    } else {
+        strcpy(line, "Stopped   decoder: ");
+        strcat(line, app.decoder >= 0 && app.decoder < NDECODERS ? pref[app.decoder] : "-");
+        if (app.decoder == DEC_MHI && app.ps.mhi_driver[0]) {
+            strcat(line, " ");
+            strncat(line, FilePart((STRPTR)app.ps.mhi_driver), 40);
+        }
+    }
+    return line;
+}
+
 static void skin_state(struct SkinState *st)
 {
     static char title[AW_STR * 2 + 40];
@@ -3133,6 +3166,7 @@ static void skin_state(struct SkinState *st)
     st->pl_len = NULL;
     st->pl_total = -1;
     st->marquee_t = tick_count;
+    st->status = skin_status();
 }
 
 static void send_rects(struct HQRect *r, int n);
@@ -3376,7 +3410,8 @@ static void skin_move(WORD x, WORD y)
 static BOOL skin_wheel(int dir)
 {
     WORD y = app.win->MouseY / app.skin_scale;
-    if (app.skin_pl && y >= SKW_MAINH + (app.skin_eq ? SKW_EQH : 0)) {
+    WORD y0 = SKW_MAINH + (app.skin_eq ? SKW_EQH : 0);
+    if (app.skin_pl && y >= y0 && y < y0 + SKW_PLH) {
         sk_top += dir * 3;
         render();
         return TRUE;

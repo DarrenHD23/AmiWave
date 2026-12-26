@@ -114,7 +114,7 @@ static unsigned long strhash(unsigned long h, const char *s) { if (s) while (*s)
 
 enum { P_TITLE, P_IND, P_TIME, P_VIS, P_MARQ, P_INFO, P_MONO, P_VOL, P_BAL, P_WINS, P_POS, P_CBUT, P_EJECT, P_SHREP,
        P_EQTITLE, P_EQBTN, P_EQPRESET, P_EQGRAPH, P_EQSLID,
-       P_PLTOP, P_PLLIST, P_PLSCROLL, P_PLBOTTOM, P_N };
+       P_PLTOP, P_PLLIST, P_PLSCROLL, P_PLBOTTOM, P_STATUS, P_N };
 
 static unsigned long last_key[P_N];
 
@@ -156,11 +156,12 @@ static void part_rect(const struct SkinWin *w, const struct SkinState *st, int p
         {0,0,275,14},{24,28,11,9},{36,26,63,13},{24,43,76,16},{111,27,154,6},{111,43,56,6},{212,41,56,12},
         {107,57,68,13},{177,57,38,13},{219,58,46,12},{16,72,248,10},{16,88,115,18},{136,89,22,16},{164,89,74,15},
         {0,0,275,14},{14,18,58,12},{217,18,44,12},{86,17,113,19},{21,38,234,64},
-        {0,0,275,20},{12,20,243,0},{255,20,20,0},{0,0,275,38}
+        {0,0,275,20},{12,20,243,0},{255,20,20,0},{0,0,275,38},{0,0,275,SKW_STH}
     };
     (void)w;
     *x = r[p][0]; *y = r[p][1]; *pw = r[p][2]; *ph = r[p][3];
     if (p >= P_EQTITLE && p <= P_EQSLID) { if (!st->show_eq) *ph = -1; else *y += e; }
+    if (p == P_STATUS) { *y = l + (st->show_pl ? SKW_PLH : 0); return; }
     if (p >= P_PLTOP) {
         if (!st->show_pl) { *ph = -1; return; }
         if (p == P_PLLIST || p == P_PLSCROLL) *ph = SKW_PLH - 58;
@@ -218,6 +219,7 @@ static unsigned long part_key(const struct SkinWin *w, const struct SkinState *s
         }
         break;
     }
+    case P_STATUS: h = strhash(h, st->status); break;
     case P_PLBOTTOM:
         h = mix(h, (unsigned long)st->pl_total); h = mix(h, st->state);
         h = mix(h, (unsigned long)st->elapsed); h = mix(h, st->remaining); h = mix(h, (unsigned long)st->total);
@@ -449,6 +451,19 @@ static void draw_part(struct SkinWin *w, const struct SkinState *st, int p)
         spr(sk, SKS_PLEDIT, PR(SKH_PL_SCROLL) ? 61 : 52, 53, 8, 18, 260, l + 20 + top);
         break;
     }
+    case P_STATUS: {
+        /* our own strip: the main window's lower edge, stretched, with a
+           display in the skin's colours and font for the decoder figures */
+        int r, sy = y;
+        uint32_t bg = spix(sk, SKS_TEXT, 152, 2, sk->pl_normalbg), ed;
+        ed = ((bg >> 1) & 0x7f7f7f) | 0xff000000UL;
+        for (r = 0; r < SKW_STH - 1; r++) spr(sk, SKS_MAIN, 0, 108, 275, 1, 0, sy + r);
+        spr(sk, SKS_MAIN, 0, 115, 275, 1, 0, sy + SKW_STH - 1);
+        fill(4, sy + 1, 267, 11, ed);
+        fill(5, sy + 2, 265, 9, bg);
+        if (st->status) stext(sk, 7, sy + 4, st->status, 7, 268);
+        break;
+    }
     case P_PLBOTTOM: {
         int by = l + SKW_PLH - 38;
         char t1[16], t2[16], line[40];
@@ -476,7 +491,7 @@ static void draw_part(struct SkinWin *w, const struct SkinState *st, int p)
 
 int skinwin_height(int show_eq, int show_pl)
 {
-    return SKW_MAINH + (show_eq ? SKW_EQH : 0) + (show_pl ? SKW_PLH : 0);
+    return SKW_MAINH + (show_eq ? SKW_EQH : 0) + (show_pl ? SKW_PLH : 0) + SKW_STH;
 }
 
 int skinwin_pl_rows(const struct SkinWin *w) { (void)w; return pl_rows(); }
@@ -579,7 +594,6 @@ int skinwin_draw(struct SkinWin *w, const struct SkinState *st, uint32_t *dst, i
     if (all) {
         /* the whole picture */
         spr(w->skin, SKS_MAIN, 0, 0, 275, 116, 0, 0);
-        spr(w->skin, SKS_TITLEBAR, 304, 0, 8, 43, 10, 22);    /* the clutter bar */
         if (st->show_eq) spr(w->skin, SKS_EQMAIN, 0, 0, 275, 116, 0, eqy(st));
     }
     for (p = 0; p < P_N; p++) {
@@ -671,7 +685,7 @@ int skinwin_hit(const struct SkinWin *w, const struct SkinState *st, int x, int 
         }
         return SKH_DRAG;
     }
-    return SKH_NONE;
+    return SKH_DRAG;            /* the status line */
 }
 
 int skinwin_value(const struct SkinWin *w, const struct SkinState *st, int what, int x, int y)

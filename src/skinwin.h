@@ -13,6 +13,7 @@
 #define SKW_MAINH 116
 #define SKW_EQH   116
 #define SKW_PLH   232
+#define SKW_STH   14     /* our status line at the bottom */
 
 /* the parts one can click */
 enum {
@@ -55,6 +56,7 @@ struct SkinState {
     long (*pl_len)(void *ctx, int i);   /* seconds or -1 */
     void *pl_ctx;
     long pl_total;          /* seconds, -1: unknown */
+    const char *status;     /* the decoder figures, for the status line */
     unsigned long marquee_t;    /* ticks (25/s) since start, for the scrolling */
 };
 
