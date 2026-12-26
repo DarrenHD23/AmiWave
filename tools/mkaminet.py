@@ -122,8 +122,8 @@ History
 -------
 1.1   Winamp 2.x skins (.wsz) for the main window, with the equaliser and
       the playlist, at 1x or 2x; six skins of AmiWave's own (Modern,
-      Graphite, Classic Amiga, Dark, LCD, Neon). A 10-band graphic equaliser for the
-      68k decoders and MHI drivers. Shuffle and repeat.
+      Graphite, Classic Amiga, Dark, LCD, Neon). A 10-band graphic
+      equaliser for the 68k decoders and MHI drivers. Shuffle and repeat.
       Faster MP3 decoding: less work on silent bands everywhere, and on the
       classic build libmad's busiest parts in 68060 assembly (same output),
       about a third less 68k time per frame. New decoders on 68k Amigas: 68k +
