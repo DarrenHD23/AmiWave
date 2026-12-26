@@ -922,7 +922,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     ULONG t_q1 = 0, t_spec = 0;         /* 1/50 s: the first MHIQueueBuffer, the spectra */
     ULONG spec_acc = 0, spec_win = pl_eclock();   /* E-clock: the 68k's time in the spectra */
     struct { int i; LONG off; } spq[MHI_NBUF];    /* buffers whose spectra are still to read, oldest first */
-    int spq_n = 0;
+    int spq_n = 0, spec_skip = 0;
     ULONG tail = 0;                     /* polls since the last buffer went to the driver */
     unsigned long long done = 0;        /* audio bytes played (returned by the driver) */
     unsigned long long qbytes = 0;      /* audio bytes given to the driver */
@@ -1136,6 +1136,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 spec_win = e1_; \
             } \
         } while (0)
+        if (spec && started && ps->spec_off) { spq_n = 0; spec_skip = 1; ps->dec_pct = 0; }
         if (spec && spq_n) SPEC_FEED(6144, -1);
 
         /* buffers the driver has finished with: that one and all before it */
@@ -1186,9 +1187,15 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 }
             }
             sizes[i] = n;
-            if (started && spec) {
+            if (started && spec && ps->spec_off) {
+                /* the visualiser is off: no spectra (and start again from
+                   the right place when it comes back) */
+                spq_n = 0;
+                spec_skip = 1;
+            } else if (started && spec) {
                 /* playing: the spectra of this buffer are read a slice at a
                    time below (all at once made the 68k jump every buffer) */
+                if (spec_skip) { mp3spec_reset(spec, (unsigned long)qbytes); spec_skip = 0; }
                 spq[spq_n].i = i; spq[spq_n].off = 0;
                 spq_n++;
             } else {

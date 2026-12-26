@@ -4025,6 +4025,7 @@ int main(int argc, char **argv)
                 WaitIO((struct IORequest *)timereq);
                 timer_pending = FALSE;
                 tick_count++;
+                app.ps.spec_off = app.visoff;    /* MHI: no spectra while nothing shows them */
                 timing_roll();
                 if (dsp_share_due && !--dsp_share_due) dsp_share();
                 if (tick_count % 5 == 0) dsp_busy_pct = dspmp3_busy();    /* 10 times a second */
