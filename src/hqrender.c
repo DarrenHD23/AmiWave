@@ -20,8 +20,8 @@ static int band_parts;                      /* which of them changed: 1 text, 2 
 static int ov_valid;
 static unsigned long ov_text_key;   /* the status text the overlay holds */
 static struct RFont *f_title, *f_artist, *f_status;
-static struct RFont *f_perf;
-static int fpx_perf;
+static struct RFont *f_perf, *f_vol;
+static int fpx_perf, fpx_vol;
 static unsigned long perf_key;
 static int fpx_title, fpx_artist, fpx_status;
 static unsigned char *cellmask;
@@ -81,6 +81,7 @@ void hq_free(void)
     free(th_prev); free(th_cur); free(tdirty); th_prev = th_cur = NULL; tdirty = NULL; tl_valid = 0;
     rf_close(f_title); rf_close(f_artist); rf_close(f_status);
     rf_close(f_perf); f_perf = NULL; fpx_perf = 0; perf_key = 0;
+    rf_close(f_vol); f_vol = NULL; fpx_vol = 0;
     rf_close(f_small_viz); f_small_viz = NULL; fpx_viz = 0;
     f_title = f_artist = f_status = NULL;
     fpx_title = fpx_artist = fpx_status = 0;
@@ -676,6 +677,12 @@ static void draw_progress(struct RBuf *b, const struct HQState *st)
     }
 }
 
+/* the volume text's top, below the slider's knob */
+static int vol_text_dy(const struct HQState *st)
+{
+    return st->pb_t * 2 + st->perf_px / 4;
+}
+
 static void draw_volume(struct RBuf *b, const struct HQState *st)
 {
     int x0 = TOFX(st->vol_x0), x1 = TOFX(st->vol_x1), y = TOFX(st->vol_y), t = TOFX(st->pb_t);
@@ -704,6 +711,26 @@ static void draw_volume(struct RBuf *b, const struct HQState *st)
     if (xp > x0) rg_rrect(b, x0, y - t / 2, xp, y + t / 2, t / 2, mixc(st->grad[3], st->grad[1], st->vol, 64), 255);
     rg_disc(b, xp, y + FX, t * 17 / 10, BLACK, 90);
     rg_disc(b, xp, y, t * 17 / 10, WHITE, 255);
+    /* below the slider, centred: the volume when it isn't full */
+    if (st->vol < 64 && st->perf_px > 4) {
+        char v[16];
+        int w, tx, ty, o = st->perf_px / 14 + 1;
+        if (fpx_vol != st->perf_px) { rf_close(f_vol); f_vol = rf_open(&font_book, st->perf_px); fpx_vol = st->perf_px; }
+        if (f_vol) {
+            {   /* "vol N%" without sprintf (not in the PPC and ARM builds) */
+                int pc = st->vol * 100 / 64, k = 4;
+                v[0] = 'v'; v[1] = 'o'; v[2] = 'l'; v[3] = ' ';
+                if (pc >= 10) v[k++] = (char)('0' + pc / 10);
+                v[k++] = (char)('0' + pc % 10);
+                v[k++] = '%'; v[k] = 0;
+            }
+            w = rf_width(f_vol, v);
+            tx = (st->vol_x0 + st->vol_x1) / 2 - w / 2;
+            ty = st->vol_y + vol_text_dy(st) + rf_ascent(f_vol);
+            rf_text(b, f_vol, tx + o, ty + o, v, st->w, BLACK, 110);
+            rf_text(b, f_vol, tx, ty, v, st->w, RGB(225, 228, 240), 255);
+        }
+    }
 }
 
 /* ---- overlay: text and buttons ------------------------------------------ */
@@ -723,6 +750,7 @@ static unsigned long overlay_key(const struct HQState *st)
     h = h * 31 + st->w; h = h * 31 + st->h;
     h = h * 31 + st->play_icon; h = h * 31 + st->fav; h = h * 31 + st->mode_icon;
     h = h * 31 + st->artist_is_error; h = h * 31 + st->borderless;
+    h = h * 31 + st->paused;
     h = h * 31 + (unsigned long)(size_t)st->grad;
     for (i = 0; i < HQB_N; i++) h = h * 31 + st->btn[i].pressed * 7 + st->btn[i].r;
     return h;
@@ -803,6 +831,18 @@ static void build_overlay(const struct HQState *st)
     if (f_artist) text_shadowed(f_artist, st->text_x, st->artist_y + rf_ascent(f_artist), st->artist, st->artist_maxw,
                                 st->artist_is_error ? RGB(255, 170, 70) : WHITE, st->artist_px);
     if (f_status) status_text(st);
+    /* paused: the word over the middle of the visualiser */
+    if (st->paused && f_title && st->vw > 0 && st->vh > 0) {
+        const char *p = "Paused";
+        int w = rf_width(f_title, p);
+        int x = st->vx + (st->vw - w) / 2;
+        int y = st->vy + (st->vh - rf_height(f_title)) / 2 + rf_ascent(f_title);
+        int px = st->title_px / 2, py = st->title_px / 5, top = y - rf_ascent(f_title);
+        /* on a dark pill, so it reads over a lit visualiser */
+        rg_rrect(&ov, TOFX(x - px), TOFX(top - py), TOFX(x + w + px), TOFX(top + rf_height(f_title) + py),
+                 TOFX(rf_height(f_title) + 2 * py) / 2, BLACK, 150);
+        text_shadowed(f_title, x, y, p, st->vw, WHITE, st->title_px);
+    }
 
     /* transport: glass discs */
     for (i = HQB_PREV; i <= HQB_NEXT; i++) {
@@ -1103,6 +1143,18 @@ static void draw_perf(struct RBuf *b, const struct HQState *st)
     }
 }
 
+/* does anything of the overlay ("Paused", or text in a narrow window) lie
+   over the LED wall? Then a frame can't just redraw the cells: the overlay is
+   blended in again each time, so the area is restored first */
+static int ov_on_wall(const struct HQState *st)
+{
+    int y, gy1 = st->gy0 + st->rows * st->pitch;
+    if (!ov_x1) return 0;
+    for (y = st->gy0 < 0 ? 0 : st->gy0; y < gy1 && y < st->h; y++)
+        if (ov_x1[y] >= 0 && ov_x1[y] >= st->gx0 && ov_x0[y] < st->gx0 + st->cols * st->pitch) return 1;
+    return 0;
+}
+
 int hq_render(struct HQState *st, uint32_t *px)
 {
     struct RBuf out;
@@ -1201,7 +1253,7 @@ int hq_render(struct HQState *st, uint32_t *px)
     out.px = px; out.w = st->w; out.h = st->h;
     /* the LED wall redraws every one of its cells, and nothing else in the
        area changes, so a partial frame needs no background copy */
-    if (full || st->vis_off || st->mode >= 3)
+    if (full || st->vis_off || st->mode >= 3 || ov_on_wall(st))
         for (y = y0; y < y1; y++)
             memcpy(px + y * st->w + x0, bg.px + y * st->w + x0, (size_t)(x1 - x0) * 4);
     if (!st->vis_off) {
@@ -1250,6 +1302,9 @@ status_band:
             if (st->vol_x1 + kr + 2 > bx1) bx1 = st->vol_x1 + kr + 2;
             if (st->vol_y - vr - 2 < by0) by0 = st->vol_y - vr - 2;
             if (st->vol_y + vr + 3 > by1) by1 = st->vol_y + vr + 3;
+            /* and the text under it */
+            if (st->vol_y + vol_text_dy(st) + st->perf_px * 13 / 10 + 2 > by1)
+                by1 = st->vol_y + vol_text_dy(st) + st->perf_px * 13 / 10 + 2;
         }
         if (bx0 < 0) bx0 = 0;
         if (by0 < 0) by0 = 0;

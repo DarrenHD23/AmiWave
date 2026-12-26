@@ -48,6 +48,7 @@ struct HQState {
     /* the decoder figures, lines split by '\n', right-aligned at perf_x */
     const char *perf;
     int perf_x, perf_y, perf_px, perf_maxw;
+    int paused;                     /* "Paused" over the visualiser        */
 
     struct { int cx, cy, r, pressed; } btn[HQB_N];
     int play_icon;

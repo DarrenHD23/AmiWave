@@ -41,6 +41,9 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
   boxes), the LED wall keeps its lit cells and peak caps ready-made, and below
   the visualiser only the part that changed (seek bar, volume or status text)
   is redrawn and sent to the screen.
+- On RTG screens the **volume** (when it isn't full) shows centred under its
+  slider, and **"Paused"** appears in the middle of the visualiser while a
+  track is paused.
 - **Show timings** puts the decoder figures (`68k decode`, `DSP synth`,
   `DSP 19/s`) under the four buttons at the top right instead of on the status
   line.

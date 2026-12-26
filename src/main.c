@@ -1019,7 +1019,9 @@ static void perf_add(const char *s)
     strncat(perf, s, sizeof(perf) - strlen(perf) - 1);
 }
 
-static void build_texts(const char **title, const char **artist, char *status)
+/* hq: for the smooth picture, which shows the volume under its slider and
+   "Paused" over the visualiser itself */
+static void build_texts(const char **title, const char **artist, char *status, int hq)
 {
     perf[0] = 0;
     *title = disp_title[0] ? disp_title : "AmiWave";
@@ -1086,7 +1088,7 @@ static void build_texts(const char **title, const char **artist, char *status)
             }
         }
         }
-        if (disp_state == PS_PAUSED) strcat(status, "   PAUSED");
+        if (disp_state == PS_PAUSED && !hq) strcat(status, "   PAUSED");
     }
     if (decoder_note > 0) {
         /* one name per DEC_ value (shared.h): the compiler checks the count */
@@ -1119,7 +1121,7 @@ static void build_texts(const char **title, const char **artist, char *status)
             perf_add(q);
         }
     }
-    if (app.volume < 64) sprintf(status + strlen(status), "   vol %d%%", app.volume * 100 / 64);
+    if (app.volume < 64 && !hq) sprintf(status + strlen(status), "   vol %d%%", app.volume * 100 / 64);
 }
 
 static WORD text_maxw(WORD x)
@@ -1149,7 +1151,7 @@ static void draw_text(void)
     char status[320];
     const char *title, *artist;
 
-    build_texts(&title, &artist, status);
+    build_texts(&title, &artist, status, 0);
     if (perf[0]) {          /* no room under the buttons here: on the status line */
         const char *p = perf;
         char *o = status + strlen(status);
@@ -1676,7 +1678,8 @@ static void render_hq(int ahead)
     st.force_full = hq_force_full;
     hq_force_full = 0;
 
-    build_texts(&title, &artist, status);
+    build_texts(&title, &artist, status, 1);
+    st.paused = disp_state == PS_PAUSED;
     st.title = title; st.artist = artist; st.status = status;
     st.perf = perf;
     /* under the four buttons, right-aligned with them, above the visualiser */

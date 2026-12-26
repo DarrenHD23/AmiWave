@@ -62,9 +62,10 @@ History
       into AHI's buffers) and mpega.library for local files. Much faster
       visualisers: every style draws with less work, the LED wall caches its
       cells and peak caps, and only what changes below the visualiser is
-      redrawn. With Show timings, the decoder figures sit under the buttons at
-      the top right. Fixes for memory damage (recoverable alerts) when
-      switching decoders or resizing the window. MemSpeed tool.
+      redrawn. On RTG screens the volume shows under its slider, "Paused" over
+      the visualiser, and with Show timings the decoder figures sit under the
+      buttons at the top right. Fixes for memory damage (recoverable alerts)
+      when switching decoders or resizing the window. MemSpeed tool.
 1.01  Colour icons (PNG on AmigaOS 4, MorphOS and AROS, GlowIcons on
       OS 3.x); https:// on MorphOS 3.20; faster drawing on Picasso96
       screens; MHI driver and radio window fixes; version strings in
