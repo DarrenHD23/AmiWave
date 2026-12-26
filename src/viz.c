@@ -204,10 +204,16 @@ void viz_draw(struct Viz *v, const struct VizCanvas *cv, int style, int X, int Y
         }
         /* filled slices, each in its own colour (Battery Buddy uses a gradient) */
         for (i = 0; i < N - 1; i++) {
-            int q[8];
-            q[0] = px[i]; q[1] = py[i]; q[2] = px[i + 1]; q[3] = py[i + 1];
-            q[4] = px[i + 1]; q[5] = bot; q[6] = px[i]; q[7] = bot;
-            cv->poly(cx, q, 4, col(cs, i * ONE / N), 140);
+            /* the slice's square lower part as a box (fast), the slanted
+               top as a polygon */
+            int q[8], ym = imax(py[i], py[i + 1]);
+            uint32_t c = col(cs, i * ONE / N);
+            if (py[i] != py[i + 1]) {
+                q[0] = px[i]; q[1] = py[i]; q[2] = px[i + 1]; q[3] = py[i + 1];
+                q[4] = px[i + 1]; q[5] = ym; q[6] = px[i]; q[7] = ym;
+                cv->poly(cx, q, 4, c, 140);
+            }
+            if (bot > ym) cv->rect(cx, px[i], ym, px[i + 1], bot, c, 140);
         }
         for (i = 0; i < N - 1; i++)
             cv->line(cx, px[i], py[i], px[i + 1], py[i + 1], d, col(cs, i * ONE / N), 255);
