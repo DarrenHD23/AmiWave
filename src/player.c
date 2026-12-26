@@ -260,6 +260,7 @@ static void ahi_wait(struct Player *pl, int idx)
             ULONG secs = pl->played / pl->played_rate;
             if (secs != pl->ps->elapsed) {
                 pl->ps->elapsed = secs;
+                pl->ps->elapsed_ms = secs * 1000 + (pl->played % pl->played_rate) * 1000 / pl->played_rate;
                 notify(pl);
             }
         }
@@ -381,6 +382,7 @@ static void seek_done(struct Player *pl, ULONG ms)
     pl->played = (ULONG)((unsigned long long)ms * (pl->rate ? pl->rate : 44100) / 1000);
     ObtainSemaphore(&ps->lock);
     ps->elapsed = ms / 1000;
+    ps->elapsed_ms = ms;
     if (ps->state == PS_PAUSED) ps->state = PS_PLAYING;
     ReleaseSemaphore(&ps->lock);
     notify(pl);
@@ -1151,6 +1153,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             if (ms / 1000 != ps->elapsed) {
                 ObtainSemaphore(&ps->lock);
                 ps->elapsed = ms / 1000;
+                ps->elapsed_ms = ms;
                 ReleaseSemaphore(&ps->lock);
                 notify(pl);
             }
@@ -1599,6 +1602,7 @@ static int play(struct Player *pl)
     ps->samplerate = 0;
     ps->bitrate = 0;
     ps->elapsed = 0;
+    ps->elapsed_ms = 0;
     ps->duration = 0;
     ps->seekable = 0;
     ps->finished = 0;

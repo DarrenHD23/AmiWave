@@ -417,7 +417,12 @@ static void do_layout(void)
     sp = h * 14 / 100;
     right = w - m - ir;
     if (bl) {
-        lay.btn[B_CLOSE].cx = right; lay.btn[B_CLOSE].cy = h * 11 / 100; lay.btn[B_CLOSE].r = ir * 13 / 10;
+        /* the close gadget's box (62% of r across each way) close to the
+           bevel; the four icons stay where they were */
+        lay.btn[B_CLOSE].r = ir * 13 / 10;
+        lay.btn[B_CLOSE].cx = w - h / 30 - 6 - lay.btn[B_CLOSE].r * 62 / 100;
+        if (lay.btn[B_CLOSE].cx < right) lay.btn[B_CLOSE].cx = right;
+        lay.btn[B_CLOSE].cy = h * 11 / 100;
         right -= sp + ir * 3 / 10;
     } else {
         lay.btn[B_CLOSE].cx = -10000; lay.btn[B_CLOSE].cy = 0; lay.btn[B_CLOSE].r = 0;
@@ -1014,7 +1019,10 @@ static void format_time(char *buf, ULONG secs)
 /* the three lines of text, for both renderers */
 /* the decoder and DSP figures: under the four buttons at the top right in
    the smooth picture (one per line), else on the status line */
+static ULONG clock_now(void);
 static char perf[120];
+static char perf_top[40];       /* the first line: fps, and the DSP visualiser's rate */
+static char q_mhi[48];
 
 static void perf_add(const char *s)
 {
@@ -1027,6 +1035,8 @@ static void perf_add(const char *s)
 static void build_texts(const char **title, const char **artist, char *status, int hq)
 {
     perf[0] = 0;
+    perf_top[0] = 0;
+    if (disp_state == PS_PLAYING) disp_elapsed = clock_now() / 1000;
     *title = disp_title[0] ? disp_title : "AmiWave";
     *artist = disp_artist;
     if (disp_state == PS_ERROR || disp_msg[0]) *artist = disp_msg;
@@ -1047,29 +1057,12 @@ static void build_texts(const char **title, const char **artist, char *status, i
         if (app.timings) {
             char a[12], b[12], c[12];
             fmt_ms(a, t_draw_us); fmt_ms(b, t_copy_us); fmt_ms(c, t_fft_us);
-            sprintf(status + strlen(status), "   %s %s  copy%s %s  fft %s ms  %lu fps  %lu%%",
+            sprintf(status + strlen(status), "   %s %s  copy%s %s  fft %s ms  %lu%%",
                     (arm_gfx && app.armgfx && arm_scr_ok && hq_active) ? "ARM wait" :
                     (ppc_gfx && app.ppcgfx && hq_active) ? "PPC wait" : "draw",
-                    a, copy_path, b, c, (unsigned long)t_fps, (unsigned long)t_load);
+                    a, copy_path, b, c, (unsigned long)t_load);
             if (strcmp(disp_decoder, "DSP decoding") == 0) strcat(status, "  DSP decoding");
-            {
-                char q[40];
-                if (strcmp(disp_decoder, AW_CPU) == 0 && app.ps.synth_pct + app.ps.dec_pct) {
-                    sprintf(q, "68k decode %d%%", app.ps.dec_pct); perf_add(q);
-                    sprintf(q, "68k synth %d%%", app.ps.synth_pct); perf_add(q);
-                }
-                if (strcmp(disp_decoder, "mpega") == 0 && app.ps.dec_pct) {
-                    sprintf(q, "mpega decode %d%%", app.ps.dec_pct); perf_add(q);
-                }
-                if (strncmp(disp_decoder, "68k+DSP", 7) == 0 && app.ps.dec_pct) {
-                    sprintf(q, "68k decode %d%%", app.ps.dec_pct); perf_add(q);
-                    if (dsp_busy_pct >= 0) { sprintf(q, "DSP synth %d%%", dsp_busy_pct); perf_add(q); }
-                }
-            }
-            if (app.decoder == DEC_MHI && disp_mhi_times[0]) {
-                strcat(status, "  MHI ");
-                strcat(status, disp_mhi_times);
-            }
+
         } else {
         if (disp_bitrate) sprintf(status + strlen(status), "   %lu kbps", (unsigned long)disp_bitrate);
         if (disp_rate) sprintf(status + strlen(status), "   %lu.%lu kHz",
@@ -1092,6 +1085,30 @@ static void build_texts(const char **title, const char **artist, char *status, i
         }
         }
         if (disp_state == PS_PAUSED && !hq) strcat(status, "   PAUSED");
+    }
+    /* the figures under the buttons, whatever Show timings says */
+    if (disp_state == PS_PLAYING || disp_state == PS_PAUSED) {
+        sprintf(perf_top, "%lu fps", (unsigned long)t_fps);
+        {
+            char q[40];
+            if (strcmp(disp_decoder, AW_CPU) == 0 && app.ps.synth_pct + app.ps.dec_pct) {
+                sprintf(q, "68k decode %d%%", app.ps.dec_pct); perf_add(q);
+                sprintf(q, "68k synth %d%%", app.ps.synth_pct); perf_add(q);
+            }
+            if (strcmp(disp_decoder, "mpega") == 0 && app.ps.dec_pct) {
+                sprintf(q, "mpega decode %d%%", app.ps.dec_pct); perf_add(q);
+            }
+            if (strncmp(disp_decoder, "68k+DSP", 7) == 0 && app.ps.dec_pct) {
+                sprintf(q, "68k decode %d%%", app.ps.dec_pct); perf_add(q);
+                if (dsp_busy_pct >= 0) { sprintf(q, "DSP synth %d%%", dsp_busy_pct); perf_add(q); }
+            }
+        }
+        if (strncmp(disp_decoder, "MHI", 3) == 0 && app.ps.mhi_driver[0]) {
+            /* which driver is decoding */
+            const char *f = FilePart((STRPTR)app.ps.mhi_driver);
+            sprintf(q_mhi, "MHI %.40s", f);
+            perf_add(q_mhi);
+        }
     }
     if (decoder_note > 0) {
         /* one name per DEC_ value (shared.h): the compiler checks the count */
@@ -1118,13 +1135,16 @@ static void build_texts(const char **title, const char **artist, char *status, i
             dsp_results = 0;
             dsp_second = secs;
         }
-        {
-            char q[24];
-            sprintf(q, "DSP %d/s", disp_state == PS_PLAYING ? dsp_rate : 0);
-            perf_add(q);
-        }
+        sprintf(perf_top + strlen(perf_top), "%sDSP %d/s", perf_top[0] ? "   " : "",
+                disp_state == PS_PLAYING ? dsp_rate : 0);
     }
-    if (app.volume < 64 && !hq) sprintf(status + strlen(status), "   vol %d%%", app.volume * 100 / 64);
+    if (perf_top[0]) {      /* fps (and the DSP rate) on the first line */
+        char rest[sizeof(perf)];
+        aw_strlcpy(rest, perf, sizeof(rest));
+        aw_strlcpy(perf, perf_top, sizeof(perf));
+        if (rest[0]) { strcat(perf, "\n"); strncat(perf, rest, sizeof(perf) - strlen(perf) - 1); }
+    }
+    if (app.volume < 64 && !hq) sprintf(status + strlen(status), "   volume %d%%", app.volume * 100 / 64);
 }
 
 static WORD text_maxw(WORD x)
@@ -1707,9 +1727,9 @@ static void render_hq(int ahead)
     st.title = title; st.artist = artist; st.status = status;
     st.perf = perf;
     /* under the four buttons, right-aligned with them, above the visualiser */
-    st.perf_px = lay.h * 45 / 1000;
+    st.perf_px = lay.h * 40 / 1000;
     st.perf_x = lay.btn[B_LIST].cx + lay.btn[B_LIST].r;
-    st.perf_y = lay.btn[B_LIST].cy + lay.btn[B_LIST].r + lay.h * 2 / 100;
+    st.perf_y = lay.btn[B_LIST].cy + lay.btn[B_LIST].r + lay.h * 5 / 1000;
     st.perf_maxw = st.perf_x - (lay.btn[B_STAR].cx - lay.btn[B_STAR].r) + lay.h * 4 / 100;
     st.artist_is_error = disp_state == PS_ERROR;
     st.text_x = lay.text_x;
@@ -2133,6 +2153,35 @@ static void warmup_window(int want)
     }
 }
 
+/* The song clock. The player reports where playback is when a second
+   ticks over, but in bursts: AHI buffers come back every tenth of a second
+   or so, MHI drivers hand theirs back in batches. So the display runs on
+   our own clock from the last report, never goes backwards, never gets
+   more than two seconds ahead of the player, and takes a report that is
+   far off (a seek, a new track) as it is. */
+static ULONG clk_rep_ms, clk_rep_t, clk_shown_ms;
+static int clk_running;
+
+static void clock_report(ULONG ms, int playing)
+{
+    ULONG now = eclock();
+    if (ms + 1500 < clk_shown_ms || ms > clk_shown_ms + 1500) clk_shown_ms = ms;   /* a jump */
+    clk_rep_ms = ms;
+    clk_rep_t = now;
+    clk_running = playing;
+}
+
+static ULONG clock_now(void)
+{
+    if (clk_running && eclock_freq) {
+        ULONG est = clk_rep_ms + ticks_us(eclock() - clk_rep_t) / 1000;
+        if (est > clk_rep_ms + 2000) est = clk_rep_ms + 2000;
+        if (est > clk_shown_ms) clk_shown_ms = est;
+    } else if (clk_rep_ms > clk_shown_ms)
+        clk_shown_ms = clk_rep_ms;
+    return clk_shown_ms;
+}
+
 static void status_changed(void)
 {
     struct PlayerShared *ps = &app.ps;
@@ -2142,7 +2191,19 @@ static void status_changed(void)
     if (ps->title[0]) aw_strlcpy(disp_title, ps->title, AW_STR);
     aw_strlcpy(disp_artist, ps->artist, AW_STR);
     aw_strlcpy(disp_msg, ps->message, AW_STR);
-    disp_elapsed = ps->elapsed;
+    {   /* a new report, or playing / pausing: the clock starts from here */
+        static ULONG last_ms = ~0UL;
+        static int last_play = -1;
+        int play = ps->state == PS_PLAYING;
+        if (ps->elapsed_ms != last_ms || play != last_play) {
+            /* on pausing, keep what was shown rather than the last report */
+            clock_report(play || ps->elapsed_ms > clk_shown_ms + 1500 || ps->elapsed_ms + 1500 < clk_shown_ms
+                         ? ps->elapsed_ms : clk_shown_ms, play);
+            last_ms = ps->elapsed_ms;
+            last_play = play;
+        }
+    }
+    disp_elapsed = clock_now() / 1000;
     disp_duration = ps->duration;
     disp_seekable = ps->seekable;
     disp_bitrate = ps->bitrate;

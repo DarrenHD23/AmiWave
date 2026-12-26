@@ -41,12 +41,17 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
   boxes), the LED wall keeps its lit cells and peak caps ready-made, and below
   the visualiser only the part that changed (seek bar, volume or status text)
   is redrawn and sent to the screen.
-- On RTG screens the **volume** (when it isn't full) shows centred under its
+- On RTG screens the **volume** ("volume 42%", when it isn't full) shows centred under its
   slider, and **"Paused"** appears in the middle of the visualiser while a
   track is paused.
-- **Show timings** puts the decoder figures (`68k decode`, `DSP synth`,
-  `DSP 19/s`) under the four buttons at the top right instead of on the status
-  line.
+- **Figures under the buttons**: while something plays, the frame rate, the
+  decoder's figures (`68k decode`, `68k synth`, `DSP synth`, `mpega decode`, or
+  `MHI` and the driver's name) and the DSP visualiser's rate (`DSP 19/s`) sit
+  under the four buttons at the top right, whether or not Show timings is on.
+- **A steadier song clock**: the time no longer jumps or lags when the sound
+  driver hands its buffers back in bursts (MHI drivers especially).
+- **AmiWave-style window**: no title bar, an AmigaOS-style close gadget in the
+  theme's colours, and a smaller resize grip.
 - **Fixes**: memory damage (recoverable alerts) when switching to the DSP or
   mpega decoder, and with some polygons when the window was made small.
 - **MemSpeed** (classic archive): times how fast the CPU and the DSP3210 read
@@ -266,10 +271,11 @@ change. If it still takes too much CPU:
 - **Settings ▸ Show timings** (key `I`) puts the time per frame in the status
   line: `draw` (building the picture), `copy` (getting it to the screen),
   `fft` (the spectrum maths), the frames drawn per second, and how much of the
-  CPU the display takes in all. The decoder's figures go under the four
-  buttons at the top right (on the status line with the classic graphics):
-  `68k decode` and `68k synth` (the share of the time the 68k spends on each),
-  `DSP synth` (how busy the DSP3210 decoder keeps the DSP) or `mpega decode`.
+  CPU the display takes in all. The frame rate and the decoder's figures are
+  always shown under the four buttons at the top right (on the status line
+  with the classic graphics): `68k decode` and `68k synth` (the share of the
+  time the 68k spends on each), `DSP synth` (how busy the DSP3210 decoder keeps
+  the DSP), `mpega decode`, or `MHI` and the driver in use.
 - The LED wall and the simple bar styles are the cheapest; Glass tubes and
   Moving circles are the most expensive.
 

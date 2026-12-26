@@ -713,13 +713,13 @@ static void draw_volume(struct RBuf *b, const struct HQState *st)
     rg_disc(b, xp, y, t * 17 / 10, WHITE, 255);
     /* below the slider, centred: the volume when it isn't full */
     if (st->vol < 64 && st->perf_px > 4) {
-        char v[16];
+        char v[20];
         int w, tx, ty, o = st->perf_px / 14 + 1;
         if (fpx_vol != st->perf_px) { rf_close(f_vol); f_vol = rf_open(&font_book, st->perf_px); fpx_vol = st->perf_px; }
         if (f_vol) {
-            {   /* "vol N%" without sprintf (not in the PPC and ARM builds) */
-                int pc = st->vol * 100 / 64, k = 4;
-                v[0] = 'v'; v[1] = 'o'; v[2] = 'l'; v[3] = ' ';
+            {   /* "volume N%" without sprintf (not in the PPC and ARM builds) */
+                int pc = st->vol * 100 / 64, k = 7;
+                memcpy(v, "volume ", 7);
                 if (pc >= 10) v[k++] = (char)('0' + pc / 10);
                 v[k++] = (char)('0' + pc % 10);
                 v[k++] = '%'; v[k] = 0;
@@ -1112,21 +1112,25 @@ static int tiles_frame(struct HQState *st, uint32_t *px)
    visualiser; 0 if there is no room */
 static int perf_box(const struct HQState *st, int *x0, int *y0, int *x1, int *y1)
 {
-    int lh = st->perf_px * 115 / 100;
+    int lh = st->perf_px * 110 / 100;
     if (st->perf_px <= 4 || st->perf_maxw <= 0) return 0;
     *x0 = st->perf_x - st->perf_maxw - 2; *x1 = st->perf_x + 3;
     *y0 = st->perf_y - 2; *y1 = st->perf_y + 3 * lh + st->perf_px / 3 + 2;
     if (*x0 < 0) *x0 = 0;
     if (*y0 < 0) *y0 = 0;
     if (*x1 > st->w) *x1 = st->w;
-    if (*y1 > st->vy - 1) *y1 = st->vy - 1;
+    {   /* down to whatever is drawn below: the LED wall's top row, the
+           visualiser area, or with it off the seek bar */
+        int lim = st->vis_off ? st->pb_y - st->pb_t * 3 : st->mode < 3 ? st->gy0 : st->vy;
+        if (*y1 > lim - 1) *y1 = lim - 1;
+    }
     return *x1 > *x0 && *y1 > *y0;
 }
 
 static void draw_perf(struct RBuf *b, const struct HQState *st)
 {
     const char *s = st->perf;
-    int y, lh = st->perf_px * 115 / 100, n = 0, bx0, by0, bx1, by1, o = st->perf_px / 14 + 1;
+    int y, lh = st->perf_px * 110 / 100, n = 0, bx0, by0, bx1, by1, o = st->perf_px / 14 + 1;
     if (!s || !*s || !perf_box(st, &bx0, &by0, &bx1, &by1)) return;
     if (fpx_perf != st->perf_px) { rf_close(f_perf); f_perf = rf_open(&font_book, st->perf_px); fpx_perf = st->perf_px; }
     if (!f_perf) return;
@@ -1280,6 +1284,9 @@ int hq_render(struct HQState *st, uint32_t *px)
     rg_over_rect(&out, &ov, ov_x0, ov_x1, x0, y0, x1, y1);
     st->dirty_x = x0; st->dirty_y = y0; st->dirty_w = x1 - x0; st->dirty_h = y1 - y0;
     st->nrects = 0;
+    /* the figures may reach into the area just restored (above the LED
+       wall): draw them again below */
+    if (!full) perf_key = 0;
 
 status_band:
     if (band && !full) {

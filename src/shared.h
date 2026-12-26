@@ -76,6 +76,7 @@ struct PlayerShared {
     ULONG samplerate;
     ULONG bitrate;              /* kbit/s                                 */
     ULONG elapsed;              /* seconds played                         */
+    ULONG elapsed_ms;           /* the same in ms, as of the last report  */
     ULONG duration;             /* seconds, 0 if unknown (streams)        */
     int   seekable;
     char  decoder[24];          /* "68k", "PPC" or "MHI <driver>"          */
