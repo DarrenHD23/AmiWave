@@ -960,13 +960,17 @@ static void build_overlay(const struct HQState *st)
     }
     if (st->borderless) {
         int cx = TOFX(st->btn[HQB_CLOSE].cx), cy = TOFX(st->btn[HQB_CLOSE].cy), r = TOFX(st->btn[HQB_CLOSE].r);
-        int k = r / 2, t = r / 10 + FX / 2;
-        rg_disc(&ov, cx, cy, r, RGB(255, 255, 255), st->btn[HQB_CLOSE].pressed ? 70 : 18);
-        rg_ring(&ov, cx, cy, r - FX, FX + r / 30, ring, 170);
-        rg_capsule(&ov, cx - k, cy - k, cx + k, cy + k, t, WHITE, 255);
-        rg_capsule(&ov, cx - k, cy + k, cx + k, cy - k, t, WHITE, 255);
-        {   /* resize grip */
-            int x1 = TOFX(st->w - st->h / 16), y1 = TOFX(st->h - st->h / 16), g = TOFX(st->h / 14);
+        /* the close gadget as on an AmigaOS window: a box with a small square
+           in the middle, in the theme's colours */
+        int s = r * 62 / 100, t = r / 9 + FX / 2, q = s * 38 / 100;
+        rg_rrect(&ov, cx - s, cy - s, cx + s, cy + s, 0, RGB(255, 255, 255), st->btn[HQB_CLOSE].pressed ? 70 : 18);
+        rg_rrect(&ov, cx - s, cy - s, cx + s, cy - s + t, 0, ring, 200);
+        rg_rrect(&ov, cx - s, cy + s - t, cx + s, cy + s, 0, ring, 200);
+        rg_rrect(&ov, cx - s, cy - s + t, cx - s + t, cy + s - t, 0, ring, 200);
+        rg_rrect(&ov, cx + s - t, cy - s + t, cx + s, cy + s - t, 0, ring, 200);
+        rg_rrect(&ov, cx - q, cy - q, cx + q, cy + q, 0, WHITE, 255);
+        {   /* resize grip (15% smaller than it was) */
+            int x1 = TOFX(st->w - st->h / 16), y1 = TOFX(st->h - st->h / 16), g = TOFX(st->h) * 85 / 1400;
             for (i = 1; i <= 3; i++)
                 rg_capsule(&ov, x1 - g * i / 2, y1, x1, y1 - g * i / 2, FX * 6 / 10, ring, 170);
         }

@@ -988,16 +988,19 @@ static void draw_side(void)
 
     /* close */
     b = &lay.btn[B_CLOSE];
-    ring((pressed == B_CLOSE && hover_press == B_CLOSE) ? pen_white : pen_ring, b->cx, b->cy, b->r, b->r > 14 ? 2 : 1);
-    {
-        WORD k = b->r * 5 / 10, t = b->r / 6 + 1;
-        thick_line(pen_white, b->cx - k, b->cy - k, b->cx + k, b->cy + k, t);
-        thick_line(pen_white, b->cx - k, b->cy + k, b->cx + k, b->cy - k, t);
+    {   /* an AmigaOS-style close gadget: a box with a small square inside */
+        WORD s = b->r * 62 / 100, t = b->r / 9 + 1, q = s * 38 / 100;
+        LONG pen = (pressed == B_CLOSE && hover_press == B_CLOSE) ? pen_white : pen_ring;
+        box(pen, b->cx - s, b->cy - s, b->cx + s, b->cy - s + t - 1);
+        box(pen, b->cx - s, b->cy + s - t + 1, b->cx + s, b->cy + s);
+        box(pen, b->cx - s, b->cy - s, b->cx - s + t - 1, b->cy + s);
+        box(pen, b->cx + s - t + 1, b->cy - s, b->cx + s, b->cy + s);
+        box(pen_white, b->cx - q, b->cy - q, b->cx + q, b->cy + q);
     }
 
-    /* resize grip */
+    /* resize grip (15% smaller than it was) */
     {
-        WORD x1 = lay.w - lay.h / 16, y1 = lay.h - lay.h / 16, g = lay.h / 14;
+        WORD x1 = lay.w - lay.h / 16, y1 = lay.h - lay.h / 16, g = lay.h * 85 / 1400;
         for (i = 1; i <= 3; i++)
             thick_line(pen_ring, x1 - g * i / 2 * 1, y1, x1, y1 - g * i / 2 * 1, 2);
     }
@@ -1245,6 +1248,9 @@ static BOOL hq_possible(void)
 static void hq_blit(WORD rx, WORD ry, WORD rw, WORD rh)
 {
     if (rw <= 0 || rh <= 0) return;
+#if defined(__amigaos4__) && !(defined(BLITA_Source) && defined(BLITT_ARGB32))
+#warning "AW: no BltBitMapTags in this SDK: OS4 compositing won't see the picture"
+#endif
 #if defined(__amigaos4__) && defined(BLITA_Source) && defined(BLITT_ARGB32)
     /* AmigaOS 4: through graphics.library's own blit. With compositing on,
        every window has a bitmap of its own, and cybergraphics'
