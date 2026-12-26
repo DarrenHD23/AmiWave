@@ -716,7 +716,21 @@ out:
 /* ---- MHI hardware decoding -------------------------------------------- */
 
 #define MHI_NBUF   8
-#define MHI_BUFSZ  16384
+#define MHI_BUFMAX 65536            /* allocated */
+/* the buffer size used: 16 KB, or ENV:AmiWave/MHIBuf in KB (4 .. 64), to
+   try what suits a driver */
+static LONG MHI_BUFSZ = 16384;
+static void mhi_bufsize(void)
+{
+    char v[16];
+    LONG kb = 0;
+    MHI_BUFSZ = 16384;
+    if (GetVar((STRPTR)"AmiWave/MHIBuf", (STRPTR)v, sizeof(v), 0) > 0) {
+        const char *p = v;
+        while (*p >= '0' && *p <= '9') kb = kb * 10 + (*p++ - '0');
+        if (kb >= 4 && kb <= 64) MHI_BUFSZ = kb * 1024;
+    }
+}
 
 /* the driver's file name without the path and ".library" */
 static void mhi_short(const char *path, char *d, int n)
@@ -927,6 +941,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     ps->dec_pct = ps->synth_pct = 0;
     ps->mhi_dry = 0;
     mhi_carry_n = 0;
+    mhi_bufsize();
     if (pl->mhi_keep) {
         fresh = 0;
         /* mhimdev's decoder from the last track: ready at once */
@@ -937,7 +952,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         mhi_drain(b, h);                        /* anything left from before */
         SetSignal(0, 1UL << sig);
     } else {
-    for (i = 0; i < MHI_NBUF; i++) { bufs[i] = AllocVec(MHI_BUFSZ, MEMF_PUBLIC); seq[i] = 0; sizes[i] = 0; }
+    for (i = 0; i < MHI_NBUF; i++) { bufs[i] = AllocVec(MHI_BUFMAX, MEMF_PUBLIC); seq[i] = 0; sizes[i] = 0; }
     sig = AllocSignal(-1);
     for (i = 0; i < MHI_NBUF; i++) if (!bufs[i]) break;
     }
