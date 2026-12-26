@@ -109,7 +109,9 @@ MAD = libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huffman.c \
 # Developer drawer (tools/getamissl.sh fetches it)
 # the program's icon: a PNG icon where Workbench reads those, else the
 # classic icon with a GlowIcon (OS 3.5 and on) after it
-ifneq ($(filter $(TARGET),os4 morphos aros),)
+# (AmigaOS 4 gets the GlowIcons too: its Workbench showed the PNG ones as
+# plain pictures and wouldn't start the program from them)
+ifneq ($(filter $(TARGET),morphos aros),)
   ICON = extras/AmiWave-png.info
   DRAWER_ICON = extras/drawer-png.info
 else
@@ -209,6 +211,7 @@ dist: $(EXE)
 	  cp AmiWave.arm $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.arm not built (arm/Makefile)"; \
 	fi
 	mkdir -p $(DIST)/AmiWave/skins && cp skins/*.wsz $(DIST)/AmiWave/skins/
+	cp $(DRAWER_ICON) $(DIST)/AmiWave/skins.info 2>/dev/null || true
 	cp README.md $(DIST)/AmiWave/AmiWave.readme
 	cp $(ICON) $(DIST)/AmiWave/AmiWave.info 2>/dev/null || true
 	[ ! -f $(DIST)/AmiWave/DSPMonitor ] || cp extras/DSPMonitor-glow.info $(DIST)/AmiWave/DSPMonitor.info
