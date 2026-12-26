@@ -240,9 +240,8 @@ back.
 
 - The skins are the files in the `skins` drawer next to AmiWave: `.wsz`
   archives (Winamp's own format, a ZIP file) or drawers of unpacked skins.
-  Any classic Winamp 2.x skin works; add one and it is in the menu the next
-  time the menus are built (switching the skin or the window style rebuilds
-  them). Modern skins (`.wal`, Winamp 3 and later) don't.
+  Any classic Winamp 2.x skin works; copy one in and it is in the menu as
+  soon as you click back on AmiWave's window, no restart needed. Modern skins (`.wal`, Winamp 3 and later) don't.
 - AmiWave comes with six skins of its own, drawn for it: **Modern**,
   **Graphite**, **Classic Amiga**, **Dark**, **LCD** and **Neon**. What a skin leaves out
   comes from Modern.

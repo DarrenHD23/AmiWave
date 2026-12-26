@@ -3419,6 +3419,19 @@ static BOOL skin_wheel(int dir)
     return FALSE;
 }
 
+/* coming back to the window: look in the skins drawer again, and if what
+   is there changed, build the menus again so the Winamp skin menu lists it */
+static void skins_recheck(void)
+{
+    char before[MAX_SKINS][48];
+    int n = nskins;
+    memcpy(before, skin_list, sizeof(before));
+    skin_scan();
+    if (n == nskins && !memcmp(before, skin_list, (size_t)n * sizeof(before[0]))) return;
+    free_menus();
+    setup_menus();
+}
+
 static void handle_window(void)
 {
     struct IntuiMessage *im;
@@ -3439,6 +3452,9 @@ static void handle_window(void)
             break;
         case IDCMP_MENUPICK:
             menu_pick(code);
+            break;
+        case IDCMP_ACTIVEWINDOW:
+            skins_recheck();    /* a skin copied into the drawer meanwhile shows up */
             break;
         case IDCMP_NEWSIZE:
             hq_force_full = 1;
@@ -3702,7 +3718,8 @@ static int add_args(int argc, char **argv)
 /* ------------------------------------------------------------------ */
 
 static const ULONG main_idcmp = IDCMP_MOUSEBUTTONS | IDCMP_MOUSEMOVE | IDCMP_NEWSIZE | IDCMP_REFRESHWINDOW |
-                                IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_CLOSEWINDOW | IDCMP_MENUPICK;
+                                IDCMP_VANILLAKEY | IDCMP_RAWKEY | IDCMP_CLOSEWINDOW | IDCMP_MENUPICK |
+                                IDCMP_ACTIVEWINDOW;
 
 /* left/top of the window, cw/ch the size of its content */
 static BOOL open_main_window(WORD left, WORD top, WORD cw, WORD ch)
