@@ -798,17 +798,85 @@ static BOOL want_mhi(struct Player *pl)
 #endif
 }
 
-/* reads up to MHI_BUFSZ bytes; 0 at the end, SRC_INTR / SRC_ERR as src_read */
+/* The length of the MPEG audio frame whose header is at p, 0 if it isn't
+   one (free format counts as not one) */
+static LONG mpa_frame_len(const UBYTE *p)
+{
+    static const UWORD br[5][15] = {
+        { 0, 32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448 },   /* MPEG1 L1 */
+        { 0, 32, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 384 },      /* MPEG1 L2 */
+        { 0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320 },       /* MPEG1 L3 */
+        { 0, 32, 48, 56, 64, 80, 96, 112, 128, 144, 160, 176, 192, 224, 256 },      /* MPEG2 L1 */
+        { 0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160 }            /* MPEG2 L2, L3 */
+    };
+    static const UWORD sr[3] = { 44100, 48000, 32000 };
+    int ver, lay, bi, si, pad, t;
+    ULONG rate, bps;
+    if (p[0] != 0xff || (p[1] & 0xe0) != 0xe0) return 0;
+    ver = (p[1] >> 3) & 3;          /* 0 MPEG2.5, 2 MPEG2, 3 MPEG1 */
+    lay = (p[1] >> 1) & 3;          /* 1 L3, 2 L2, 3 L1 */
+    bi = p[2] >> 4;
+    si = (p[2] >> 2) & 3;
+    pad = (p[2] >> 1) & 1;
+    if (ver == 1 || lay == 0 || bi == 0 || bi == 15 || si == 3) return 0;
+    rate = sr[si] >> (ver == 3 ? 0 : ver == 2 ? 1 : 2);
+    t = ver == 3 ? 3 - lay : (lay == 3 ? 3 : 4);
+    bps = (ULONG)br[t][bi] * 1000;
+    if (lay == 3) return (LONG)((12 * bps / rate + pad) * 4);
+    if (lay == 1 && ver != 3) return (LONG)(72 * bps / rate + pad);
+    return (LONG)(144 * bps / rate + pad);
+}
+
+/* where the last whole frame in buf ends: the frames are followed from the
+   first header that has a second one right after it. len when the data
+   doesn't look like MPEG audio (then it all goes as it is) */
+static LONG mpa_cut(const UBYTE *buf, LONG len)
+{
+    LONG p, f;
+    for (p = 0; p + 4 <= len; p++) {
+        f = mpa_frame_len(buf + p);
+        if (f && p + f + 4 <= len && mpa_frame_len(buf + p + f)) break;
+    }
+    if (p + 4 > len) return len;
+    for (;;) {
+        f = mpa_frame_len(buf + p);
+        if (!f) return len;                 /* lost the frames (a tag?): send it all */
+        if (p + f > len) return p > 0 ? p : len;
+        p += f;
+        if (p + 4 > len) return p == len ? len : p;
+    }
+}
+
+/* Reads up to MHI_BUFSZ bytes; 0 at the end, SRC_INTR / SRC_ERR as
+   src_read. Each buffer ends where an MPEG frame ends, and the start of
+   the next frame waits for the next buffer: a driver that decodes every
+   buffer on its own then never sees half a frame (that clicks) */
+static UBYTE mhi_carry[4096];
+static LONG mhi_carry_n;
+
 static LONG mhi_fill(struct Player *pl, UBYTE *buf)
 {
-    LONG got = 0;
+    LONG got = 0, cut;
+    int end = 0;
+    if (mhi_carry_n) {
+        memcpy(buf, mhi_carry, mhi_carry_n);
+        got = mhi_carry_n;
+        mhi_carry_n = 0;
+    }
     while (got < MHI_BUFSZ) {
         LONG n = src_read(&pl->src, buf + got, MHI_BUFSZ - got, CMD_SIGS);
         if (n < 0) return got ? got : n;
-        if (n == 0) break;
+        if (n == 0) { end = 1; break; }
         got += n;
         update_info(pl);
         if (pl->src.is_net && got >= MHI_BUFSZ / 2) break;   /* don't sit on a slow stream */
+    }
+    if (end || got < 8) return got;
+    cut = mpa_cut(buf, got);
+    if (cut < got && got - cut <= (LONG)sizeof(mhi_carry)) {
+        mhi_carry_n = got - cut;
+        memcpy(mhi_carry, buf + cut, mhi_carry_n);
+        got = cut;
     }
     return got;
 }
@@ -857,6 +925,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     *finished = 0;
     *failed = 0;
     ps->dec_pct = ps->synth_pct = 0;
+    mhi_carry_n = 0;
     if (pl->mhi_keep) {
         fresh = 0;
         /* mhimdev's decoder from the last track: ready at once */
@@ -995,6 +1064,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             }
             if (c == PC_SEEK) {
                 if (pl->src.seekable && src_seek(&pl->src, pl->seek_pm) == 0) {
+                    mhi_carry_n = 0;
                     mhi_stop(b, h);                   /* the driver forgets every buffer */
                     mhi_drain(b, h);                  /* buffers from before the stop */
                     for (i = 0; i < MHI_NBUF; i++) seq[i] = 0;
