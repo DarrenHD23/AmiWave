@@ -35,7 +35,7 @@ struct App {
     struct Window *plwin;     /* playlist window, NULL when closed */
     struct Window *radiowin;  /* radio station window, NULL when closed */
     char   skin[48];          /* Winamp skin in PROGDIR:skins, "" for none */
-    int    skin_scale;        /* 1 or 2 */
+    int    skin_scale;        /* the size in halves: 2, 3 (1.5x) or 4 (2x) */
     int    skin_eq, skin_pl;  /* the skin shows its equaliser / playlist */
     int    shuffle, repeat;
     int    ui_hold;           /* ticks to leave the visualiser alone while a list scrolls */

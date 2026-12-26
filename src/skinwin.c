@@ -501,7 +501,7 @@ int skinwin_height(int show_eq, int show_pl)
 
 int skinwin_pl_rows(const struct SkinWin *w) { (void)w; return pl_rows(); }
 
-int skinwin_setup(struct SkinWin *w, const struct Skin *skin, int scale, int show_eq, int show_pl)
+int skinwin_setup(struct SkinWin *w, const struct Skin *skin, int half, int show_eq, int show_pl)
 {
     int h = skinwin_height(show_eq, show_pl);
     if (h > w->fbh || !w->fb) {
@@ -511,12 +511,12 @@ int skinwin_setup(struct SkinWin *w, const struct Skin *skin, int scale, int sho
         if (!w->fb) { w->fbh = 0; return 0; }
     }
     w->skin = skin;
-    w->scale = scale < 1 ? 1 : scale > 2 ? 2 : scale;
+    w->half = half < 2 ? 2 : half > 4 ? 4 : half;
     w->h1 = h;
     w->full = 1;
-    if (!w->font || w->font_px != 9 * w->scale) {
+    if (!w->font || w->font_px != 9 * w->half / 2) {
         if (w->font) rf_close(w->font);
-        w->font_px = 9 * w->scale;
+        w->font_px = 9 * w->half / 2;
         w->font = rf_open(&font_book, w->font_px);
     }
     return 1;
@@ -533,19 +533,33 @@ void skinwin_free(struct SkinWin *w)
 
 /* ---- a frame ------------------------------------------------------ */
 
+/* skin pixels to the window's: the start of one, and the end of a span */
+#define SC(v)  ((v) * w->half / 2)
+#define SCE(v) (((v) * w->half + 1) / 2)
+
 static void scale_out(const struct SkinWin *w, uint32_t *dst, int dw, int dh, int x, int y, int pw, int ph)
 {
-    int s = w->scale, i, j;
-    for (j = 0; j < ph; j++) {
-        const uint32_t *src = w->fb + (y + j) * SKW_W + x;
-        if (s == 1) {
-            if (y + j >= dh) break;
-            memcpy(dst + (y + j) * dw + x, src, (size_t)pw * 4);
-        } else {
+    int i, j;
+    if (w->half == 2) {
+        for (j = 0; j < ph && y + j < dh; j++)
+            memcpy(dst + (y + j) * dw + x, w->fb + (y + j) * SKW_W + x, (size_t)pw * 4);
+    } else if (w->half == 4) {
+        for (j = 0; j < ph; j++) {
+            const uint32_t *src = w->fb + (y + j) * SKW_W + x;
             uint32_t *d0 = dst + (y + j) * 2 * dw + x * 2, *d1 = d0 + dw;
             if ((y + j) * 2 + 1 >= dh) break;
             for (i = 0; i < pw; i++) { uint32_t c = src[i]; d0[2 * i] = d0[2 * i + 1] = c; }
             memcpy(d1, d0, (size_t)pw * 8);
+        }
+    } else {
+        /* 1.5x: every other skin pixel twice (nearest neighbour) */
+        int dx0 = SC(x), dx1 = SCE(x + pw), dy0 = SC(y), dy1 = SCE(y + ph), dx, dy;
+        if (dx1 > dw) dx1 = dw;
+        if (dy1 > dh) dy1 = dh;
+        for (dy = dy0; dy < dy1; dy++) {
+            const uint32_t *src = w->fb + (dy * 2 / w->half) * SKW_W;
+            uint32_t *d = dst + dy * dw;
+            for (dx = dx0; dx < dx1; dx++) d[dx] = src[dx * 2 / w->half];
         }
     }
 }
@@ -569,7 +583,7 @@ static void vis_style(struct SkinWin *w, const struct SkinState *st, uint32_t *d
     struct RBuf b;
     struct VizCanvas cv;
     struct VizColours vc;
-    int s = w->scale, i;
+    int i;
     if (!st->viz) return;
     for (i = 0; i < 5; i++) {
         uint32_t c = w->skin->vis[pick[i]];
@@ -578,30 +592,30 @@ static void vis_style(struct SkinWin *w, const struct SkinState *st, uint32_t *d
     vc.grad = (const unsigned char (*)[3])grad;
     vc.cap = w->skin->vis[23] & 0xffffff;
     b.px = dst; b.w = dw; b.h = dh;
-    b.cx0 = 24 * s; b.cy0 = 43 * s; b.cx1 = (24 + 76) * s; b.cy1 = (43 + 16) * s;
+    b.cx0 = SCE(24); b.cy0 = SCE(43); b.cx1 = SCE(24 + 76); b.cy1 = SCE(43 + 16);
     if (b.cx1 > dw) b.cx1 = dw;
     if (b.cy1 > dh) b.cy1 = dh;
     if (b.cx1 <= b.cx0 || b.cy1 <= b.cy0) return;
     cv.ctx = &b; cv.rect = vc_rect; cv.rrect = vc_rrect; cv.disc = vc_disc; cv.ring = vc_ring;
     cv.line = vc_line; cv.poly = vc_poly; cv.text = NULL;
-    viz_draw(st->viz, &cv, st->vis_mode - SKV_STYLE + 1, 24 * s, 43 * s, 76 * s, 16 * s, &vc, st->wave);
+    viz_draw(st->viz, &cv, st->vis_mode - SKV_STYLE + 1, b.cx0, b.cy0, b.cx1 - b.cx0, b.cy1 - b.cy0, &vc, st->wave);
 }
 
 static void list_text(struct SkinWin *w, const struct SkinState *st, uint32_t *dst, int dw, int dh)
 {
     struct RBuf b;
-    int s = w->scale, l = ply(st), n = pl_rows(), i;
+    int l = ply(st), n = pl_rows(), i;
     if (!w->font || !st->pl_name) return;
     b.px = dst; b.w = dw; b.h = dh;
-    b.cx0 = 12 * s + 2 * s; b.cx1 = (255 - 2) * s;
-    b.cy0 = (l + 20) * s; b.cy1 = (l + SKW_PLH - 38) * s;
+    b.cx0 = SCE(14); b.cx1 = SC(253);
+    b.cy0 = SCE(l + 20); b.cy1 = SC(l + SKW_PLH - 38);
     for (i = 0; i < n && st->pl_top + i < st->pl_count; i++) {
-        int k = st->pl_top + i, ty = (l + 20 + i * 13) * s, tw = 0;
+        int k = st->pl_top + i, ty = SC(l + 20 + i * 13), tw = 0;
         long len = st->pl_len ? st->pl_len(st->pl_ctx, k) : -1;
         uint32_t c = (k == st->pl_cur ? w->skin->pl_current : w->skin->pl_normal) & 0xffffff;
         char num[16], tbuf[16], line[200];
         const char *nm = st->pl_name(st->pl_ctx, k);
-        int base = ty + 10 * s, nl;
+        int base = ty + SC(10), nl;
         /* "12. Name" on the left, the length on the right */
         {
             int v = k + 1, q = 0;
@@ -614,8 +628,8 @@ static void list_text(struct SkinWin *w, const struct SkinState *st, uint32_t *d
         if (len >= 0) { fmt_time(tbuf, len); tw = rf_width(w->font, tbuf); }
         strcpy(line, num);
         strncat(line, nm ? nm : "", sizeof(line) - 1 - strlen(line));
-        rf_text(&b, w->font, 14 * s, base, line, (253 - 14) * s - (tw ? tw + 6 * s : 0), c, 255);
-        if (tw) rf_text(&b, w->font, 253 * s - tw, base, tbuf, tw + s, c, 255);
+        rf_text(&b, w->font, SC(14), base, line, SC(253) - SC(14) - (tw ? tw + SC(6) : 0), c, 255);
+        if (tw) rf_text(&b, w->font, SC(253) - tw, base, tbuf, tw + SC(1) + 1, c, 255);
     }
 }
 
@@ -650,8 +664,8 @@ int skinwin_draw(struct SkinWin *w, const struct SkinState *st, uint32_t *dst, i
         if (p == P_PLLIST) list_dirty = 1;
         if (p == P_VIS) vis_dirty = 1;
         if (!all && n < SKW_MAX_RECTS) {
-            rects[n].x = (short)(x * w->scale); rects[n].y = (short)(y * w->scale);
-            rects[n].w = (short)(pw * w->scale); rects[n].h = (short)(ph * w->scale);
+            rects[n].x = (short)SC(x); rects[n].y = (short)SC(y);
+            rects[n].w = (short)(SCE(x + pw) - SC(x)); rects[n].h = (short)(SCE(y + ph) - SC(y));
             n++;
             scale_out(w, dst, dw, dh, x, y, pw, ph);
         } else if (!all) {
@@ -662,7 +676,7 @@ int skinwin_draw(struct SkinWin *w, const struct SkinState *st, uint32_t *dst, i
         scale_out(w, dst, dw, dh, 0, 0, SKW_W, w->h1);
         n = 1;
         rects[0].x = 0; rects[0].y = 0;
-        rects[0].w = (short)(SKW_W * w->scale); rects[0].h = (short)(w->h1 * w->scale);
+        rects[0].w = (short)SCE(SKW_W); rects[0].h = (short)SCE(w->h1);
         list_dirty = 1;
     }
     if (st->show_pl && list_dirty) list_text(w, st, dst, dw, dh);
@@ -678,7 +692,7 @@ static int in(int x, int y, int rx, int ry, int rw, int rh) { return x >= rx && 
 int skinwin_hit(const struct SkinWin *w, const struct SkinState *st, int x, int y)
 {
     int e = eqy(st), l = ply(st), i;
-    x /= w->scale; y /= w->scale;
+    x = x * 2 / w->half; y = y * 2 / w->half;
     if (y < SKW_MAINH) {
         if (in(x, y, 6, 3, 9, 9)) return SKH_OPTIONS;
         if (in(x, y, 244, 3, 9, 9)) return SKH_MINIMIZE;
@@ -735,7 +749,7 @@ int skinwin_hit(const struct SkinWin *w, const struct SkinState *st, int x, int 
 int skinwin_value(const struct SkinWin *w, const struct SkinState *st, int what, int x, int y)
 {
     int v;
-    x /= w->scale; y /= w->scale;
+    x = x * 2 / w->half; y = y * 2 / w->half;
     switch (what) {
     case SKH_VOLUME: v = (x - 107 - 7) * 1000 / 54; break;
     case SKH_BALANCE: v = (x - 177 - 7) * 1000 / 24; break;

@@ -68,7 +68,7 @@ struct RFont;
 
 struct SkinWin {
     const struct Skin *skin;
-    int scale;              /* 1 or 2 */
+    int half;               /* the size in halves: 2 1x, 3 1.5x, 4 2x */
     int h1;                 /* height in skin pixels */
     uint32_t *fb;           /* the picture at the skin's size */
     int fbh;
@@ -88,9 +88,12 @@ struct SkinRect { short x, y, w, h; };
 /* the window height in skin pixels for these settings */
 int  skinwin_height(int show_eq, int show_pl);
 /* (re)sets up; 0 when out of memory */
-int  skinwin_setup(struct SkinWin *w, const struct Skin *skin, int scale, int show_eq, int show_pl);
+int  skinwin_setup(struct SkinWin *w, const struct Skin *skin, int half, int show_eq, int show_pl);
 void skinwin_free(struct SkinWin *w);
-/* draws a frame into dst (dw x dh, which is the skin size times the scale)
+/* the window's size for n skin pixels at this size (half: 2, 3 or 4) */
+#define SKW_SIZE(n, half) (((n) * (half) + 1) / 2)
+
+/* draws a frame into dst (dw x dh, SKW_SIZE of the skin's size)
    and lists what changed, in dst's pixels; force: everything */
 int  skinwin_draw(struct SkinWin *w, const struct SkinState *st, uint32_t *dst, int dw, int dh,
                   struct SkinRect *rects, int force);

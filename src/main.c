@@ -2513,7 +2513,7 @@ enum {
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
     MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_PPCGFX, MI_DIRECT, MI_ARMGFX,
     MI_EQ0, MI_EQ_LAST = MI_EQ0 + NEQ - 1,
-    MI_SKIN0, MI_SKIN_LAST = MI_SKIN0 + MAX_SKINS, MI_SKIN2X
+    MI_SKIN0, MI_SKIN_LAST = MI_SKIN0 + MAX_SKINS, MI_SKINSZ1, MI_SKINSZ15, MI_SKINSZ2
 };
 
 #define MX(n, i) (~(1L << (i)) & ((1L << (n)) - 1))
@@ -2654,7 +2654,9 @@ static void sync_menus(void)
             found |= on;
         }
         check_item(menustrip, MI_SKIN0, !found);
-        check_item(menustrip, MI_SKIN2X, app.skin_scale == 2);
+        check_item(menustrip, MI_SKINSZ1, app.skin_scale == 2);
+        check_item(menustrip, MI_SKINSZ15, app.skin_scale == 3);
+        check_item(menustrip, MI_SKINSZ2, app.skin_scale == 4);
     }
     ResetMenuStrip(app.win, menustrip);
 }
@@ -2684,8 +2686,16 @@ static struct NewMenu *build_menu(void)
                 m[k].nm_UserData = (APTR)(aw_uptr)(MI_SKIN0 + 1 + j); k++;
             }
             m[k].nm_Type = NM_SUB; m[k].nm_Label = NM_BARLABEL; k++;
-            m[k].nm_Type = NM_SUB; m[k].nm_Label = (STRPTR)"Double size";
-            m[k].nm_Flags = CHECKIT | MENUTOGGLE; m[k].nm_UserData = (APTR)MI_SKIN2X; k++;
+            {   /* the sizes: one of the three */
+                static const char *const sz[3] = { "Normal size", "1.5x size", "Double size" };
+                int z, b0 = nskins + 2;     /* after the skins and the bar */
+                for (z = 0; z < 3; z++) {
+                    m[k].nm_Type = NM_SUB; m[k].nm_Label = (STRPTR)sz[z];
+                    m[k].nm_Flags = CHECKIT;
+                    m[k].nm_MutualExclude = (7L << b0) & ~(1L << (b0 + z));
+                    m[k].nm_UserData = (APTR)(aw_uptr)(MI_SKINSZ1 + z); k++;
+                }
+            }
         }
         m[k++] = newmenu[i];
     }
@@ -2862,10 +2872,14 @@ static void menu_pick(UWORD code)
             set_skin(k == 0 || k > nskins ? "" : skin_list[k - 1]);
             break;
         }
-        case MI_SKIN2X:
-            app.skin_scale = (it->Flags & CHECKED) ? 2 : 1;
-            if (skin_mode) reopen_pending = TRUE;
+        case MI_SKINSZ1: case MI_SKINSZ15: case MI_SKINSZ2: {
+            int h = 2 + (int)((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_SKINSZ1);
+            if (h != app.skin_scale) {
+                app.skin_scale = h;
+                if (skin_mode) reopen_pending = TRUE;
+            }
             break;
+        }
         case MI_TIMINGS: app.timings = (it->Flags & CHECKED) ? 1 : 0; render(); break;
         case MI_FPS_12: set_slowfps(1);
             break;
@@ -3232,7 +3246,7 @@ static void render_skin(void)
 /* the window's size follows what the skin shows */
 static void skin_resize(void)
 {
-    WORD w = SKW_W * app.skin_scale, h = skin_h() * app.skin_scale, t = app.win->TopEdge;
+    WORD w = SKW_SIZE(SKW_W, app.skin_scale), h = SKW_SIZE(skin_h(), app.skin_scale), t = app.win->TopEdge;
     if (t + h > app.scr->Height) t = app.scr->Height - h;
     if (t < 0) t = 0;
     if (h > app.scr->Height) h = app.scr->Height;
@@ -3446,7 +3460,7 @@ static void skin_move(WORD x, WORD y)
 /* the mouse wheel: over the playlist it scrolls, elsewhere the volume */
 static BOOL skin_wheel(int dir)
 {
-    WORD y = app.win->MouseY / app.skin_scale;
+    WORD y = app.win->MouseY * 2 / app.skin_scale;
     WORD y0 = SKW_MAINH + (app.skin_eq ? SKW_EQH : 0);
     if (app.skin_pl && y >= y0 && y < y0 + SKW_PLH) {
         sk_top += dir * 3;
@@ -3664,7 +3678,8 @@ static void load_prefs(void)
         else if (strncmp(line, "skinopt=", 8) == 0) {
             int sc = 1, e = 0, p = 1, sh = 0, rp = 1, rem = 0, vm = 0;
             if (sscanf(line + 8, "%d %d %d %d %d %d %d", &sc, &e, &p, &sh, &rp, &rem, &vm) >= 5) {
-                app.skin_scale = sc == 2 ? 2 : 1;
+                /* the size: 100, 150 or 200 (%); 1 and 2 from before 1.2 */
+                app.skin_scale = sc == 2 || sc == 200 ? 4 : sc == 150 ? 3 : 2;
                 app.skin_eq = e ? 1 : 0;
                 app.skin_pl = p ? 1 : 0;
                 app.shuffle = sh ? 1 : 0;
@@ -3699,7 +3714,7 @@ static void save_prefs(void)
     FPuts(fh, (STRPTR)app.ps.mhi_driver);
     FPuts(fh, (STRPTR)"\nskin=");
     FPuts(fh, (STRPTR)app.skin);
-    sprintf(line, "\nskinopt=%d %d %d %d %d %d %d\n", app.skin_scale, app.skin_eq, app.skin_pl,
+    sprintf(line, "\nskinopt=%d %d %d %d %d %d %d\n", app.skin_scale * 50, app.skin_eq, app.skin_pl,
             app.shuffle, app.repeat, sk_remaining, sk_vis);
     FPuts(fh, (STRPTR)line);
     sprintf(line, "eq=%d %d %d %d %d %d %d %d %d %d %d %d\n", app.ps.eq_on, app.ps.eq_pre,
@@ -3767,7 +3782,7 @@ static BOOL open_main_window(WORD left, WORD top, WORD cw, WORD ch)
     skin_mode = skin_wanted();
     if (skin_mode) {
         /* a Winamp skin: its own size, and nothing of ours around it */
-        WORD sw = SKW_W * app.skin_scale, sh = skin_h() * app.skin_scale;
+        WORD sw = SKW_SIZE(SKW_W, app.skin_scale), sh = SKW_SIZE(skin_h(), app.skin_scale);
         if (sh > app.scr->Height) sh = app.scr->Height;
         if (top + sh > app.scr->Height) top = app.scr->Height - sh;
         if (left + sw > app.scr->Width) left = app.scr->Width - sw;
@@ -3893,7 +3908,7 @@ int main(int argc, char **argv)
     app.direct = 1;
     app.armgfx = 1;
     app.repeat = 1;
-    app.skin_scale = 1;
+    app.skin_scale = 2;            /* in halves: normal size */
     app.skin_eq = app.skin_pl = 1;
     pl_init(&app.pl);
     pl_init(&app.favs);

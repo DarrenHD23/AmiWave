@@ -29,7 +29,8 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
   **Graphite** (dark metal with blue light), **Classic Amiga** (the
   Workbench 1.3 colours), **Dark**, **LCD** and **Neon**. Copy any Winamp
   2.x skin (`.wsz`, or an unpacked drawer) into `skins` and it shows up in
-  the menu straight away. **Double size** draws the skin at 2x. A status
+  the menu straight away. The skin can be drawn at normal size, **1.5x** or
+  **2x**. A status
   line along the bottom shows the decoder and its figures.
 - **A 10-band graphic equaliser** with a preamp, for the 68k decoder (and
   68k + DSP3210), and for MHI drivers with a 10-band equaliser. Use the
@@ -254,8 +255,9 @@ back.
 - AmiWave comes with six skins of its own, drawn for it: **Modern**,
   **Graphite**, **Classic Amiga**, **Dark**, **LCD** and **Neon**. What a skin leaves out
   comes from Modern.
-- **Double size** draws everything twice as big (the playlist's names stay
-  sharp).
+- **Normal size**, **1.5x size** and **Double size** draw the skin at 1x,
+  1.5x or 2x (the playlist's names and AmiWave's visualiser styles are drawn
+  at the window's own size, so they stay sharp).
 - The main window works as in Winamp: the transport buttons, eject (adds
   files and plays the first), the volume and position sliders, shuffle and
   repeat, EQ and PL to show or hide the equaliser and the playlist. Click the
@@ -289,7 +291,7 @@ Hold the right mouse button over the AmiWave window:
   MHI driver..., Equaliser, DSP3210 visualiser,
   Visualiser (Off, 3 LED wall modes and 18 visualiser styles), Colours (Sunset / Ocean / Fire / Amiga),
   Window (AmiWave style / Standard window), Winamp skin (None / the skins in
-  `skins` / Double size), Graphics (Smooth true colour /
+  `skins` / Normal, 1.5x or Double size), Graphics (Smooth true colour /
   Classic, fewer colours), Frame rate (25 / 12 per second), Draw on the PowerPC, Show timings
 
 ## Speed
