@@ -414,6 +414,13 @@ dsp3210.device / dsp3210.resource / dsp3210.library 7+ (DSP3210 package 4.x).
 The smooth text uses DejaVu Sans, embedded by `tools/genfont.py`
 (Bitstream Vera licence).
 
+## Credits
+
+- ARM (ZZ9000) support with assistance from **Dimitris Panokostas**.
+- Thanks to **Wrangler**, **Andreas Barth** and **Michael Henke** for
+  MHImdev and DSP3210mpeg.device.
+- DSP3210 support uses the drivers by **Thomas Winischhofer**.
+
 ## Support
 
 Program author: **Darren Eveland**.

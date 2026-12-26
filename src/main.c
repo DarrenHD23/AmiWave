@@ -2737,7 +2737,10 @@ static void about(void)
 #endif
             "Visualiser: %s\n"
             "Current decoder: %s\n\n"
-            "DSP3210 support uses the drivers by Thomas Winischhofer.\n\n"
+            "DSP3210 support uses the drivers by Thomas Winischhofer.\n"
+            "ARM support with assistance from Dimitris Panokostas.\n"
+            "Thanks to Wrangler, Andreas Barth and Michael Henke\n"
+            "for MHImdev and DSP3210mpeg.device.\n\n"
             "Program author: Darren Eveland\n"
             "Support: darrenhd@gmail.com\n"
             "Donations via PayPal to darrenhd@gmail.com",

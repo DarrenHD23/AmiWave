@@ -55,6 +55,13 @@ Hundreds of Winamp 2.x skins can be downloaded from the Winamp Skin
 Museum: https://skins.webamp.org/ - copy the .wsz file into AmiWave's
 skins drawer and pick it from Settings > Winamp skin.
 
+Credits
+-------
+ARM (ZZ9000) support with assistance from Dimitris Panokostas.
+Thanks to Wrangler, Andreas Barth and Michael Henke for MHImdev and
+DSP3210mpeg.device. DSP3210 support uses the drivers by Thomas
+Winischhofer.
+
 Support
 -------
 Program author: Darren Eveland. For support, email darrenhd@gmail.com.
