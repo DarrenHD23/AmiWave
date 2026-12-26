@@ -187,6 +187,9 @@ static BOOL ppc_gfx_failed;     /* don't keep retrying */
 static LONG hq_fb_size;
 static BOOL reopen_pending;
 static int skin_mode;           /* the main window shows a Winamp skin */
+static void skin_scan(void);
+static BOOL skin_wanted(void);
+static int random_track(void);
 static char wintitle[AW_STR + 16];
 static ULONG last_vis_seq, ticks_since_vis, tick_count, idle_ticks;
 
@@ -2489,7 +2492,6 @@ static char skin_list[MAX_SKINS][48];
 static int nskins;
 static void set_skin(const char *name);
 static void skin_title(char *out, const char *n, int size);
-static int random_track(void);
 enum {
     MI_ABOUT = 1, MI_PLAYLIST, MI_RADIO, MI_ADDFILES, MI_QUIT,
     MI_PLAYPAUSE, MI_STOP, MI_NEXT, MI_PREV, MI_FAV, MI_VOLUP, MI_VOLDOWN,
@@ -2901,26 +2903,39 @@ static int ci_cmp(const char *a, const char *b)
 }
 
 /* the skins in PROGDIR:skins: .wsz / .zip files and unpacked drawers */
+static void skin_found(const char *n, int dir)
+{
+    LONG l = strlen(n);
+    if (nskins >= MAX_SKINS || l >= (LONG)sizeof(skin_list[0]) || n[0] == '.') return;
+    if (dir || (l > 4 && (!ci_cmp(n + l - 4, ".wsz") || !ci_cmp(n + l - 4, ".zip"))))
+        strcpy(skin_list[nskins++], n);
+}
+
 static void skin_scan(void)
 {
-    BPTR lock = Lock((STRPTR)"PROGDIR:skins", ACCESS_READ);
-    struct FileInfoBlock *fib;
     int i, j;
     nskins = 0;
-    if (!lock) return;
-    fib = AllocDosObject(DOS_FIB, NULL);
-    if (fib && Examine(lock, fib)) {
-        while (nskins < MAX_SKINS && ExNext(lock, fib)) {
-            const char *n = (const char *)fib->fib_FileName;
-            LONG l = strlen(n);
-            if (l >= (LONG)sizeof(skin_list[0])) continue;
-            if (fib->fib_DirEntryType > 0 ||
-                (l > 4 && (!ci_cmp(n + l - 4, ".wsz") || !ci_cmp(n + l - 4, ".zip"))))
-                strcpy(skin_list[nskins++], n);
-        }
+#ifdef __amigaos4__
+    {
+        APTR ctx = ObtainDirContextTags(EX_StringNameInput, (CONST_STRPTR)"PROGDIR:skins",
+                                        EX_DataFields, EXF_NAME | EXF_TYPE, TAG_END);
+        struct ExamineData *d;
+        if (!ctx) return;
+        while ((d = ExamineDir(ctx)) != NULL) skin_found((const char *)d->Name, EXD_IS_DIRECTORY(d));
+        ReleaseDirContext(ctx);
     }
-    if (fib) FreeDosObject(DOS_FIB, fib);
-    UnLock(lock);
+#else
+    {
+        BPTR lock = Lock((STRPTR)"PROGDIR:skins", ACCESS_READ);
+        struct FileInfoBlock *fib;
+        if (!lock) return;
+        fib = AllocDosObject(DOS_FIB, NULL);
+        if (fib && Examine(lock, fib))
+            while (ExNext(lock, fib)) skin_found((const char *)fib->fib_FileName, fib->fib_DirEntryType > 0);
+        if (fib) FreeDosObject(DOS_FIB, fib);
+        UnLock(lock);
+    }
+#endif
     for (i = 1; i < nskins; i++)            /* in order of name */
         for (j = i; j > 0 && ci_cmp(skin_list[j - 1], skin_list[j]) > 0; j--) {
             char t[48];
@@ -2943,8 +2958,12 @@ static unsigned char *read_whole(const char *path, long *len)
     unsigned char *b = NULL;
     LONG n;
     if (!fh) return NULL;
+#ifdef __amigaos4__
+    n = (LONG)GetFileSize(fh);
+#else
     Seek(fh, 0, OFFSET_END);
     n = Seek(fh, 0, OFFSET_BEGINNING);
+#endif
     if (n > 0 && n < 8L * 1024 * 1024 && (b = malloc(n)) != NULL) {
         if (Read(fh, b, n) != n) { free(b); b = NULL; }
         else *len = n;
@@ -2964,27 +2983,18 @@ static unsigned char *skin_dir_read(void *ctx, const char *name, long *len)
 static BOOL skin_load_named(struct Skin *s, const char *name, const struct Skin *base)
 {
     char path[400];
-    BPTR lock;
-    BOOL dir = FALSE, ok = FALSE;
+    long len = 0;
+    unsigned char *b;
+    BOOL ok;
     strcpy(path, "PROGDIR:skins");
     AddPart((STRPTR)path, (STRPTR)name, sizeof(path));
-    lock = Lock((STRPTR)path, ACCESS_READ);
-    if (!lock) return FALSE;
-    {
-        struct FileInfoBlock *fib = AllocDosObject(DOS_FIB, NULL);
-        if (fib) {
-            if (Examine(lock, fib)) dir = fib->fib_DirEntryType > 0;
-            FreeDosObject(DOS_FIB, fib);
-        }
+    b = read_whole(path, &len);
+    if (b) {                        /* a .wsz file */
+        ok = skin_load_zip(s, b, len, base);
+        free(b);
+        return ok;
     }
-    UnLock(lock);
-    if (dir) ok = skin_load_dir(s, skin_dir_read, path, base);
-    else {
-        long len = 0;
-        unsigned char *b = read_whole(path, &len);
-        if (b) { ok = skin_load_zip(s, b, len, base); free(b); }
-    }
-    return ok;
+    return skin_load_dir(s, skin_dir_read, path, base);    /* a drawer */
 }
 
 /* loads app.skin; what a skin leaves out comes from Modern */

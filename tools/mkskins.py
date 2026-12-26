@@ -893,8 +893,8 @@ def pledit_bmp(L):
     cv.hline(0, by + 37, 125, L.sh)
     for i, lab in enumerate(('ADD', 'REM', 'SEL', 'MISC')):
         x0 = 14 + 29 * i
-        L.button(cv, x0, by + 8, 25, 18)
-        cv.text_c(x0 + 13, by + 15, lab, L.glyph)
+        L.button(cv, x0, by + 8, 22, 18)
+        cv.text_c(x0 + 11, by + 15, lab, L.glyph)
     L.body(cv, 126, by, 150, 38)
     cv.vline(126 + 149, by, 38, L.sh)
     cv.hline(126, by + 37, 150, L.sh)

@@ -37,7 +37,9 @@ Features
 - MHI hardware decoders (for example the Z3660 and ZZ9000 drivers).
 - On 68k Amigas, mpega.library as a decoder for local files, if it is
   installed in LIBS: (AmiWave falls back to its own decoder if not).
-- Volume, mute and equaliser presets.
+- Winamp 2.x skins on RTG screens (player, equaliser and playlist, at 1x
+  or 2x), with five skins included: Modern, Classic Amiga, Dark, LCD, Neon.
+- Volume, mute, a 10-band graphic equaliser, shuffle and repeat.
 
 Requirements
 ------------
@@ -65,7 +67,11 @@ https://github.com/DarrenHD23/AmiWave
 
 History
 -------
-1.1   Faster MP3 decoding: less work on silent bands everywhere, and on the
+1.1   Winamp 2.x skins (.wsz) for the main window, with the equaliser and
+      the playlist, at 1x or 2x; five skins of AmiWave's own (Modern,
+      Classic Amiga, Dark, LCD, Neon). A 10-band graphic equaliser for the
+      68k decoders and MHI drivers. Shuffle and repeat.
+      Faster MP3 decoding: less work on silent bands everywhere, and on the
       classic build libmad's busiest parts in 68060 assembly (same output),
       about a third less 68k time per frame. New decoders on 68k Amigas: 68k +
       DSP3210 on the AA3000+ (the DSP does the synthesis and writes straight

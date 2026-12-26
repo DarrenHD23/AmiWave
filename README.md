@@ -22,6 +22,18 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
 
 ## What's new in 1.1
 
+- **Winamp 2.x skins** (Settings ▸ Winamp skin, RTG screens): the main window
+  turns into a classic Winamp player, with its equaliser and playlist below it
+  (the EQ and PL buttons show or hide them). Five skins come with AmiWave in
+  the `skins` drawer: **Modern** (brushed silver with a blue display),
+  **Classic Amiga** (the Workbench 1.3 colours), **Dark**, **LCD** and
+  **Neon**. Copy any Winamp 2.x skin (`.wsz`, or an unpacked drawer) into
+  `skins` and it shows up in the menu. **Double size** draws the skin at 2x.
+- **A 10-band graphic equaliser** with a preamp, for the 68k decoder (and
+  68k + DSP3210), and for MHI drivers with a 10-band equaliser. Use the
+  skin's equaliser, or Settings ▸ Equaliser for the presets.
+- **Shuffle and repeat** (the skin's buttons; repeat is on until you turn
+  it off).
 - **Faster MP3 decoding.** libmad does less work on silent frequency bands
   on every build, and on the classic build its busiest parts (the IMDCT, alias
   reduction, Huffman decoding) are hand-written 68060 assembly that gives the
@@ -191,9 +203,10 @@ Megamix's driver.
   AHI drivers share the same audio hardware, and using both at once gives
   static or a lock-up. AHI is opened again when you go back to software
   decoding.
-- **Settings ▸ MHI equaliser**: Flat, Bass boost, Treble boost, Loudness,
-  Vocal or Rock, for drivers with a 10-band or 3-band equaliser (the Z3660's
-  has both). The input is turned down by the largest boost so it can't clip.
+- **Settings ▸ Equaliser**: Flat, Bass boost, Treble boost, Loudness,
+  Vocal or Rock (or your own curve, set with a Winamp skin's equaliser), for
+  drivers with a 10-band or 3-band equaliser (the Z3660's has both). The input
+  is turned down by the largest boost so it can't clip.
 - The status line says `MHI`. If the driver can't be opened, AmiWave says so
   and decodes in software instead.
 - An MHI decoder plays straight out of its own hardware and gives programs no
@@ -219,6 +232,38 @@ Streams can be `http://`, or `https://` on 68k and AmigaOS 4 with AmiSSL 5
 installed, and on MorphOS 3.20 or newer (its own openssl4.library). They must be MP3; with the ZZ9000 decoder, Ogg Vorbis works too. AAC
 and Opus streams are not supported.
 
+## Winamp skins
+
+On an RTG screen with smooth graphics on, **Settings ▸ Winamp skin** turns
+the main window into a Winamp 2.x player. Pick *None (AmiWave look)* to go
+back.
+
+- The skins are the files in the `skins` drawer next to AmiWave: `.wsz`
+  archives (Winamp's own format, a ZIP file) or drawers of unpacked skins.
+  Any classic Winamp 2.x skin works; add one and it is in the menu the next
+  time the menus are built (switching the skin or the window style rebuilds
+  them). Modern skins (`.wal`, Winamp 3 and later) don't.
+- AmiWave comes with five skins of its own, drawn for it: **Modern**,
+  **Classic Amiga**, **Dark**, **LCD** and **Neon**. What a skin leaves out
+  comes from Modern.
+- **Double size** draws everything twice as big (the playlist's names stay
+  sharp).
+- The main window works as in Winamp: the transport buttons, eject (adds
+  files and plays the first), the volume and position sliders, shuffle and
+  repeat, EQ and PL to show or hide the equaliser and the playlist. Click the
+  time for the time left, the visualiser for analyser / scope / off. Drag the
+  window by any empty part. The balance slider doesn't do anything: AmiWave
+  plays both channels as they are.
+- **Equaliser**: ON turns it on and off, PRESETS steps through Flat, Bass
+  boost, Treble boost, Loudness, Vocal and Rock; the preamp and the ten bands
+  (60 Hz to 16 kHz) go from -12 to +12 dB. It works with the 68k decoder,
+  68k + DSP3210, and MHI drivers with a 10-band equaliser.
+- **Playlist**: click to select, double-click to play, the mouse wheel
+  scrolls. ADD adds files, REM removes the selected one, SEL selects the one
+  that plays, MISC opens the radio stations, LIST opens AmiWave's own
+  playlist window.
+- The right mouse button still gives AmiWave's menus.
+
 ## Menus
 
 Hold the right mouse button over the AmiWave window:
@@ -227,9 +272,10 @@ Hold the right mouse button over the AmiWave window:
 - **Playback**: Play/Pause, Stop, Next, Previous, Favourite, Volume up/down
 - **Settings**: MP3 decoder (Auto / 68k / PowerPC / MHI hardware decoder /
   ZZ9000 card / 68k + DSP3210 / mpega.library),
-  MHI driver..., DSP3210 visualiser,
+  MHI driver..., Equaliser, DSP3210 visualiser,
   Visualiser (Off, 3 LED wall modes and 18 visualiser styles), Colours (Sunset / Ocean / Fire / Amiga),
-  Window (AmiWave style / Standard window), Graphics (Smooth true colour /
+  Window (AmiWave style / Standard window), Winamp skin (None / the skins in
+  `skins` / Double size), Graphics (Smooth true colour /
   Classic, fewer colours), Frame rate (25 / 12 per second), Draw on the PowerPC, Show timings
 
 ## Speed
