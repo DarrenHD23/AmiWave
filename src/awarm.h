@@ -17,7 +17,7 @@
 #define AWA_HQ_OFF      0x0400          /* struct HQState as the 68k has it    */
 #define AWA_VIZ_OFF     0x1000          /* struct Viz                           */
 #define AWA_ARR_OFF     0x2000          /* lit[64], peakrow[64] ints, scope[256] shorts */
-#define AWA_TXT_OFF     0x2600          /* title, artist, status: 256 each      */
+#define AWA_TXT_OFF     0x2600          /* title, artist, status, perf: 256 each */
 #define AWA_COL_OFF     0x2a00          /* grad[15], peak[3], bg[9] bytes      */
 #define AWA_STATE_BYTES 0x10000         /* the first block                     */
 #define AWA_MAX_RECTS   48
@@ -34,7 +34,7 @@ enum {
     AWA_H_PITCH,            /* ARM: bytes per row of the box                  */
     AWA_H_HQ_SIZE, AWA_H_HQ_NRECTS, AWA_H_HQ_TITLE,   /* 68k layout checks   */
     AWA_H_VIZ_SIZE, AWA_H_VIZ_HIST, AWA_H_VIZ_BANDS,
-    AWA_H_HAS,              /* 68k: bit 0 lit, 1 peakrow, 2 scope, 3 viz, 4 title, 5 artist, 6 status */
+    AWA_H_HAS,              /* 68k: bit 0 lit, 1 peakrow, 2 scope, 3 viz, 4 title, 5 artist, 6 status, 7 perf */
     AWA_H_BOX, AWA_H_BOX2,  /* ARM: x, y, w, h of the pixels, as 16-bit pairs */
     AWA_H_NRECTS,           /* ARM: what changed inside the box               */
     AWA_H_RECTS             /* ARM: x, y, w, h as 16-bit pairs (2 words each) */

@@ -20,6 +20,35 @@ are greyed out. Emu68 runs all Amiga programs as translated 68k code; there is
 no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
 68k code chosen to translate well.
 
+## What's new in 1.1
+
+- **Faster MP3 decoding.** libmad does less work on silent frequency bands
+  on every build, and on the classic build its busiest parts (the IMDCT, alias
+  reduction, Huffman decoding) are hand-written 68060 assembly that gives the
+  same output as the C, bit for bit. Decoding takes about a third less 68k
+  time per frame. The assembly only uses 68020 instructions, so it runs on
+  every 68020-68060.
+- **68k + DSP3210 decoder** (AA3000+, classic build): the 68k decodes each
+  MP3 frame up to the subband samples and the DSP3210 does the polyphase
+  synthesis, writing the sound straight into AHI's buffers. Needs
+  `AmiWaveMP3.dsp` next to AmiWave.
+- **mpega.library decoder** (68k builds), for local files: Stéphane
+  Tavenard's assembly MPEG decoder, if it is installed in `LIBS:`. Radio
+  streams still use libmad; if the library is missing or refuses a file,
+  AmiWave plays it with libmad and says so on the status line.
+- **Much faster visualisers**: every style draws with less work (no divides
+  per pixel, two colour channels blended at once, faster lines, polygons and
+  boxes), the LED wall keeps its lit cells and peak caps ready-made, and below
+  the visualiser only the part that changed (seek bar, volume or status text)
+  is redrawn and sent to the screen.
+- **Show timings** puts the decoder figures (`68k decode`, `DSP synth`,
+  `DSP 19/s`) under the four buttons at the top right instead of on the status
+  line.
+- **Fixes**: memory damage (recoverable alerts) when switching to the DSP or
+  mpega decoder, and with some polygons when the window was made small.
+- **MemSpeed** (classic archive): times how fast the CPU and the DSP3210 read
+  and write each kind of RAM.
+
 ![AmiWave main window (mock-up)](docs/preview.png)
 
 ![All the visualisers](docs/visualisers.png)
@@ -48,8 +77,8 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
 - **DSP3210 visualiser** on the AA3000+: with Thomas Winischhofer's DSP3210
   drivers installed and `AmiWave.dsp` next to AmiWave, the spectrum analyser's
   FFT runs on the DSP (in its on-chip RAM, exchanging data through Chip RAM as
-  Compatibility Mode asks), and the status line shows `DSP 25/s`: how many results the DSP returned in the
-  last second.
+  Compatibility Mode asks), and `DSP 25/s` under the buttons at the top right
+  shows how many results the DSP returned in the last second.
 - **Smooth graphics on RTG**: on a 15/16/24/32-bit Picasso96 or CyberGraphX
   screen everything is drawn in true colour with antialiased text, glassy
   see-through buttons and soft gradients (Settings ▸ Smooth graphics, key `G`).
@@ -59,7 +88,16 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
   standard Workbench window with title bar, depth, close and size gadgets.
 - Borderless window: drag it anywhere, resize it from the bottom-right grip.
 - MP3 decoding runs in its own process and uses fixed-point maths
-  (libmad), so no FPU is needed.
+  (libmad), so no FPU is needed. On the classic build its busiest parts are
+  68060-tuned assembly.
+- **68k + DSP3210 decoding** on the AA3000+: Settings ▸ MP3 decoder ▸
+  68k + DSP3210 splits each MP3 frame between the 68k and the DSP3210 (the DSP
+  does the synthesis). It needs the DSP to itself, so the visualiser's FFT
+  moves to the 68k meanwhile; DSP Monitor shows "In use by another program".
+  The DSP's buffers go in fast RAM the DSP can reach;
+  `setenv AmiWave/DSPRAM board` puts them in the A3000's own RAM instead.
+- **mpega.library** (68k builds): Settings ▸ MP3 decoder ▸ mpega.library
+  plays local files with Stéphane Tavenard's decoder, if it is in `LIBS:`.
 - **PowerPC decoding** on CyberStorm PPC / Blizzard PPC under **WarpOS**:
   keep `AmiWave.ppc` next to AmiWave and the MP3 decoding moves to the
   PowerPC automatically, leaving the 68k free for networking and the display.
@@ -178,7 +216,8 @@ Hold the right mouse button over the AmiWave window:
 
 - **Project**: About AmiWave, Playlist, Add files, Quit
 - **Playback**: Play/Pause, Stop, Next, Previous, Favourite, Volume up/down
-- **Settings**: MP3 decoder (Auto / 68k / PowerPC / MHI hardware decoder),
+- **Settings**: MP3 decoder (Auto / 68k / PowerPC / MHI hardware decoder /
+  ZZ9000 card / 68k + DSP3210 / mpega.library),
   MHI driver..., DSP3210 visualiser,
   Visualiser (Off, 3 LED wall modes and 18 visualiser styles), Colours (Sunset / Ocean / Fire / Amiga),
   Window (AmiWave style / Standard window), Graphics (Smooth true colour /
@@ -224,9 +263,12 @@ change. If it still takes too much CPU:
 - **Settings ▸ Show timings** (key `I`) puts the time per frame in the status
   line: `draw` (building the picture), `copy` (getting it to the screen),
   `fft` (the spectrum maths), the frames drawn per second, and how much of the
-  CPU the display takes in all.
-- The LED wall and the simple bar styles are the cheapest; Glass tubes,
-  Moving circles and VU meters are the most expensive.
+  CPU the display takes in all. The decoder's figures go under the four
+  buttons at the top right (on the status line with the classic graphics):
+  `68k decode` and `68k synth` (the share of the time the 68k spends on each),
+  `DSP synth` (how busy the DSP3210 decoder keeps the DSP) or `mpega decode`.
+- The LED wall and the simple bar styles are the cheapest; Glass tubes and
+  Moving circles are the most expensive.
 
 ## Controls
 
@@ -277,12 +319,24 @@ PowerPC GCC (`ppc/`), loaded and relocated by AmiWave itself and called with
 `powerpc.library/RunPPC`. CI runs it in qemu and checks its output against
 desktop libmad before packaging.
 
-## The DSP3210 module
+## The DSP3210 modules
 
-`AmiWave.dsp` is generated by `tools/gendspvis.py` and assembled with the AT&T
-d32 tools from [realA10001986/Amiga](https://github.com/realA10001986/Amiga),
-run on Linux with vamos (`dsp/build.sh`). Every build also runs it in AT&T's
-d32sim simulator and checks the band powers against numpy. It needs
+`AmiWave.dsp` (the visualiser's FFT) is generated by `tools/gendspvis.py`,
+`AmiWaveMP3.dsp` (MP3 synthesis) by `tools/gendspmp3.py` and `MemSpeed.dsp`
+from `dsp/probe.s`; they are assembled with the AT&T d32 tools from
+[realA10001986/Amiga](https://github.com/realA10001986/Amiga), run on Linux
+with vamos (`dsp/build.sh`). Every build also runs them in AT&T's d32sim
+simulator: the FFT's band powers are checked against numpy, and the MP3
+synthesis must match libmad's synthesis model exactly (stereo, mono, history
+carried between jobs, output split between two buffers).
+
+## The 68060 code
+
+`libmad/imdct060.S` (IMDCT with overlap-add, alias reduction and the Huffman
+big-values loop) is generated by `tools/gen060.py` from the constants in
+`libmad/layer3.c`, and only the classic build uses it. It was checked against
+the C version, bit for bit, on several MP3s and on deliberately damaged
+ones. It needs
 dsp3210.device / dsp3210.resource / dsp3210.library 7+ (DSP3210 package 4.x).
 
 ## Fonts

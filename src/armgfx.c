@@ -261,6 +261,7 @@ BOOL armgfx_start(struct ARMGfx *g, const struct HQState *st)
     if (st->title) { aw_strlcpy((char *)(g->blk + AWA_TXT_OFF), st->title, 256); has |= 16; }
     if (st->artist) { aw_strlcpy((char *)(g->blk + AWA_TXT_OFF + 256), st->artist, 256); has |= 32; }
     if (st->status) { aw_strlcpy((char *)(g->blk + AWA_TXT_OFF + 512), st->status, 256); has |= 64; }
+    if (st->perf) { aw_strlcpy((char *)(g->blk + AWA_TXT_OFF + 768), st->perf, 256); has |= 128; }
     CopyMem((APTR)st->grad, (APTR)(g->blk + AWA_COL_OFF), 15);
     CopyMem((APTR)st->peak, (APTR)(g->blk + AWA_COL_OFF + 15), 3);
     CopyMem((APTR)st->bg, (APTR)(g->blk + AWA_COL_OFF + 18), 9);

@@ -267,7 +267,7 @@ struct GfxCopy {
     struct Viz viz;
     int lit[VIS_MAX_BARS], peakrow[VIS_MAX_BARS];
     short scope[256];
-    char title[GFX_TEXT], artist[GFX_TEXT], status[GFX_TEXT];
+    char title[GFX_TEXT], artist[GFX_TEXT], status[GFX_TEXT], perf[GFX_TEXT];
 };
 
 struct PPCGfx {
@@ -371,6 +371,7 @@ BOOL ppcgfx_start(struct PPCGfx *g, const struct HQState *st, ULONG *px)
     c->st.title = copy_text(c->title, st->title);
     c->st.artist = copy_text(c->artist, st->artist);
     c->st.status = copy_text(c->status, st->status);
+    c->st.perf = copy_text(c->perf, st->perf);
     j->cmd = AWPPC_CMD_GFX_RENDER;
     j->in = (ULONG)&c->st;
     j->out = (ULONG)px;

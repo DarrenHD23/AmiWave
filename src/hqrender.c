@@ -20,6 +20,9 @@ static int band_parts;                      /* which of them changed: 1 text, 2 
 static int ov_valid;
 static unsigned long ov_text_key;   /* the status text the overlay holds */
 static struct RFont *f_title, *f_artist, *f_status;
+static struct RFont *f_perf;
+static int fpx_perf;
+static unsigned long perf_key;
 static int fpx_title, fpx_artist, fpx_status;
 static unsigned char *cellmask;
 static int cell_key;
@@ -77,6 +80,7 @@ void hq_free(void)
     free(cstate); cstate = NULL; cs_valid = 0;
     free(th_prev); free(th_cur); free(tdirty); th_prev = th_cur = NULL; tdirty = NULL; tl_valid = 0;
     rf_close(f_title); rf_close(f_artist); rf_close(f_status);
+    rf_close(f_perf); f_perf = NULL; fpx_perf = 0; perf_key = 0;
     rf_close(f_small_viz); f_small_viz = NULL; fpx_viz = 0;
     f_title = f_artist = f_status = NULL;
     fpx_title = fpx_artist = fpx_status = 0;
@@ -1058,6 +1062,47 @@ static int tiles_frame(struct HQState *st, uint32_t *px)
     return 1;
 }
 
+/* ---- the decoder figures under the buttons ------------------------------ */
+
+/* their box: right-aligned at perf_x, up to three lines, kept above the
+   visualiser; 0 if there is no room */
+static int perf_box(const struct HQState *st, int *x0, int *y0, int *x1, int *y1)
+{
+    int lh = st->perf_px * 115 / 100;
+    if (st->perf_px <= 4 || st->perf_maxw <= 0) return 0;
+    *x0 = st->perf_x - st->perf_maxw - 2; *x1 = st->perf_x + 3;
+    *y0 = st->perf_y - 2; *y1 = st->perf_y + 3 * lh + st->perf_px / 3 + 2;
+    if (*x0 < 0) *x0 = 0;
+    if (*y0 < 0) *y0 = 0;
+    if (*x1 > st->w) *x1 = st->w;
+    if (*y1 > st->vy - 1) *y1 = st->vy - 1;
+    return *x1 > *x0 && *y1 > *y0;
+}
+
+static void draw_perf(struct RBuf *b, const struct HQState *st)
+{
+    const char *s = st->perf;
+    int y, lh = st->perf_px * 115 / 100, n = 0, bx0, by0, bx1, by1, o = st->perf_px / 14 + 1;
+    if (!s || !*s || !perf_box(st, &bx0, &by0, &bx1, &by1)) return;
+    if (fpx_perf != st->perf_px) { rf_close(f_perf); f_perf = rf_open(&font_book, st->perf_px); fpx_perf = st->perf_px; }
+    if (!f_perf) return;
+    y = st->perf_y + rf_ascent(f_perf);
+    while (*s && n < 3) {
+        char line[64];
+        int k = 0, w;
+        while (*s && *s != '\n' && k < (int)sizeof(line) - 1) line[k++] = *s++;
+        line[k] = 0;
+        if (*s == '\n') s++;
+        if (y + rf_height(f_perf) - rf_ascent(f_perf) > by1) break;
+        w = rf_width(f_perf, line);
+        if (w > st->perf_maxw) w = st->perf_maxw;
+        rf_text(b, f_perf, st->perf_x - w + o, y + o, line, st->perf_maxw, BLACK, 110);
+        rf_text(b, f_perf, st->perf_x - w, y, line, st->perf_maxw, RGB(225, 228, 240), 255);
+        y += lh;
+        n++;
+    }
+}
+
 int hq_render(struct HQState *st, uint32_t *px)
 {
     struct RBuf out;
@@ -1165,7 +1210,17 @@ int hq_render(struct HQState *st, uint32_t *px)
         if (st->mode >= 3 && st->viz) draw_viz(&out, st);
         else draw_leds(&out, st, 0);
     }
-    if (full) { draw_progress(&out, st); draw_volume(&out, st); }
+    if (full) {
+        int px0, py0, px1, py1;
+        draw_progress(&out, st); draw_volume(&out, st);
+        /* the figures only where nothing else is drawn this frame */
+        if (perf_box(st, &px0, &py0, &px1, &py1)) {
+            out.cx0 = px0; out.cy0 = py0; out.cx1 = px1; out.cy1 = py1;
+            draw_perf(&out, st);
+            out.cx1 = 0;
+        }
+        perf_key = hash_str(5381, st->perf) * 31 + st->perf_px;
+    }
     rg_over_rect(&out, &ov, ov_x0, ov_x1, x0, y0, x1, y1);
     st->dirty_x = x0; st->dirty_y = y0; st->dirty_w = x1 - x0; st->dirty_h = y1 - y0;
     st->nrects = 0;
@@ -1212,6 +1267,29 @@ status_band:
             rg_over_rect(&out, &ov, ov_x0, ov_x1, bx0, by0, bx1, by1);
             st->dirty2_x = bx0; st->dirty2_y = by0; st->dirty2_w = bx1 - bx0; st->dirty2_h = by1 - by0;
         }
+    }
+    /* the decoder figures, in a box of their own (sent as one more rect) */
+    if (!full) {
+        unsigned long pk = hash_str(5381, st->perf) * 31 + st->perf_px;
+        int px0, py0, px1, py1;
+        if (pk != perf_key && perf_box(st, &px0, &py0, &px1, &py1)) {
+            for (y = py0; y < py1; y++)
+                memcpy(px + y * st->w + px0, bg.px + y * st->w + px0, (size_t)(px1 - px0) * 4);
+            out.cx0 = px0; out.cy0 = py0; out.cx1 = px1; out.cy1 = py1;
+            draw_perf(&out, st);
+            out.cx1 = 0;
+            rg_over_rect(&out, &ov, ov_x0, ov_x1, px0, py0, px1, py1);
+            if (st->nrects < HQ_MAX_RECTS) st->nrects++;
+            else if (st->nrects == HQ_MAX_RECTS) {      /* full: send a bigger last one */
+                int k = HQ_MAX_RECTS - 1, ux0 = st->rects[k].x, uy0 = st->rects[k].y;
+                int ux1 = ux0 + st->rects[k].w, uy1 = uy0 + st->rects[k].h;
+                px0 = px0 < ux0 ? px0 : ux0; py0 = py0 < uy0 ? py0 : uy0;
+                px1 = px1 > ux1 ? px1 : ux1; py1 = py1 > uy1 ? py1 : uy1;
+            }
+            st->rects[st->nrects - 1].x = px0; st->rects[st->nrects - 1].y = py0;
+            st->rects[st->nrects - 1].w = px1 - px0; st->rects[st->nrects - 1].h = py1 - py0;
+        }
+        perf_key = pk;
     }
     return 1;
 }

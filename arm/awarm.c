@@ -199,6 +199,7 @@ static uint32_t draw(void)
     st.title = (has & 16u) ? (const char *)(blk + AWA_TXT_OFF) : 0;
     st.artist = (has & 32u) ? (const char *)(blk + AWA_TXT_OFF + 256) : 0;
     st.status = (has & 64u) ? (const char *)(blk + AWA_TXT_OFF + 512) : 0;
+    st.perf = (has & 128u) ? (const char *)(blk + AWA_TXT_OFF + 768) : 0;
     st.w = (int)w; st.h = (int)ht;
     if (force) st.force_full = 1;
 

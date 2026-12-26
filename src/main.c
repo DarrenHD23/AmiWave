@@ -1009,8 +1009,19 @@ static void format_time(char *buf, ULONG secs)
 }
 
 /* the three lines of text, for both renderers */
+/* the decoder and DSP figures: under the four buttons at the top right in
+   the smooth picture (one per line), else on the status line */
+static char perf[120];
+
+static void perf_add(const char *s)
+{
+    if (perf[0]) strcat(perf, "\n");
+    strncat(perf, s, sizeof(perf) - strlen(perf) - 1);
+}
+
 static void build_texts(const char **title, const char **artist, char *status)
 {
+    perf[0] = 0;
     *title = disp_title[0] ? disp_title : "AmiWave";
     *artist = disp_artist;
     if (disp_state == PS_ERROR || disp_msg[0]) *artist = disp_msg;
@@ -1036,21 +1047,24 @@ static void build_texts(const char **title, const char **artist, char *status)
                     (ppc_gfx && app.ppcgfx && hq_active) ? "PPC wait" : "draw",
                     a, copy_path, b, c, (unsigned long)t_fps, (unsigned long)t_load);
             if (strcmp(disp_decoder, "DSP decoding") == 0) strcat(status, "  DSP decoding");
-            if (strcmp(disp_decoder, AW_CPU) == 0 && app.ps.synth_pct + app.ps.dec_pct)
-                sprintf(status + strlen(status), "  68k decode %d%% synth %d%%", app.ps.dec_pct, app.ps.synth_pct);
-            if (strcmp(disp_decoder, "mpega") == 0 && app.ps.dec_pct)
-                sprintf(status + strlen(status), "  mpega decode %d%%", app.ps.dec_pct);
-            if (strcmp(disp_decoder, "68k+DSP") == 0 && app.ps.dec_pct) {
-                sprintf(status + strlen(status), "  68k decode %d%%", app.ps.dec_pct);
-                if (dsp_busy_pct >= 0) sprintf(status + strlen(status), ", DSP synth %d%%", dsp_busy_pct);
+            {
+                char q[40];
+                if (strcmp(disp_decoder, AW_CPU) == 0 && app.ps.synth_pct + app.ps.dec_pct) {
+                    sprintf(q, "68k decode %d%%", app.ps.dec_pct); perf_add(q);
+                    sprintf(q, "68k synth %d%%", app.ps.synth_pct); perf_add(q);
+                }
+                if (strcmp(disp_decoder, "mpega") == 0 && app.ps.dec_pct) {
+                    sprintf(q, "mpega decode %d%%", app.ps.dec_pct); perf_add(q);
+                }
+                if (strncmp(disp_decoder, "68k+DSP", 7) == 0 && app.ps.dec_pct) {
+                    sprintf(q, "68k decode %d%%", app.ps.dec_pct); perf_add(q);
+                    if (dsp_busy_pct >= 0) { sprintf(q, "DSP synth %d%%", dsp_busy_pct); perf_add(q); }
+                }
             }
             if (app.decoder == DEC_MHI && disp_mhi_times[0]) {
                 strcat(status, "  MHI ");
                 strcat(status, disp_mhi_times);
             }
-            if (gui_stall >= 25)
-                sprintf(status + strlen(status), "  GUI stuck %lu.%lu s", (unsigned long)(gui_stall / 50),
-                        (unsigned long)((gui_stall % 50) / 5));
         } else {
         if (disp_bitrate) sprintf(status + strlen(status), "   %lu kbps", (unsigned long)disp_bitrate);
         if (disp_rate) sprintf(status + strlen(status), "   %lu.%lu kHz",
@@ -1099,7 +1113,11 @@ static void build_texts(const char **title, const char **artist, char *status)
             dsp_results = 0;
             dsp_second = secs;
         }
-        sprintf(status + strlen(status), "   DSP %d/s", disp_state == PS_PLAYING ? dsp_rate : 0);
+        {
+            char q[24];
+            sprintf(q, "DSP %d/s", disp_state == PS_PLAYING ? dsp_rate : 0);
+            perf_add(q);
+        }
     }
     if (app.volume < 64) sprintf(status + strlen(status), "   vol %d%%", app.volume * 100 / 64);
 }
@@ -1132,6 +1150,16 @@ static void draw_text(void)
     const char *title, *artist;
 
     build_texts(&title, &artist, status);
+    if (perf[0]) {          /* no room under the buttons here: on the status line */
+        const char *p = perf;
+        char *o = status + strlen(status);
+        *o++ = ' '; *o++ = ' '; *o++ = ' ';
+        for (; *p && o < status + 300; p++) {
+            if (*p == '\n') { *o++ = ','; *o++ = ' '; }
+            else *o++ = *p;
+        }
+        *o = 0;
+    }
     text_shadow(font_title, title, x, y, maxw, pen_white);
     if (font_title) y += font_title->tf_YSize + lay.h / 60;
     text_shadow(font_artist, artist, x, y, maxw, disp_state == PS_ERROR ? pen_star : pen_white);
@@ -1650,6 +1678,12 @@ static void render_hq(int ahead)
 
     build_texts(&title, &artist, status);
     st.title = title; st.artist = artist; st.status = status;
+    st.perf = perf;
+    /* under the four buttons, right-aligned with them, above the visualiser */
+    st.perf_px = lay.h * 45 / 1000;
+    st.perf_x = lay.btn[B_LIST].cx + lay.btn[B_LIST].r;
+    st.perf_y = lay.btn[B_LIST].cy + lay.btn[B_LIST].r + lay.h * 2 / 100;
+    st.perf_maxw = st.perf_x - (lay.btn[B_STAR].cx - lay.btn[B_STAR].r) + lay.h * 4 / 100;
     st.artist_is_error = disp_state == PS_ERROR;
     st.text_x = lay.text_x;
     st.title_px = lay.title_px;
