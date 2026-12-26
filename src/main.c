@@ -1236,9 +1236,27 @@ static BOOL hq_possible(void)
 
 
 /* sends one rectangle of hq_fb to the window */
+#if defined(__amigaos4__) && defined(__has_include)
+#  if __has_include(<graphics/blitattr.h>)
+#    include <graphics/blitattr.h>
+#  endif
+#endif
+
 static void hq_blit(WORD rx, WORD ry, WORD rw, WORD rh)
 {
     if (rw <= 0 || rh <= 0) return;
+#if defined(__amigaos4__) && defined(BLITA_Source) && defined(BLITT_ARGB32)
+    /* AmigaOS 4: through graphics.library's own blit. With compositing on,
+       every window has a bitmap of its own, and cybergraphics'
+       WritePixelArray fills it without the compositor noticing: nothing
+       showed until the window was resized */
+    if (BltBitMapTags(BLITA_Source, (aw_uptr)hq_fb, BLITA_SrcType, BLITT_ARGB32,
+                      BLITA_SrcX, rx, BLITA_SrcY, ry, BLITA_SrcBytesPerRow, lay.w * 4,
+                      BLITA_Dest, (aw_uptr)app.win->RPort, BLITA_DestType, BLITT_RASTPORT,
+                      BLITA_DestX, CX0 + rx, BLITA_DestY, CY0 + ry,
+                      BLITA_Width, rw, BLITA_Height, rh, TAG_DONE))
+        return;
+#endif
     {
 #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
 #  ifdef RECTFMT_ARGB32
