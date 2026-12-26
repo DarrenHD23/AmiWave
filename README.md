@@ -20,20 +20,25 @@ are greyed out. Emu68 runs all Amiga programs as translated 68k code; there is
 no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
 68k code chosen to translate well.
 
-## What's new in 1.1
+## What's new in 1.2
 
 - **Winamp 2.x skins** (Settings ▸ Winamp skin, RTG screens): the main window
   turns into a classic Winamp player, with its equaliser and playlist below it
   (the EQ and PL buttons show or hide them). Six skins come with AmiWave in
   the `skins` drawer: **Modern** (brushed silver with a blue display),
-  **Graphite** (dark metal with blue light), **Classic Amiga** (the Workbench 1.3 colours), **Dark**, **LCD** and
-  **Neon**. Copy any Winamp 2.x skin (`.wsz`, or an unpacked drawer) into
-  `skins` and it shows up in the menu. **Double size** draws the skin at 2x.
+  **Graphite** (dark metal with blue light), **Classic Amiga** (the
+  Workbench 1.3 colours), **Dark**, **LCD** and **Neon**. Copy any Winamp
+  2.x skin (`.wsz`, or an unpacked drawer) into `skins` and it shows up in
+  the menu straight away. **Double size** draws the skin at 2x. A status
+  line along the bottom shows the decoder and its figures.
 - **A 10-band graphic equaliser** with a preamp, for the 68k decoder (and
   68k + DSP3210), and for MHI drivers with a 10-band equaliser. Use the
   skin's equaliser, or Settings ▸ Equaliser for the presets.
 - **Shuffle and repeat** (the skin's buttons; repeat is on until you turn
   it off).
+
+## What's new in 1.1
+
 - **Faster MP3 decoding.** libmad does less work on silent frequency bands
   on every build, and on the classic build its busiest parts (the IMDCT, alias
   reduction, Huffman decoding) are hand-written 68060 assembly that gives the
