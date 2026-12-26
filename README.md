@@ -44,10 +44,11 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
 - On RTG screens the **volume** ("volume 42%", when it isn't full) shows centred under its
   slider, and **"Paused"** appears in the middle of the visualiser while a
   track is paused.
-- **Figures under the buttons**: while something plays, the frame rate, the
-  decoder's figures (`68k decode`, `68k synth`, `DSP synth`, `mpega decode`, or
-  `MHI` and the driver's name) and the DSP visualiser's rate (`DSP 19/s`) sit
-  under the four buttons at the top right, whether or not Show timings is on.
+- **Figures at the top right**: while something plays, the decoder's figures
+  (`68k decode`, `68k synth`, `DSP synth`, `mpega decode`, or `MHI` and the
+  driver's name) and the DSP visualiser's rate (`DSP 19/s`) sit at the top
+  right under the close gadget, whether or not Show timings is on; they may
+  reach over the top of the visualiser. The frame rate opens the status line.
 - **A steadier song clock**: the time no longer jumps or lags when the sound
   driver hands its buffers back in bursts (MHI drivers especially).
 - **AmiWave-style window**: no title bar, an AmigaOS-style close gadget in the
@@ -271,9 +272,9 @@ change. If it still takes too much CPU:
 - **Settings ▸ Show timings** (key `I`) puts the time per frame in the status
   line: `draw` (building the picture), `copy` (getting it to the screen),
   `fft` (the spectrum maths), the frames drawn per second, and how much of the
-  CPU the display takes in all. The frame rate and the decoder's figures are
-  always shown under the four buttons at the top right (on the status line
-  with the classic graphics): `68k decode` and `68k synth` (the share of the
+  CPU the display takes in all. The frame rate always opens the status line,
+  and the decoder's figures are always shown at the top right (on the status
+  line with the classic graphics): `68k decode` and `68k synth` (the share of the
   time the 68k spends on each), `DSP synth` (how busy the DSP3210 decoder keeps
   the DSP), `mpega decode`, or `MHI` and the driver in use.
 - The LED wall and the simple bar styles are the cheapest; Glass tubes and

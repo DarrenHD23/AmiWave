@@ -330,7 +330,22 @@ static void lit_cell(struct RBuf *b, const struct HQState *st, int c, int r)
     for (j = 0; j < cell; j++) memcpy(b->px + (y0 + j) * b->w + x0, cp + j * cell, (size_t)cell * 4);
 }
 
+/* set while only changed cells are drawn: each one then gets the overlay
+   (text over the wall, "Paused") composited on it, since a cell is drawn
+   whole from the background; the gaps between cells keep theirs */
+static int led_compose;
+static void draw_cell2(struct RBuf *b, const struct HQState *st, int c, int r, int s);
+
 static void draw_cell(struct RBuf *b, const struct HQState *st, int c, int r, int s)
+{
+    draw_cell2(b, st, c, r, s);
+    if (led_compose) {
+        int x = st->gx0 + c * st->pitch, y = st->gy0 + r * st->pitch;
+        rg_over_rect(b, &ov, ov_x0, ov_x1, x, y, x + st->cell, y + st->cell);
+    }
+}
+
+static void draw_cell2(struct RBuf *b, const struct HQState *st, int c, int r, int s)
 {
     if (s == 1) { lit_cell(b, st, c, r); return; }
     led(b, st, c, r, NO_LED);
@@ -677,10 +692,13 @@ static void draw_progress(struct RBuf *b, const struct HQState *st)
     }
 }
 
+/* the volume text's size (the figures' is 40% larger) */
+#define VOL_PX(st) ((st)->perf_px * 5 / 7)
+
 /* the volume text's top, below the slider's knob */
 static int vol_text_dy(const struct HQState *st)
 {
-    return st->pb_t * 2 + st->perf_px / 4;
+    return st->pb_t * 2 + VOL_PX(st) / 4;
 }
 
 static void draw_volume(struct RBuf *b, const struct HQState *st)
@@ -712,10 +730,10 @@ static void draw_volume(struct RBuf *b, const struct HQState *st)
     rg_disc(b, xp, y + FX, t * 17 / 10, BLACK, 90);
     rg_disc(b, xp, y, t * 17 / 10, WHITE, 255);
     /* below the slider, centred: the volume when it isn't full */
-    if (st->vol < 64 && st->perf_px > 4) {
+    if (st->vol < 64 && VOL_PX(st) > 4) {
         char v[20];
-        int w, tx, ty, o = st->perf_px / 14 + 1;
-        if (fpx_vol != st->perf_px) { rf_close(f_vol); f_vol = rf_open(&font_book, st->perf_px); fpx_vol = st->perf_px; }
+        int w, tx, ty, o = VOL_PX(st) / 14 + 1;
+        if (fpx_vol != VOL_PX(st)) { rf_close(f_vol); f_vol = rf_open(&font_book, VOL_PX(st)); fpx_vol = VOL_PX(st); }
         if (f_vol) {
             {   /* "volume N%" without sprintf (not in the PPC and ARM builds) */
                 int pc = st->vol * 100 / 64, k = 7;
@@ -815,6 +833,9 @@ static int status_only(const struct HQState *st)
     return 1;
 }
 
+static int perf_box(const struct HQState *st, int *x0, int *y0, int *x1, int *y1);
+static void draw_perf(struct RBuf *b, const struct HQState *st);
+
 static void build_overlay(const struct HQState *st)
 {
     int i, y;
@@ -831,6 +852,16 @@ static void build_overlay(const struct HQState *st)
     if (f_artist) text_shadowed(f_artist, st->text_x, st->artist_y + rf_ascent(f_artist), st->artist, st->artist_maxw,
                                 st->artist_is_error ? RGB(255, 170, 70) : WHITE, st->artist_px);
     if (f_status) status_text(st);
+    /* the decoder figures under the buttons */
+    {
+        int fx0, fy0, fx1, fy1;
+        if (perf_box(st, &fx0, &fy0, &fx1, &fy1)) {
+            ov.cx0 = fx0; ov.cy0 = fy0; ov.cx1 = fx1; ov.cy1 = fy1;
+            draw_perf(&ov, st);
+            ov.cx1 = 0;
+        }
+        perf_key = hash_str(5381, st->perf) * 31 + st->perf_px;
+    }
     /* paused: the word over the middle of the visualiser */
     if (st->paused && f_title && st->vw > 0 && st->vh > 0) {
         const char *p = "Paused";
@@ -993,9 +1024,6 @@ static int tiles_frame(struct HQState *st, uint32_t *px)
     struct RBuf out;
     int w = (st->vw + TILE - 1) / TILE, h = (st->vh + TILE - 1) / TILE, y, ty, tx, n = 0, i;
     uint32_t *t;
-    /* the overlay must not reach into the visualiser */
-    for (y = st->vy < 0 ? 0 : st->vy; y < st->vy + st->vh && y < st->h; y++)
-        if (ov_x1[y] >= 0 && ov_x1[y] >= st->vx && ov_x0[y] < st->vx + st->vw) return 0;
     if (!th_prev || tl_w != w || tl_h != h || tl_x0 != st->vx || tl_y0 != st->vy) {
         free(th_prev); free(th_cur); free(tdirty);
         th_prev = malloc((size_t)w * h * 4);
@@ -1043,6 +1071,19 @@ static int tiles_frame(struct HQState *st, uint32_t *px)
     cv_pass = 2;
     draw_viz(&out, st);
     cv_pass = 0;
+    /* and the overlay (text over the visualiser, "Paused") back on them */
+    for (ty = 0; ty < h; ty++)
+        for (tx = 0; tx < w; tx++) {
+            int ya, xa, xb, k;
+            if (!tdirty[ty * w + tx]) continue;
+            k = tx;
+            while (k + 1 < w && tdirty[ty * w + k + 1]) k++;
+            xa = st->vx + tx * TILE; xb = st->vx + (k + 1) * TILE;
+            ya = st->vy + ty * TILE;
+            if (xb > tl_x1) xb = tl_x1;
+            rg_over_rect(&out, &ov, ov_x0, ov_x1, xa, ya, xb, ya + TILE < tl_y1 ? ya + TILE : tl_y1);
+            tx = k;
+        }
 
     /* send the changed tiles: runs per tile row, merged with the row above
        when they line up */
@@ -1119,9 +1160,10 @@ static int perf_box(const struct HQState *st, int *x0, int *y0, int *x1, int *y1
     if (*x0 < 0) *x0 = 0;
     if (*y0 < 0) *y0 = 0;
     if (*x1 > st->w) *x1 = st->w;
-    {   /* down to whatever is drawn below: the LED wall's top row, the
-           visualiser area, or with it off the seek bar */
-        int lim = st->vis_off ? st->pb_y - st->pb_t * 3 : st->mode < 3 ? st->gy0 : st->vy;
+    {   /* it may reach down over the visualiser (its right end is rarely
+           that high), but not past it to the seek bar */
+        int lim = st->vy + st->vh;
+        if (lim > st->pb_y - st->pb_t * 3) lim = st->pb_y - st->pb_t * 3;
         if (*y1 > lim - 1) *y1 = lim - 1;
     }
     return *x1 > *x0 && *y1 > *y0;
@@ -1163,6 +1205,56 @@ static int ov_on_wall(const struct HQState *st)
     return 0;
 }
 
+/* the figures changed: redraw them into the overlay and put the area under
+   them back: the background with the overlay here, and the LED cells or
+   visualiser tiles under the box marked so this frame draws them again */
+static void perf_update(const struct HQState *st, uint32_t *px, void *rect)
+{
+    struct { int x, y, w, h; } *pr = rect;
+    unsigned long pk = hash_str(5381, st->perf) * 31 + st->perf_px;
+    int x0, y0, x1, y1, y, x;
+    if (pk == perf_key) return;
+    perf_key = pk;
+    if (!perf_box(st, &x0, &y0, &x1, &y1)) return;
+    for (y = y0; y < y1; y++) memset(ov.px + y * ov.w + x0, 0, (size_t)(x1 - x0) * 4);
+    ov.cx0 = x0; ov.cy0 = y0; ov.cx1 = x1; ov.cy1 = y1;
+    draw_perf(&ov, st);
+    ov.cx1 = 0;
+    for (y = y0; y < y1; y++) {
+        const uint32_t *p = ov.px + y * ov.w;
+        int a = 0, b = ov.w - 1;
+        while (a < ov.w && !(p[a] >> 24)) a++;
+        while (b > a && !(p[b] >> 24)) b--;
+        ov_x0[y] = a;
+        ov_x1[y] = a < ov.w ? b : -1;
+    }
+    for (y = y0; y < y1; y++) memcpy(px + y * st->w + x0, bg.px + y * st->w + x0, (size_t)(x1 - x0) * 4);
+    {
+        struct RBuf out;
+        memset(&out, 0, sizeof(out));
+        out.px = px; out.w = st->w; out.h = st->h;
+        rg_over_rect(&out, &ov, ov_x0, ov_x1, x0, y0, x1, y1);
+    }
+    /* LED cells under the box: drawn again */
+    if (cstate && cs_valid && st->mode < 3)
+        for (x = 0; x < st->cols; x++)
+            for (y = 0; y < st->rows; y++) {
+                int cx = st->gx0 + x * st->pitch, cy = st->gy0 + y * st->pitch;
+                if (cx < x1 && cx + st->cell > x0 && cy < y1 && cy + st->cell > y0)
+                    cstate[x * st->rows + y] = 255;
+            }
+    /* visualiser tiles under it: likewise */
+    if (th_prev && tl_valid && st->mode >= 3) {
+        int tx, ty;
+        for (ty = 0; ty < tl_h; ty++)
+            for (tx = 0; tx < tl_w; tx++) {
+                int ax = tl_x0 + tx * TILE, ay = tl_y0 + ty * TILE;
+                if (ax < x1 && ax + TILE > x0 && ay < y1 && ay + TILE > y0) th_prev[ty * tl_w + tx] = 0;
+            }
+    }
+    pr->x = x0; pr->y = y0; pr->w = x1 - x0; pr->h = y1 - y0;
+}
+
 int hq_render(struct HQState *st, uint32_t *px)
 {
     struct RBuf out;
@@ -1170,6 +1262,7 @@ int hq_render(struct HQState *st, uint32_t *px)
     memset(&out, 0, sizeof(out));
     out.px = px; out.w = st->w; out.h = st->h;      /* the status band below draws into it on every path */
     int bl = st->borderless, full = st->force_full, band = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0, y;
+    struct { int x, y, w, h; } prect = { 0, 0, 0, 0 };
     unsigned long skey;
 
     if (!alloc_buf(&bg, st->w, st->h) || !alloc_buf(&ov, st->w, st->h)) { hq_free(); return 0; }
@@ -1216,15 +1309,21 @@ int hq_render(struct HQState *st, uint32_t *px)
     st->nrects = 0;
     if (st->vis_off || st->mode >= 3) cs_valid = 0;
 
-    /* the LED wall on its own: only the cells that changed, when nothing of
-       the overlay lies on the wall (else it would be blended in twice) */
+    /* the decoder figures changed: into the overlay, and the area under them
+       redrawn (cells and tiles there too) */
+    if (!full) perf_update(st, px, &prect);
+
+    /* the LED wall on its own: only the cells that changed (each with the
+       overlay put back on it) */
     if (!full && !st->vis_off && st->mode < 3 && cellmask && cs_valid) {
-        int gy1 = st->gy0 + st->rows * st->pitch, clear = 1;
-        for (y = st->gy0 < 0 ? 0 : st->gy0; y < gy1 && y < st->h; y++)
-            if (ov_x1[y] >= 0 && ov_x1[y] >= st->gx0 && ov_x0[y] < st->gx0 + st->cols * st->pitch) { clear = 0; break; }
-        if (clear) {
+        int gy1 = st->gy0 + st->rows * st->pitch;
+        {
+            int ok;
             out.px = px; out.w = st->w; out.h = st->h;
-            if (draw_leds(&out, st, 1)) {
+            led_compose = 1;
+            ok = draw_leds(&out, st, 1);
+            led_compose = 0;
+            if (ok) {
                 st->dirty_x = st->dirty_y = st->dirty_w = st->dirty_h = 0;
                 goto status_band;
             }
@@ -1270,23 +1369,10 @@ int hq_render(struct HQState *st, uint32_t *px)
         if (st->mode >= 3 && st->viz) draw_viz(&out, st);
         else draw_leds(&out, st, 0);
     }
-    if (full) {
-        int px0, py0, px1, py1;
-        draw_progress(&out, st); draw_volume(&out, st);
-        /* the figures only where nothing else is drawn this frame */
-        if (perf_box(st, &px0, &py0, &px1, &py1)) {
-            out.cx0 = px0; out.cy0 = py0; out.cx1 = px1; out.cy1 = py1;
-            draw_perf(&out, st);
-            out.cx1 = 0;
-        }
-        perf_key = hash_str(5381, st->perf) * 31 + st->perf_px;
-    }
+    if (full) { draw_progress(&out, st); draw_volume(&out, st); }
     rg_over_rect(&out, &ov, ov_x0, ov_x1, x0, y0, x1, y1);
     st->dirty_x = x0; st->dirty_y = y0; st->dirty_w = x1 - x0; st->dirty_h = y1 - y0;
     st->nrects = 0;
-    /* the figures may reach into the area just restored (above the LED
-       wall): draw them again below */
-    if (!full) perf_key = 0;
 
 status_band:
     if (band && !full) {
@@ -1314,8 +1400,8 @@ status_band:
             if (st->vol_y - vr - 2 < by0) by0 = st->vol_y - vr - 2;
             if (st->vol_y + vr + 3 > by1) by1 = st->vol_y + vr + 3;
             /* and the text under it */
-            if (st->vol_y + vol_text_dy(st) + st->perf_px * 13 / 10 + 2 > by1)
-                by1 = st->vol_y + vol_text_dy(st) + st->perf_px * 13 / 10 + 2;
+            if (st->vol_y + vol_text_dy(st) + VOL_PX(st) * 13 / 10 + 2 > by1)
+                by1 = st->vol_y + vol_text_dy(st) + VOL_PX(st) * 13 / 10 + 2;
         }
         if (bx0 < 0) bx0 = 0;
         if (by0 < 0) by0 = 0;
@@ -1334,28 +1420,18 @@ status_band:
             st->dirty2_x = bx0; st->dirty2_y = by0; st->dirty2_w = bx1 - bx0; st->dirty2_h = by1 - by0;
         }
     }
-    /* the decoder figures, in a box of their own (sent as one more rect) */
-    if (!full) {
-        unsigned long pk = hash_str(5381, st->perf) * 31 + st->perf_px;
-        int px0, py0, px1, py1;
-        if (pk != perf_key && perf_box(st, &px0, &py0, &px1, &py1)) {
-            for (y = py0; y < py1; y++)
-                memcpy(px + y * st->w + px0, bg.px + y * st->w + px0, (size_t)(px1 - px0) * 4);
-            out.cx0 = px0; out.cy0 = py0; out.cx1 = px1; out.cy1 = py1;
-            draw_perf(&out, st);
-            out.cx1 = 0;
-            rg_over_rect(&out, &ov, ov_x0, ov_x1, px0, py0, px1, py1);
-            if (st->nrects < HQ_MAX_RECTS) st->nrects++;
-            else if (st->nrects == HQ_MAX_RECTS) {      /* full: send a bigger last one */
-                int k = HQ_MAX_RECTS - 1, ux0 = st->rects[k].x, uy0 = st->rects[k].y;
-                int ux1 = ux0 + st->rects[k].w, uy1 = uy0 + st->rects[k].h;
-                px0 = px0 < ux0 ? px0 : ux0; py0 = py0 < uy0 ? py0 : uy0;
-                px1 = px1 > ux1 ? px1 : ux1; py1 = py1 > uy1 ? py1 : uy1;
-            }
-            st->rects[st->nrects - 1].x = px0; st->rects[st->nrects - 1].y = py0;
-            st->rects[st->nrects - 1].w = px1 - px0; st->rects[st->nrects - 1].h = py1 - py0;
+    /* the figures' box, when they changed this frame */
+    if (prect.w > 0) {
+        if (st->nrects < HQ_MAX_RECTS) st->nrects++;
+        else {                                  /* full: send a bigger last one */
+            int k = HQ_MAX_RECTS - 1, ux0 = st->rects[k].x, uy0 = st->rects[k].y;
+            int ux1 = ux0 + st->rects[k].w, uy1 = uy0 + st->rects[k].h;
+            int px1 = prect.x + prect.w, py1 = prect.y + prect.h;
+            prect.x = prect.x < ux0 ? prect.x : ux0; prect.y = prect.y < uy0 ? prect.y : uy0;
+            prect.w = (px1 > ux1 ? px1 : ux1) - prect.x; prect.h = (py1 > uy1 ? py1 : uy1) - prect.y;
         }
-        perf_key = pk;
+        st->rects[st->nrects - 1].x = prect.x; st->rects[st->nrects - 1].y = prect.y;
+        st->rects[st->nrects - 1].w = prect.w; st->rects[st->nrects - 1].h = prect.h;
     }
     return 1;
 }

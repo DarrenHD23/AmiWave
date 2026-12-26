@@ -61,12 +61,12 @@ History
       visualisers: every style draws with less work, the LED wall caches its
       cells and peak caps, and only what changes below the visualiser is
       redrawn. On RTG screens the volume shows under its slider, "Paused" over
-      the visualiser, and the frame rate and decoder figures (MHI with the
-      driver's name) under the buttons at the top right. A steadier song
-      clock. The AmiWave-style window has no title bar and an AmigaOS-style
-      close gadget. AmigaOS 4: the window now updates with compositing on.
-      Fixes for memory damage (recoverable alerts) when switching decoders or
-      resizing the window. MemSpeed tool.
+      the visualiser, the decoder figures (MHI with the driver's name) at the
+      top right and the frame rate on the status line. A steadier song clock.
+      The AmiWave-style window has no title bar and an AmigaOS-style close
+      gadget. AmigaOS 4: the window now updates with compositing on. Fixes for
+      memory damage (recoverable alerts) when switching decoders or resizing
+      the window. MemSpeed tool.
 1.01  Colour icons (PNG on AmigaOS 4, MorphOS and AROS, GlowIcons on
       OS 3.x); https:// on MorphOS 3.20; faster drawing on Picasso96
       screens; MHI driver and radio window fixes; version strings in

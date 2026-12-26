@@ -411,6 +411,8 @@ void rg_over_rect(struct RBuf *dst, const struct RBuf *src, const short *row_x0,
                   int rx0, int ry0, int rx1, int ry1)
 {
     int x, y;
+    if (rx0 < 0) rx0 = 0;
+    if (ry0 < 0) ry0 = 0;
     for (y = ry0; y < ry1 && y < dst->h && y < src->h; y++) {
         int xa = row_x0 ? row_x0[y] : 0, xb = row_x1 ? row_x1[y] : src->w - 1;
         const uint32_t *s = src->px + y * src->w;

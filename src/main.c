@@ -1046,14 +1046,16 @@ static void build_texts(const char **title, const char **artist, char *status, i
     if (disp_state == PS_PLAYING || disp_state == PS_PAUSED) {
         char t[16];
         format_time(t, disp_elapsed);
-        if (disp_stream) sprintf(status, "LIVE  %s", t);
+        /* the frame rate first, then the song's time */
+        sprintf(status, "%lu fps   ", (unsigned long)t_fps);
+        if (disp_stream) sprintf(status + strlen(status), "LIVE  %s", t);
         else if (disp_duration) {
             char d[16];
             ULONG el = (seeking || seek_show > 0) ? disp_duration * seek_pm / 1000 : disp_elapsed;
             format_time(t, el);
             format_time(d, disp_duration);
-            sprintf(status, "%s / %s", t, d);
-        } else strcpy(status, t);
+            sprintf(status + strlen(status), "%s / %s", t, d);
+        } else strcat(status, t);
         if (app.timings) {
             char a[12], b[12], c[12];
             fmt_ms(a, t_draw_us); fmt_ms(b, t_copy_us); fmt_ms(c, t_fft_us);
@@ -1088,7 +1090,6 @@ static void build_texts(const char **title, const char **artist, char *status, i
     }
     /* the figures under the buttons, whatever Show timings says */
     if (disp_state == PS_PLAYING || disp_state == PS_PAUSED) {
-        sprintf(perf_top, "%lu fps", (unsigned long)t_fps);
         {
             char q[40];
             if (strcmp(disp_decoder, AW_CPU) == 0 && app.ps.synth_pct + app.ps.dec_pct) {
@@ -1727,8 +1728,11 @@ static void render_hq(int ahead)
     st.title = title; st.artist = artist; st.status = status;
     st.perf = perf;
     /* under the four buttons, right-aligned with them, above the visualiser */
-    st.perf_px = lay.h * 40 / 1000;
-    st.perf_x = lay.btn[B_LIST].cx + lay.btn[B_LIST].r;
+    st.perf_px = lay.h * 56 / 1000;      /* it may reach down over the visualiser */
+    /* right-aligned with the window's right side: under the close gadget's
+       box, or the visualiser's right edge in a standard window */
+    st.perf_x = app.winstyle == WS_BORDERLESS ? lay.btn[B_CLOSE].cx + lay.btn[B_CLOSE].r * 62 / 100
+                                              : lay.vx + lay.vw;
     st.perf_y = lay.btn[B_LIST].cy + lay.btn[B_LIST].r + lay.h * 5 / 1000;
     st.perf_maxw = st.perf_x - (lay.btn[B_STAR].cx - lay.btn[B_STAR].r) + lay.h * 4 / 100;
     st.artist_is_error = disp_state == PS_ERROR;
