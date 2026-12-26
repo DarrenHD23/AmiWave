@@ -191,9 +191,9 @@ int skin_bmp(struct SkinImg *im, const unsigned char *d, long len)
 
 static uint32_t rgb3(int r, int g, int b)
 {
-    if (r < 0) r = 0; if (r > 255) r = 255;
-    if (g < 0) g = 0; if (g > 255) g = 255;
-    if (b < 0) b = 0; if (b > 255) b = 255;
+    r = r < 0 ? 0 : r > 255 ? 255 : r;
+    g = g < 0 ? 0 : g > 255 ? 255 : g;
+    b = b < 0 ? 0 : b > 255 ? 255 : b;
     return 0xff000000UL | ((uint32_t)r << 16) | ((uint32_t)g << 8) | (uint32_t)b;
 }
 

@@ -3944,7 +3944,8 @@ int main(int argc, char **argv)
                 if (decoder_note > 0) decoder_note--;
                 /* 12 fps: draw every other tick; no visualiser: twice a second */
                 if (app.ui_hold > 0) app.ui_hold--;     /* a list scrolls in another window */
-                else if ((app.visoff || idle_ticks >= 75) ? (tick_count % 12) == 0 || seeking
+                else if ((app.visoff || idle_ticks >= 75) ? (tick_count % 12) == 0 || seeking ||
+                                                            (skin_mode && (tick_count & 1) == 0)   /* the title scrolls */
                                : !app.slowfps || (tick_count & 1) == 0 || seeking)
                     render_frame(1);
                 start_timer();
