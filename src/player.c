@@ -720,11 +720,15 @@ out:
 /* the buffer size used: 16 KB, or ENV:AmiWave/MHIBuf in KB (4 .. 64), to
    try what suits a driver */
 static LONG MHI_BUFSZ = 16384;
-static void mhi_bufsize(void)
+static void mhi_bufsize(const char *driver)
 {
     char v[16];
     LONG kb = 0;
+    const char *d;
     MHI_BUFSZ = 16384;
+    /* mhiz3660 clicks now and then with 16 KB buffers, not with 32 KB */
+    for (d = driver; d && *d; d++)
+        if ((d[0] | 32) == 'z' && d[1] == '3' && d[2] == '6' && d[3] == '6' && d[4] == '0') { MHI_BUFSZ = 32768; break; }
     if (GetVar((STRPTR)"AmiWave/MHIBuf", (STRPTR)v, sizeof(v), 0) > 0) {
         const char *p = v;
         while (*p >= '0' && *p <= '9') kb = kb * 10 + (*p++ - '0');
@@ -917,6 +921,8 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     int last_eq = -1, eq10 = 0, eq3 = 0, has_pre = 0, mdev = 0, was_empty = 0;
     ULONG t_q1 = 0, t_spec = 0;         /* 1/50 s: the first MHIQueueBuffer, the spectra */
     ULONG spec_acc = 0, spec_win = pl_eclock();   /* E-clock: the 68k's time in the spectra */
+    struct { int i; LONG off; } spq[MHI_NBUF];    /* buffers whose spectra are still to read, oldest first */
+    int spq_n = 0;
     ULONG tail = 0;                     /* polls since the last buffer went to the driver */
     unsigned long long done = 0;        /* audio bytes played (returned by the driver) */
     unsigned long long qbytes = 0;      /* audio bytes given to the driver */
@@ -941,7 +947,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     ps->dec_pct = ps->synth_pct = 0;
     ps->mhi_dry = 0;
     mhi_carry_n = 0;
-    mhi_bufsize();
+    mhi_bufsize(ps->mhi_driver);
     if (pl->mhi_keep) {
         fresh = 0;
         /* mhimdev's decoder from the last track: ready at once */
@@ -1081,6 +1087,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             if (c == PC_SEEK) {
                 if (pl->src.seekable && src_seek(&pl->src, pl->seek_pm) == 0) {
                     mhi_carry_n = 0;
+                    spq_n = 0;
                     mhi_stop(b, h);                   /* the driver forgets every buffer */
                     mhi_drain(b, h);                  /* buffers from before the stop */
                     for (i = 0; i < MHI_NBUF; i++) seq[i] = 0;
@@ -1101,6 +1108,35 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 break;
             }
         }
+
+        /* the spectra of the queued buffers, a slice each time round (and
+           all of a buffer before it is filled again) */
+        #define SPEC_FEED(limit, upto) do { \
+            LONG left_ = (limit); \
+            ULONG e0_ = pl_eclock(), e1_; \
+            while (spq_n > 0 && (left_ > 0 || (upto) >= 0)) { \
+                int bi_ = spq[0].i; \
+                LONG k_ = sizes[bi_] - spq[0].off; \
+                if ((upto) < 0 && k_ > left_) k_ = left_; \
+                if (k_ > 0) mp3spec_feed(spec, bufs[bi_] + spq[0].off, k_); \
+                spq[0].off += k_; left_ -= k_; \
+                if (spq[0].off >= sizes[bi_]) { \
+                    int q_; \
+                    for (q_ = 1; q_ < spq_n; q_++) spq[q_ - 1] = spq[q_]; \
+                    spq_n--; \
+                    if (bi_ == (upto)) break; \
+                } \
+            } \
+            e1_ = pl_eclock(); \
+            spec_acc += e1_ - e0_; \
+            if (e1_ - spec_win > 2 * pl_eclock_hz) { \
+                ps->dec_pct = (UBYTE)((unsigned long long)spec_acc * 100 / (e1_ - spec_win)); \
+                ps->synth_pct = 0; \
+                spec_acc = 0; \
+                spec_win = e1_; \
+            } \
+        } while (0)
+        if (spec && spq_n) SPEC_FEED(6144, -1);
 
         /* buffers the driver has finished with: that one and all before it */
         {
@@ -1127,6 +1163,10 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         for (i = 0; i < MHI_NBUF && !eof; i++) {
             LONG n;
             if (seq[i]) continue;
+            if (spec) {
+                int q;
+                for (q = 0; q < spq_n; q++) if (spq[q].i == i) { SPEC_FEED(0, i); break; }
+            }
             n = mhi_fill(pl, bufs[i]);
             if (n == SRC_INTR) break;
             if (n == SRC_ERR) {
@@ -1146,7 +1186,12 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 }
             }
             sizes[i] = n;
-            {
+            if (started && spec) {
+                /* playing: the spectra of this buffer are read a slice at a
+                   time below (all at once made the 68k jump every buffer) */
+                spq[spq_n].i = i; spq[spq_n].off = 0;
+                spq_n++;
+            } else {
                 ULONG t = ticks50(), e0 = pl_eclock(), e1;
                 if (spec) mp3spec_feed(spec, bufs[i], n);
                 if (!started) t_spec += ticks50() - t;
@@ -1258,6 +1303,23 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                     }
                 }
             }
+            if (!mdev && started) {
+                /* the driver gives a buffer back when it has finished with
+                   it, so `done` moves in steps of a whole buffer (64 KB is
+                   seconds of music). Between them run a clock at real time,
+                   never behind what the driver has finished, nor more than
+                   a buffer ahead of it */
+                ULONG lo = ms - base_ms, hi, run = (ticks50() - play_t0) * 20;
+                if (pl->src.seekable && pl->src.mi.bytes)
+                    hi = lo + (ULONG)((unsigned long long)MHI_BUFSZ * pl->src.mi.duration_ms / pl->src.mi.bytes);
+                else
+                    hi = lo + (ULONG)(ps->bitrate ? (ULONG)MHI_BUFSZ * 8 / ps->bitrate : 0);
+                if (run < lo || run > hi) {
+                    run = run < lo ? lo : hi;
+                    play_t0 = ticks50() - run / 20;
+                }
+                ms = base_ms + run;
+            }
             if (ms / 1000 != ps->elapsed) {
                 ObtainSemaphore(&ps->lock);
                 ps->elapsed = ms / 1000;
@@ -1299,7 +1361,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
            has taken `done` bytes; about LAG of them are still in its own
            buffer. Between those steps, run a clock at the stream's rate. */
         if (spec && started) {
-            #define LAG 16384UL
+            #define LAG ((ULONG)MHI_BUFSZ)
             struct DateStamp ds;
             ULONG now, rate, est, lo, hi;
             DateStamp(&ds);
