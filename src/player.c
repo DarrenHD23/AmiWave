@@ -92,6 +92,8 @@ struct Player {
     int                  retries;    /* radio: reconnections in a row */
     int                  reconnect;  /* this play() is a reconnection */
     ULONG                afr;        /* frames per buffer: FRAMES_FILE, or FRAMES_NET for radio */
+    ULONG                play_t0;    /* E-clock when the buffer now playing began */
+    ULONG                play_len;   /* its length, in frames (0: none) */
     ULONG                fill;
     ULONG                dsp_ahead;  /* frames the DSP has queued, past fill */
     BOOL                 dsp_direct; /* the DSP writes into buf[] itself */
@@ -356,10 +358,32 @@ static void ahi_send(struct Player *pl)
     if (pl->dsp_direct) CacheClearE(pl->buf[pl->cur], AUDIO_BYTES, CACRF_ClearD);
 #endif
     /* the visualiser shows the one playing now: the oldest still queued */
+    pl->play_len = 0;
     for (k = 1; k <= pl->nb; k++) {
         int i = (pl->cur + k) % pl->nb;
-        if (pl->pending[i]) { publish_vis(pl, i); break; }
+        if (pl->pending[i]) {
+            publish_vis(pl, i);
+            pl->play_t0 = pl_eclock();
+            pl->play_len = pl->frames_in[i];
+            break;
+        }
     }
+}
+
+/* Decoding a whole buffer in one go keeps the 68k from the window for that
+   long (a third of a second's music on radio): the visualiser froze for a
+   moment now and then. So when the buffer being filled is well ahead of the
+   one playing - on course to be full by 60% of the way through it - the
+   player rests a tick and lets the window draw. */
+static void ahi_pace(struct Player *pl)
+{
+    ULONG rate = pl->ps->samplerate, el, period, target;
+    if (!pl->play_len || !rate || pl->fill == 0) return;
+    period = (ULONG)((unsigned long long)pl->play_len * pl_eclock_hz / rate);
+    el = pl_eclock() - pl->play_t0;
+    if (!period || el >= period) return;
+    target = (ULONG)((unsigned long long)pl->afr * el * 10 / (period * 6));
+    if (pl->fill > target + 1152) Delay(1);
 }
 
 static void ahi_stop(struct Player *pl)
@@ -375,6 +399,7 @@ static void ahi_stop(struct Player *pl)
     }
     pl->fill = 0;
     pl->cur = 0;
+    pl->play_len = 0;
 #if !defined(AW_NO_DSP) && defined(__mc68000__)
     if (pl->dsp_direct)
         for (i = 0; i < NBUF_MAX; i++) CacheClearE(pl->buf[i], AUDIO_BYTES, CACRF_ClearD);
@@ -2262,6 +2287,7 @@ static int play(struct Player *pl)
            comes in a steady trickle rather than in bursts that keep the
            network card (and its driver) busy all at once */
         if (pl->src.is_net && (++net_tick & 3) == 0) src_pump(&pl->src);
+        ahi_pace(pl);
 
         if (!started || fp->header.samplerate != pl->rate) {
             if (df) while (dsp_output(pl, 1)) ;     /* what's queued is at the old rate */
