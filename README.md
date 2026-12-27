@@ -20,6 +20,38 @@ are greyed out. Emu68 runs all Amiga programs as translated 68k code; there is
 no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
 68k code chosen to translate well.
 
+## What's new in 1.3
+
+- **AmigaOS 4 starts again.** The OS4 program was built stripped of a table
+  its loader needs, so it ended silently before its first line. It now
+  starts from Workbench and the Shell, with GlowIcons and enough stack.
+- **Sonnet and other PCI PowerPC cards (SonnetLibrary)**: the PowerPC decoder
+  works there. It decodes into the card's own memory and keeps the caches in
+  step, and the 68k copies the sound to AHI. The 68k draws the window on
+  these cards: reading a picture back over PCI costs more than drawing it.
+  CyberStorm PPC and Blizzard PPC (WarpOS) still draw on the PowerPC.
+- **`PPC decode n.n%`** under the buttons is the PowerPC's real busy share,
+  timed with the PowerPC's own clock (classic build), or the share of the
+  CPU spent decoding natively on AmigaOS 4 and MorphOS.
+- **MHI**: no more clicks with `mhiz3660` (32 KB buffers that end on MP3
+  frame boundaries), a steady song clock, and smoother 68k load (the
+  visualiser's spectrum is read a slice at a time, and not at all while the
+  visualiser is off). Under the buttons: `68k spectrum %` and, if the
+  driver ever runs out of music, `MHI ran dry n`. The buffer size can be set
+  with `ENV:AmiWave/MHIBuf`.
+- **Equaliser**: the level is turned down by the largest boost, so the curve
+  can't clip, and MHI and the 68k decoders now play equally loud with it.
+- **AHI is let go** 3 seconds after playing stops, and during a pause of more
+  than 2 seconds, so the sound card's driver (and its task) goes quiet too.
+- **Skins show all 18 AmiWave visualiser styles** in the skin's display, in
+  the skin's colours.
+- **Look**: a smaller seek-bar knob that clears the buttons, slightly smaller
+  title and artist text, and the timings on one line.
+- **If AmiWave can't start**, it says why, in the Shell or in a requester.
+  For a trace of the start, `setenv AmiWave/Debug 1` before running it.
+- The LHA archives no longer hold directory entries (Amiga LhA made an empty
+  file called AmiWave from them).
+
 ## What's new in 1.2
 
 - **Winamp 2.x skins** (Settings ▸ Winamp skin, RTG screens): the main window
@@ -317,7 +349,10 @@ change. If it still takes too much CPU:
   24 or 32-bit, either byte order) and writes them into the visible parts of
   the window, instead of going through WritePixelArray. Turn it off if
   anything looks wrong on your graphics card; formats it doesn't know go the
-  old way by themselves.
+  old way by themselves. Also turn it off if the **mouse pointer flickers**
+  while the visualiser runs: cards whose driver draws the pointer in
+  software (the Voodoo 3, for one) hide it each time a program writes to
+  the screen. AmiWave remembers the setting.
 - **MHI and the DSP**: while an MHI driver decodes, the DSP3210 visualiser lets
   go of the DSP, so a DSP-based driver such as dsp3210mpeg's `mhimdev.library`
   can use it. mhimdev also needs to be told which device to use:

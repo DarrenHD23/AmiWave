@@ -140,6 +140,15 @@ GPL-2.0-or-later (it includes libmad). Source and the full manual:
 
 History
 -------
+1.3   AmigaOS 4 starts again (the program was built without a table its
+      loader needs). The PowerPC decoder works with SonnetLibrary (Sonnet
+      PCI cards); the 68k draws there. "PPC decode n.n%" shows the
+      PowerPC's real share, also on AmigaOS 4 and MorphOS. MHI: no clicks
+      with mhiz3660, a steady clock, smoother 68k load, MHIBuf setting. The
+      equaliser can't clip, and MHI plays as loud as the 68k with it. AHI
+      is let go when stopped or paused. All 18 visualiser styles in skins.
+      Smaller seek knob and title text. Says why when it can't start.
+      Archives without directory entries.
 1.2   Winamp 2.x skins (.wsz) for the main window, with the equaliser and
       the playlist, at 1x, 1.5x or 2x, and a status line with the decoder's
       figures; six skins of AmiWave's own (Modern, Graphite, Classic Amiga,
