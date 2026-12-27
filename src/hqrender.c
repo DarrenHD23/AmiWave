@@ -686,9 +686,10 @@ static void draw_progress(struct RBuf *b, const struct HQState *st)
             if (e > a) rg_rrect(b, a, y - t / 2, e + (k < n - 1 ? FX : 0), y + t / 2, k == 0 || k == n - 1 ? t / 2 : 0,
                                 mixc(st->grad[4], st->grad[0], k, n - 1), 255);
         }
-        rg_disc(b, xp, y + FX, t * 19 / 10, BLACK, 90);
-        rg_disc(b, xp, y, t * 19 / 10, WHITE, 255);
-        rg_disc(b, xp, y, t * 9 / 10, mixc(st->grad[2], st->grad[2], 0, 1), 255);
+        /* a little smaller than the volume knob: it sits just above the buttons */
+        rg_disc(b, xp, y + FX, t * 15 / 10, BLACK, 90);
+        rg_disc(b, xp, y, t * 15 / 10, WHITE, 255);
+        rg_disc(b, xp, y, t * 7 / 10, mixc(st->grad[2], st->grad[2], 0, 1), 255);
     }
 }
 
