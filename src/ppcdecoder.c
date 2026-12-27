@@ -283,6 +283,11 @@ struct PPCGfx {
     ULONG gheap_size;
     struct AWPPCArgs pa;            /* lives as long as an async frame */
     BOOL busy;
+    /* SonnetLibrary: the PowerPC draws into its own memory (pic) and the
+       68k copies what changed into the window's picture (px) */
+    BOOL sonnet;
+    ULONG *pic, *px;
+    ULONG pic_bytes;
 };
 
 static void gfx_wait(struct PPCGfx *g)
@@ -300,6 +305,7 @@ void ppcgfx_close(struct PPCGfx *g)
         gfx_wait(g);
         if (g->st) FreeVec32(g->d.base, g->st);
         if (g->gheap) FreeVec32(g->d.base, g->gheap);
+        if (g->pic) FreeVec32(g->d.base, g->pic);
         if (g->d.stack) FreeVec32(g->d.base, g->d.stack);
         if (g->d.job) FreeVec32(g->d.base, g->d.job);
         if (g->d.module) FreeVec32(g->d.base, g->d.module);
@@ -320,15 +326,9 @@ struct PPCGfx *ppcgfx_open(ULONG max_pixels, char *err)
         return NULL;
     }
     /* SonnetLibrary (powerpc.library 17, for PCI cards like the Sonnet):
-       its PowerPC reaches Amiga memory only through a slow emulation and
-       the picture came out garbled, so the 68k draws there */
-    if (g->d.base->lib_Version >= 17) {
-        aw_strlcpy(err, "SonnetLibrary - the 68k draws", 128);
-        CloseLibrary(g->d.base);
-        g->d.base = NULL;
-        FreeVec(g);
-        return NULL;
-    }
+       its PowerPC reaches Amiga memory only through a slow emulation, so it
+       draws into a picture in its own memory and the 68k copies from it */
+    g->sonnet = g->d.base->lib_Version >= 17;
     if (!load_module(&g->d, err)) { ppcgfx_close(g); return NULL; }
     /* background and overlay buffers, plus room for fonts and the rest */
     g->gheap_size = max_pixels * 8 + 3 * 1024 * 1024;
@@ -336,7 +336,11 @@ struct PPCGfx *ppcgfx_open(ULONG max_pixels, char *err)
     g->d.stack = AllocVec32(g->d.base, PPC_STACK, MEMF_PUBLIC);
     g->st = AllocVec32(g->d.base, sizeof(struct GfxCopy), MEMF_PUBLIC | MEMF_CLEAR);
     g->gheap = AllocVec32(g->d.base, g->gheap_size, MEMF_PUBLIC);
-    if (!g->d.job || !g->d.stack || !g->st || !g->gheap) {
+    if (g->sonnet) {
+        g->pic_bytes = max_pixels * 4;
+        g->pic = AllocVec32(g->d.base, g->pic_bytes, MEMF_PUBLIC | MEMF_CLEAR);
+    }
+    if (!g->d.job || !g->d.stack || !g->st || !g->gheap || (g->sonnet && !g->pic)) {
         aw_strlcpy(err, "Not enough memory to draw on the PPC", 128);
         ppcgfx_close(g);
         return NULL;
@@ -391,7 +395,9 @@ BOOL ppcgfx_start(struct PPCGfx *g, const struct HQState *st, ULONG *px)
     j->cmd = AWPPC_CMD_GFX_RENDER;
     j->in = (ULONG)&c->st;
     j->in_len = sizeof(*c);          /* for the PPC to drop from its cache */
-    j->out = (ULONG)px;
+    j->out = (ULONG)(g->sonnet ? g->pic : px);
+    j->out_max = g->sonnet;          /* 1: flush the changed parts of out */
+    g->px = px;
     j->status = AWPPC_ERR_CMD;
     memset(&g->pa, 0, sizeof(g->pa));
     g->pa.PP_Code = (APTR)g->d.entry;
@@ -416,7 +422,26 @@ BOOL ppcgfx_finish(struct PPCGfx *g, struct HQState *st)
     st->dirty2_w = s->dirty2_w; st->dirty2_h = s->dirty2_h;
     st->nrects = s->nrects > HQ_MAX_RECTS ? HQ_MAX_RECTS : s->nrects;
     if (st->nrects > 0) CopyMem(s->rects, st->rects, st->nrects * sizeof(s->rects[0]));
-    return g->d.job->status == AWPPC_OK;
+    if (g->d.job->status != AWPPC_OK) return FALSE;
+    if (g->sonnet) {
+        /* bring what changed from the card's memory into the window's picture */
+        int i, n = 0;
+        short r[HQ_MAX_RECTS + 2][4];
+        if (s->dirty_w > 0 && s->dirty_h > 0) { r[n][0] = s->dirty_x; r[n][1] = s->dirty_y; r[n][2] = s->dirty_w; r[n][3] = s->dirty_h; n++; }
+        if (s->dirty2_w > 0 && s->dirty2_h > 0) { r[n][0] = s->dirty2_x; r[n][1] = s->dirty2_y; r[n][2] = s->dirty2_w; r[n][3] = s->dirty2_h; n++; }
+        for (i = 0; i < st->nrects; i++) { r[n][0] = s->rects[i].x; r[n][1] = s->rects[i].y; r[n][2] = s->rects[i].w; r[n][3] = s->rects[i].h; n++; }
+        for (i = 0; i < n; i++) {
+            int x = r[i][0], y = r[i][1], w = r[i][2], h = r[i][3], yy;
+            if (x < 0) { w += x; x = 0; }
+            if (y < 0) { h += y; y = 0; }
+            if (x + w > s->w) w = s->w - x;
+            if (y + h > s->h) h = s->h - y;
+            if (w <= 0 || h <= 0 || (ULONG)(y + h) * s->w * 4 > g->pic_bytes) continue;
+            for (yy = y; yy < y + h; yy++)
+                CopyMem(g->pic + yy * s->w + x, g->px + yy * s->w + x, (ULONG)w * 4);
+        }
+    }
+    return TRUE;
 }
 
 BOOL ppcgfx_render(struct PPCGfx *g, struct HQState *st, ULONG *px)

@@ -112,8 +112,26 @@ HIDDEN long aw_gfx_main(struct AWPPCJob *j)
         if (!heap_base) return AWPPC_ERR_CMD;
         aw_dc_flush(s, j->in_len);                  /* the state the 68k copied */
         ok = hq_render(s, (uint32_t *)j->out);
-        /* (the picture is in Amiga memory: not flushed - on the Sonnet the
-           PPC can't, and doesn't cache it) */
+        /* SonnetLibrary: the picture is in the card's memory - push what
+           changed out of the cache for the 68k to copy. (With WarpOS it is
+           in Amiga memory and not flushed.) */
+        if (ok && j->out_max) {
+            uint32_t *o = (uint32_t *)j->out;
+            int i, n = 0, yy;
+            short r[HQ_MAX_RECTS + 2][4];
+            if (s->dirty_w > 0 && s->dirty_h > 0) { r[n][0] = s->dirty_x; r[n][1] = s->dirty_y; r[n][2] = s->dirty_w; r[n][3] = s->dirty_h; n++; }
+            if (s->dirty2_w > 0 && s->dirty2_h > 0) { r[n][0] = s->dirty2_x; r[n][1] = s->dirty2_y; r[n][2] = s->dirty2_w; r[n][3] = s->dirty2_h; n++; }
+            for (i = 0; i < s->nrects && i < HQ_MAX_RECTS; i++) { r[n][0] = s->rects[i].x; r[n][1] = s->rects[i].y; r[n][2] = s->rects[i].w; r[n][3] = s->rects[i].h; n++; }
+            for (i = 0; i < n; i++) {
+                int x = r[i][0], y = r[i][1], w = r[i][2], h = r[i][3];
+                if (x < 0) { w += x; x = 0; }
+                if (y < 0) { h += y; y = 0; }
+                if (x + w > s->w) w = s->w - x;
+                if (y + h > s->h) h = s->h - y;
+                if (w <= 0 || h <= 0) continue;
+                for (yy = y; yy < y + h; yy++) aw_dc_flush(o + yy * s->w + x, (unsigned long)w * 4);
+            }
+        }
         aw_dc_flush(s, j->in_len);                  /* what changed, for the 68k */
         return ok ? AWPPC_OK : AWPPC_ERR_HEAP;
     }
