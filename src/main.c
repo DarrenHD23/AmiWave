@@ -452,7 +452,7 @@ static void do_layout(void)
     }
     lay.text_x = m;
     lay.title_y = h * 4 / 100;
-    lay.title_px = h * 88 / 1000;
+    lay.title_px = h * 73 / 1000;
     lay.artist_px = h * 58 / 1000;
     lay.artist_y = lay.title_y + lay.title_px * 108 / 100;
 
