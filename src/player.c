@@ -955,6 +955,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     LONG sizes[MHI_NBUF];
     ULONG seq[MHI_NBUF], next_seq = 1;  /* 0: not queued */
     int i, queued = 0, eof = 0, result = PC_NONE, last_vol = -1, started = 0, dry = 0, vol_full = 100;
+    int vol_pm = 1000;              /* the equaliser's turn-down, permille of the volume */
     int last_eq = -1, eq10 = 0, eq3 = 0, has_pre = 0, mdev = 0, was_empty = 0;
     ULONG t_q1 = 0, t_spec = 0;         /* 1/50 s: the first MHIQueueBuffer, the spectra */
     ULONG spec_acc = 0, spec_win = pl_eclock();   /* E-clock: the 68k's time in the spectra */
@@ -1094,11 +1095,23 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 mhi_set_param(b, h, MHIP_MID, (ULONG)(50 + (g[4] + g[5]) * 50 / 24));
                 mhi_set_param(b, h, MHIP_TREBLE, (ULONG)(50 + (g[7] + g[8] + g[9]) * 50 / 36));
             }
-            /* turn the input down by the largest boost, so it can't clip */
-            if (has_pre && (eq10 || eq3)) {
-                int pf = 50 + ((ps->eq_on ? ps->eq_pre : 0) - boost) * 50 / 12;
-                mhi_set_param(b, h, MHIP_PREFACTOR, (ULONG)(pf < 0 ? 0 : pf > 100 ? 100 : pf));
+            /* The level: the preamp, turned down by the largest boost so
+               nothing clips - the same as the 68k decoders do it, so both
+               sound as loud. Done with the volume (permille), as drivers
+               don't agree on what their "prefactor" means (mhiz3660 seems
+               to leave it alone), and the prefactor left neutral */
+            if (eq10 || eq3) {
+                static const UWORD db_pm[25] = {   /* 10^(-dB/20), 0 .. 24 dB */
+                    1000, 891, 794, 708, 631, 562, 501, 447, 398, 355, 316, 282, 251,
+                    224, 200, 178, 158, 141, 126, 112, 100, 89, 79, 71, 63 };
+                int pre = ps->eq_on ? ps->eq_pre : 0, head = 0, att;
+                for (k = 0; k < MHI_EQ_BANDS; k++) if (g[k] + pre > head) head = g[k] + pre;
+                att = head - pre;                       /* dB down */
+                vol_pm = att <= 0 ? 1000 : att > 24 ? 63 : db_pm[att];
+                if (has_pre) mhi_set_param(b, h, MHIP_PREFACTOR, 50);
+                last_vol = -1;                          /* sends the volume again */
             }
+            (void)boost;
         }
 
         /* commands first */
@@ -1309,7 +1322,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         if (ps->volume != last_vol) {
             last_vol = ps->volume;
             {
-                ULONG v = (ULONG)last_vol * vol_full / 64;
+                ULONG v = (ULONG)last_vol * vol_full * vol_pm / (64 * 1000);
                 if (v > 100) v = 100;
                 mhi_set_param(b, h, MHIP_VOLUME, v);
             }
