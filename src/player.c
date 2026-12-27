@@ -318,6 +318,8 @@ static void ahi_send(struct Player *pl)
 
     pl->cur = o;
     pl->fill = 0;
+    /* a radio stream: take in what has arrived before waiting */
+    src_pump(&pl->src);
     /* wait for the older buffer: when it is done, ours is playing */
     ahi_wait(pl, o);
 #if !defined(AW_NO_DSP) && defined(__mc68000__)
@@ -1452,6 +1454,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         if (!busy) {
             /* nothing to do: sleep until a command, the driver, or 1/25 s */
             SetSignal(0, 1UL << sig);
+            src_pump(&pl->src);
             if (!(SetSignal(0, 0) & CMD_SIGS)) Delay(2);
         }
     }

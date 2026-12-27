@@ -599,6 +599,12 @@ static LONG tcp_connect(struct Source *s, struct Url *url, ULONG sigmask)
         return SRC_ERR;
     }
     IoctlSocket(sock, FIONBIO, (APTR)&one);
+    {
+        /* a larger receive window: the server can send ahead while the
+           player is busy decoding, instead of waiting for the next read */
+        LONG rcv = 64 * 1024;
+        setsockopt(sock, SOL_SOCKET, SO_RCVBUF, (APTR)&rcv, sizeof(rcv));
+    }
 
     memset(&sa, 0, sizeof(sa));
     sa.sin_len = sizeof(sa);
@@ -1109,6 +1115,14 @@ LONG src_prefill(struct Source *s, ULONG sigmask)
     r = pump(s);
     if (r == SRC_ERR) return SRC_ERR;
     return s->rcount;            /* caller checks s->eof */
+}
+
+/* takes in whatever the network has brought, without waiting: the player
+   calls it while it plays, so the socket is emptied often and the server
+   keeps sending at full speed, not only when the decoder wants more */
+void src_pump(struct Source *s)
+{
+    if (s->is_net && !s->eof && s->sock >= 0 && s->ring) pump(s);
 }
 
 LONG src_buffered(struct Source *s)

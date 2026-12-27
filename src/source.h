@@ -70,6 +70,7 @@ LONG src_poll(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask, int wait);
    Returns bytes buffered (check s->eof), SRC_ERR or SRC_INTR. */
 LONG src_prefill(struct Source *s, ULONG sigmask);
 
+void src_pump(struct Source *s);
 LONG src_buffered(struct Source *s);
 
 /* files: jump to permille/1000 of the track. Returns 0 or SRC_ERR. */
