@@ -3861,7 +3861,7 @@ static BOOL open_main_window(WORD left, WORD top, WORD cw, WORD ch)
     if (skin_mode && !hq_active) skin_mode = 0;
     if (skin_mode && !skinwin_setup(&skw, &skin_cur, app.skin_scale, app.skin_eq, app.skin_pl)) skin_mode = 0;
     setup_menus();
-    if (!alloc_offscreen()) return FALSE;
+    if (!alloc_offscreen()) { start_fail = "not enough memory for the window's picture"; return FALSE; }
     do_layout();
     render();
     if (app.winstyle == WS_STANDARD && disp_title[0]) {
@@ -3903,6 +3903,27 @@ static void reopen_main_window(void)
     }
 }
 
+/* says why AmiWave can't start: in the Shell it was started from, or in a
+   requester when it came from Workbench */
+static const char *start_fail;
+static void say_fail(int from_wb)
+{
+    if (!start_fail) start_fail = "AmiWave couldn't start (out of memory?)";
+    if (!from_wb && Output()) {
+        PutStr((STRPTR)"AmiWave: ");
+        PutStr((STRPTR)start_fail);
+        PutStr((STRPTR)"\n");
+    } else {
+        struct EasyStruct es;
+        es.es_StructSize = sizeof(es);
+        es.es_Flags = 0;
+        es.es_Title = (STRPTR)"AmiWave";
+        es.es_TextFormat = (STRPTR)"%s";
+        es.es_GadgetFormat = (STRPTR)"OK";
+        EasyRequest(NULL, &es, NULL, AWT start_fail);
+    }
+}
+
 int main(int argc, char **argv)
 {
     BYTE sigbit = -1;
@@ -3937,19 +3958,19 @@ int main(int argc, char **argv)
     if (app.pl.count == 0) default_stations();
 
     sigbit = AllocSignal(-1);
-    if (sigbit < 0) goto out;
+    if (sigbit < 0) { start_fail = "no free signal"; goto out; }
     app.ps.gui_task = FindTask(NULL);
     app.ps.gui_sigmask = 1UL << sigbit;
     app.ps.volume = app.volume;
     app.ps.decoder_pref = app.decoder;
 
     if (!player_start(&app.ps)) {
-        PutStr((STRPTR)"AmiWave: can't start the player process\n");
+        start_fail = "can't start the player process";
         goto out;
     }
 
     app.scr = LockPubScreen(NULL);
-    if (!app.scr) goto out;
+    if (!app.scr) { start_fail = "can't lock the Workbench screen"; goto out; }
 
     if (pref_x < 0 || pref_x + pref_w > app.scr->Width) pref_x = (app.scr->Width - pref_w) / 2;
     if (pref_y < 0 || pref_y + pref_h > app.scr->Height) pref_y = (app.scr->Height - pref_h) / 3;
@@ -3964,6 +3985,7 @@ int main(int argc, char **argv)
     }
 #endif
     if (!open_main_window(pref_x, pref_y, pref_w, pref_h)) {
+        if (!start_fail) start_fail = "can't open the window";
         UnlockPubScreen(NULL, app.scr);
         goto out;
     }
@@ -3981,6 +4003,7 @@ int main(int argc, char **argv)
     } else {
         if (timereq) DeleteIORequest((struct IORequest *)timereq);
         timereq = NULL;
+        start_fail = "can't open timer.device";
         goto out;
     }
 
@@ -4069,6 +4092,7 @@ int main(int argc, char **argv)
     }
 
 out:
+    if (rc) say_fail(argc == 0);
     if (meter) {
         RemSemaphore(&meter->sem);
         ObtainSemaphore(&meter->sem);       /* anyone still reading is done */
