@@ -1157,7 +1157,7 @@ static void build_texts(const char **title, const char **artist, char *status, i
             }
         }
         /* radio: how much is waiting */
-        if (disp_stream && strncmp(disp_decoder, "MHI", 3)) {
+        if (disp_stream) {
             char q[40];
             sprintf(q, "Buffer %lu KB", (unsigned long)app.ps.net_kb);
             perf_add(q);

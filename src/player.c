@@ -1491,6 +1491,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             /* nothing to do: sleep until a command, the driver, or 1/25 s */
             SetSignal(0, 1UL << sig);
             src_pump(&pl->src);
+            if (pl->src.is_net) ps->net_kb = src_buffered(&pl->src) / 1024;
             if (!(SetSignal(0, 0) & CMD_SIGS)) Delay(2);
         }
     }
