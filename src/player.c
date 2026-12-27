@@ -1954,6 +1954,7 @@ static int play(struct Player *pl)
     struct PlayerShared *ps = pl->ps;
     struct Decoder *d = pl->dec;
     int r, result = PC_NONE, eof = 0, started = 0, finished = 0, mad_used = 0;
+    ULONG net_tick = 0;
     struct DspFrames *df = NULL;            /* with the DSP3210 doing the synthesis */
     struct mad_frame *fp = &d->frame;
     ULONG dsub = 0;
@@ -2225,6 +2226,10 @@ static int play(struct Player *pl)
             ahi_stop(pl);
             goto done_err;
         }
+        /* radio: take in the network every few frames (~0.1 s), so data
+           comes in a steady trickle rather than in bursts that keep the
+           network card (and its driver) busy all at once */
+        if (pl->src.is_net && (++net_tick & 3) == 0) src_pump(&pl->src);
 
         if (!started || fp->header.samplerate != pl->rate) {
             if (df) while (dsp_output(pl, 1)) ;     /* what's queued is at the old rate */

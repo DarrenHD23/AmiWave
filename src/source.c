@@ -602,7 +602,7 @@ static LONG tcp_connect(struct Source *s, struct Url *url, ULONG sigmask)
     {
         /* a larger receive window: the server can send ahead while the
            player is busy decoding, instead of waiting for the next read */
-        LONG rcv = 64 * 1024;
+        LONG rcv = 32 * 1024;
         setsockopt(sock, SOL_SOCKET, SO_RCVBUF, (APTR)&rcv, sizeof(rcv));
     }
 

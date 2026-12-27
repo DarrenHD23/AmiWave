@@ -12,6 +12,7 @@
 #include <intuition/intuition.h>
 #include <intuition/gadgetclass.h>
 #include <libraries/gadtools.h>
+#include <devices/clipboard.h>
 
 #include <proto/exec.h>
 #include <proto/intuition.h>
@@ -26,7 +27,7 @@
 #include "app.h"
 #include "radio.h"
 
-enum { G_TEXT = 1, G_GO, G_GENRE, G_LIST, G_PLAY, G_ADD, G_FAV, G_STATUS, G_RECENT };
+enum { G_TEXT = 1, G_GO, G_GENRE, G_LIST, G_PLAY, G_ADD, G_FAV, G_STATUS, G_RECENT, G_COPY };
 
 static const char *const genre_label[] = {
     "Top stations", "Your favourites", "Pop", "Rock", "Jazz", "Classical", "Country",
@@ -364,6 +365,43 @@ static void toggle_fav(struct Station *s)
     app_favs_changed();
 }
 
+/* puts the station's stream address on the clipboard (unit 0), as text
+   any program can paste */
+static void copy_link(struct Station *s)
+{
+    struct MsgPort *port = CreateMsgPort();
+    struct IOClipReq *io = NULL;
+    ULONG len = strlen(s->url), pad = len & 1, total = 12 + 8 + len + pad;
+    UBYTE *buf = NULL;
+    BOOL ok = FALSE;
+    if (port) io = (struct IOClipReq *)CreateIORequest(port, sizeof(struct IOClipReq));
+    if (io) buf = AllocVec(total, MEMF_PUBLIC | MEMF_CLEAR);
+    if (buf && OpenDevice((STRPTR)"clipboard.device", 0, (struct IORequest *)io, 0) == 0) {
+        /* IFF FTXT: FORM <size> FTXT CHRS <size> text [pad] */
+        ULONG form = total - 8;
+        CopyMem("FORM", buf, 4);
+        buf[4] = form >> 24; buf[5] = form >> 16; buf[6] = form >> 8; buf[7] = form;
+        CopyMem("FTXTCHRS", buf + 8, 8);
+        buf[16] = len >> 24; buf[17] = len >> 16; buf[18] = len >> 8; buf[19] = len;
+        CopyMem(s->url, buf + 20, len);
+        io->io_Offset = 0;
+        io->io_Error = 0;
+        io->io_ClipID = 0;
+        io->io_Command = CMD_WRITE;
+        io->io_Data = (STRPTR)buf;
+        io->io_Length = total;
+        if (DoIO((struct IORequest *)io) == 0) {
+            io->io_Command = CMD_UPDATE;
+            ok = DoIO((struct IORequest *)io) == 0;
+        }
+        CloseDevice((struct IORequest *)io);
+    }
+    if (buf) FreeVec(buf);
+    if (io) DeleteIORequest((struct IORequest *)io);
+    if (port) DeleteMsgPort(port);
+    set_status(ok ? "Link copied - paste it anywhere" : "Couldn't use the clipboard");
+}
+
 void radiowin_favs_changed(void)
 {
     if (!app.radiowin) return;
@@ -386,7 +424,7 @@ static struct Gadget *make_gadgets(WORD iw, WORD ih, WORD *min_h)
     lvh = ih - fixed;
     if (lvh < (fh + 1) * 3 + 4) lvh = (fh + 1) * 3 + 4;
     if (min_h) *min_h = fixed + (fh + 1) * 3 + 4;
-    bw = (iw - 12 - 2 * gap) / 3;
+    bw = (iw - 12 - 3 * gap) / 4;
 
     glist = NULL;
     g = CreateContext(&glist);
@@ -450,6 +488,11 @@ static struct Gadget *make_gadgets(WORD iw, WORD ih, WORD *min_h)
     ng.ng_LeftEdge += bw + gap;
     ng.ng_GadgetText = (UBYTE *)"Favourite on/off";
     ng.ng_GadgetID = G_FAV;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_LeftEdge += bw + gap;
+    ng.ng_Width = x0 + iw - 12 - ng.ng_LeftEdge;    /* the last one takes what is left */
+    ng.ng_GadgetText = (UBYTE *)"Copy link";
+    ng.ng_GadgetID = G_COPY;
     g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
 
     /* status */
@@ -555,7 +598,7 @@ BOOL radiowin_open(void)
         WA_CloseGadget, TRUE,
         WA_SizeGadget, TRUE,
         WA_SizeBBottom, TRUE,
-        WA_MinWidth, 300,
+        WA_MinWidth, 440,          /* four buttons with their words */
         WA_MinHeight, min_h + top_h + app.scr->WBorBottom + 10,
         WA_MaxWidth, -1,
         WA_MaxHeight, -1,
@@ -649,6 +692,7 @@ void radiowin_handle(ULONG sigs)
         case IDCMP_VANILLAKEY:
             if (code == 27) close = TRUE;
             else if ((code == 'f' || code == 'F') && (s = current())) toggle_fav(s);
+            else if ((code == 'c' || code == 'C') && (s = current())) copy_link(s);
             else if ((code == 13) && (s = current()) && (i = to_playlist(s)) >= 0) app_play(i);
             break;
         case IDCMP_GADGETUP:
@@ -686,6 +730,10 @@ void radiowin_handle(ULONG sigs)
                 break;
             case G_FAV:
                 if ((s = current())) toggle_fav(s);
+                else DisplayBeep(app.scr);
+                break;
+            case G_COPY:
+                if ((s = current())) copy_link(s);
                 else DisplayBeep(app.scr);
                 break;
             }
