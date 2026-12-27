@@ -39,6 +39,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdlib.h>
+extern int src_rcvbuf_kb;          /* source.c: the TCP receive window, in KB */
 
 #include "app.h"
 #include "vis.h"
