@@ -3914,6 +3914,25 @@ static void reopen_main_window(void)
 /* with ENV:AmiWave/Debug set, AmiWave says in the Shell what it is doing
    while it starts (to find where a start goes wrong) */
 static int dbg_on = -1;
+#ifdef __amigaos4__
+/* OS4 start-up trace: these run before main(), around the start-up code
+   that opens the system libraries, so a start that ends silently shows
+   which side of it stopped. Only with ENV:AmiWave/Debug set. */
+static int ctor_dbg(void)
+{
+    char v[8];
+    return IDOS && IDOS->GetVar((STRPTR)"AmiWave/Debug", (STRPTR)v, sizeof(v), 0) >= 0;
+}
+static void __attribute__((constructor(101))) aw_ctor_first(void)
+{
+    if (ctor_dbg()) { IDOS->PutStr((STRPTR)"AmiWave: start-up begins\n"); IDOS->FFlush(IDOS->Output()); }
+}
+static void __attribute__((constructor(65000))) aw_ctor_last(void)
+{
+    if (ctor_dbg()) { IDOS->PutStr((STRPTR)"AmiWave: start-up nearly done\n"); IDOS->FFlush(IDOS->Output()); }
+}
+#endif
+
 static void dbg(const char *what)
 {
     if (dbg_on < 0) {
