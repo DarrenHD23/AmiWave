@@ -60,14 +60,38 @@ static char text_keep[64];          /* the search box, across a resize */
 static char recent[NRECENT][61];
 static int nrecent, recent_loaded;
 static struct Gadget *g_recent;
-static const char *recent_lab[NRECENT + 2];
+static const char *recent_btn;      /* the button's text */
+
+/* the drop-down: a small borderless window with a list, under the button */
+static struct Window *popwin;
+static struct Gadget *popglist;
+static struct List poplist;
+static struct Node popnodes[NRECENT];
 
 static void recent_labels(void)
 {
-    int i;
-    recent_lab[0] = nrecent ? "Recent searches..." : "No searches yet";
-    for (i = 0; i < nrecent; i++) recent_lab[i + 1] = recent[i];
-    recent_lab[nrecent + 1] = NULL;
+    recent_btn = nrecent ? "Choose a recent search  \x bb" : "No searches yet";
+}
+
+/* the text on the drop-down button (its own label sits to the left) */
+static void recent_face(void)
+{
+    struct RastPort *rp;
+    WORD tw, tx, ty;
+    if (!app.radiowin || !g_recent) return;
+    rp = app.radiowin->RPort;
+    SetFont(rp, app.radiowin->IFont);
+    SetAPen(rp, 0);
+    RectFill(rp, g_recent->LeftEdge + 2, g_recent->TopEdge + 1,
+             g_recent->LeftEdge + g_recent->Width - 3, g_recent->TopEdge + g_recent->Height - 2);
+    tw = TextLength(rp, (STRPTR)recent_btn, strlen(recent_btn));
+    tx = g_recent->LeftEdge + 8;
+    if (tw > g_recent->Width - 16) tw = g_recent->Width - 16;
+    ty = g_recent->TopEdge + (g_recent->Height - rp->TxHeight) / 2 + rp->TxBaseline;
+    SetAPen(rp, 1);
+    SetDrMd(rp, JAM1);
+    Move(rp, tx, ty);
+    Text(rp, (STRPTR)recent_btn, TextFit(rp, (STRPTR)recent_btn, strlen(recent_btn), &(struct TextExtent){0}, NULL, 1, g_recent->Width - 16, 100));
 }
 
 static void recent_load(void)
@@ -115,15 +139,98 @@ static void recent_add(const char *what)
     aw_strlcpy(recent[0], what, sizeof(recent[0]));
     recent_save();
     recent_labels();
-    if (app.radiowin && g_recent)
-        GT_SetGadgetAttrs(g_recent, app.radiowin, NULL, GTCY_Labels, AWT recent_lab, GTCY_Active, 0, TAG_DONE);
+    recent_face();
 }
 
 ULONG radiowin_sigmask(void)
 {
     ULONG m = sig >= 0 ? 1UL << sig : 0;
     if (app.radiowin) m |= 1UL << app.radiowin->UserPort->mp_SigBit;
+    if (popwin) m |= 1UL << popwin->UserPort->mp_SigBit;
     return m;
+}
+
+static void pop_close(void)
+{
+    if (popwin) { CloseWindow(popwin); popwin = NULL; }
+    if (popglist) { FreeGadgets(popglist); popglist = NULL; }
+}
+
+/* opens the list of recent searches under the button */
+static void pop_open(void)
+{
+    struct NewGadget ng;
+    struct Gadget *g;
+    struct Window *w = app.radiowin;
+    WORD fh = app.scr->Font->ta_YSize, rows, lh, i;
+    if (popwin || !w || !g_recent) return;
+    if (!nrecent) { DisplayBeep(app.scr); return; }
+    NewList(&poplist);
+    for (i = 0; i < nrecent; i++) {
+        popnodes[i].ln_Name = recent[i];
+        AddTail(&poplist, &popnodes[i]);
+    }
+    rows = nrecent;
+    lh = rows * (fh + 1) + 4;
+    g = CreateContext(&popglist);
+    memset(&ng, 0, sizeof(ng));
+    ng.ng_VisualInfo = vi;
+    ng.ng_TextAttr = app.scr->Font;
+    ng.ng_LeftEdge = 0;
+    ng.ng_TopEdge = 0;
+    ng.ng_Width = g_recent->Width;
+    ng.ng_Height = lh;
+    ng.ng_GadgetID = 1;
+    g = CreateGadget(LISTVIEW_KIND, g, &ng, GTLV_Labels, AWT &poplist, TAG_DONE);
+    if (!g) { pop_close(); return; }
+    popwin = OpenWindowTags(NULL,
+        WA_Left, w->LeftEdge + g_recent->LeftEdge,
+        WA_Top, w->TopEdge + g_recent->TopEdge + g_recent->Height,
+        WA_Width, g_recent->Width,
+        WA_Height, lh,
+        WA_PubScreen, AWT app.scr,
+        WA_Gadgets, AWT popglist,
+        WA_Borderless, TRUE,
+        WA_Activate, TRUE,
+        WA_RMBTrap, TRUE,
+        WA_SimpleRefresh, TRUE,
+        WA_AutoAdjust, TRUE,
+        WA_IDCMP, LISTVIEWIDCMP | IDCMP_INACTIVEWINDOW | IDCMP_VANILLAKEY | IDCMP_REFRESHWINDOW,
+        TAG_DONE);
+    if (!popwin) { pop_close(); return; }
+    GT_RefreshWindow(popwin, NULL);
+}
+
+static void search_text(void);
+
+/* a search picked from the drop-down: into the box, and search again */
+static void use_recent(int k)
+{
+    char what[61];
+    if (k < 0 || k >= nrecent || !g_text || !app.radiowin) return;
+    aw_strlcpy(what, recent[k], sizeof(what));
+    GT_SetGadgetAttrs(g_text, app.radiowin, NULL, GTST_String, AWT what, TAG_DONE);
+    search_text();                      /* moves it to the top of the list */
+}
+
+static void pop_handle(void)
+{
+    struct IntuiMessage *im;
+    int pick = -1, done = 0;
+    while (popwin && (im = GT_GetIMsg(popwin->UserPort)) != NULL) {
+        ULONG cls = im->Class;
+        UWORD code = im->Code;
+        GT_ReplyIMsg(im);
+        if (cls == IDCMP_GADGETUP) { pick = code; done = 1; }
+        else if (cls == IDCMP_INACTIVEWINDOW) done = 1;
+        else if (cls == IDCMP_VANILLAKEY && code == 27) done = 1;
+        else if (cls == IDCMP_REFRESHWINDOW) { GT_BeginRefresh(popwin); GT_EndRefresh(popwin, TRUE); }
+    }
+    if (done) {
+        pop_close();
+        if (app.radiowin) ActivateWindow(app.radiowin);
+        if (pick >= 0) use_recent(pick);
+    }
 }
 
 static void set_status(const char *s)
@@ -303,14 +410,15 @@ static struct Gadget *make_gadgets(WORD iw, WORD ih, WORD *min_h)
     ng.ng_GadgetID = G_GO;
     g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
 
-    /* the last searches */
+    /* the last searches: a button that drops down a list of them */
     ng.ng_LeftEdge = x0 + lw;
     ng.ng_TopEdge += bh + gap;
     ng.ng_Width = iw - 12 - lw;
     ng.ng_GadgetText = (UBYTE *)"Recent";
     ng.ng_Flags = PLACETEXT_LEFT;
     ng.ng_GadgetID = G_RECENT;
-    g = g_recent = CreateGadget(CYCLE_KIND, g, &ng, GTCY_Labels, AWT recent_lab, GTCY_Active, 0, TAG_DONE);
+    g = g_recent = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_Flags = PLACETEXT_LEFT;
 
     /* genre */
     ng.ng_TopEdge += bh + gap;

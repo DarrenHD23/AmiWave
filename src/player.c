@@ -48,8 +48,13 @@ struct AWAHIRequest {
 };
 
 /* ---- sizes ---- */
-#define AUDIO_FRAMES  4096                    /* stereo frames per buffer */
+#define AUDIO_FRAMES  8192                    /* stereo frames per buffer (two: ~0.37 s queued at 44.1 kHz) */
 #define AUDIO_BYTES   (AUDIO_FRAMES * 4)
+/* AHI buffers queued: two for files; four for radio streams, whose network
+   and TLS work can hold the player up for longer than one buffer lasts */
+#define NBUF_MAX      4
+#define NBUF_FILE     2
+#define NBUF_NET      4
 #define INBUF_SIZE    16384
 #define PREBUFFER     (40 * 1024)             /* ~2.5 s at 128 kbit/s     */
 
@@ -75,11 +80,12 @@ struct Decoder {
 struct Player {
     struct PlayerShared *ps;
     struct MsgPort      *port;
-    struct AWAHIRequest *req[2];
-    int                  pending[2];
-    ULONG                frames_in[2];
-    WORD                *buf[2];
+    struct AWAHIRequest *req[NBUF_MAX];
+    int                  pending[NBUF_MAX];
+    ULONG                frames_in[NBUF_MAX];
+    WORD                *buf[NBUF_MAX];
     int                  cur;
+    int                  nb;         /* buffers in use: 2, or 4 for radio streams */
     ULONG                fill;
     ULONG                dsp_ahead;  /* frames the DSP has queued, past fill */
     BOOL                 dsp_direct; /* the DSP writes into buf[] itself */
@@ -88,7 +94,7 @@ struct Player {
     ULONG                played_rate;
     BOOL                 ahi_open;
     BOOL                 ahi_susp;      /* device closed for a pause, buffers kept */
-    APTR                 bufmem[2];  /* unaligned blocks behind buf[] */
+    APTR                 bufmem[NBUF_MAX];  /* unaligned blocks behind buf[] */
     struct PPCDecoder   *ppc;
     BOOL                 ppc_tried;
     char                 ppc_error[128];
@@ -197,32 +203,40 @@ static BOOL ahi_open(struct Player *pl)
         pl->req[0] = NULL;
         return FALSE;
     }
-    pl->req[1] = AllocVec(sizeof(struct AWAHIRequest), MEMF_PUBLIC);
-    if (!pl->req[1]) return FALSE;
-    CopyMem(pl->req[0], pl->req[1], sizeof(struct AWAHIRequest));
-    /* 32-byte aligned so a PowerPC decoder can write into them safely */
-    pl->bufmem[0] = AllocVec(AUDIO_BYTES + 64, MEMF_PUBLIC);
-    pl->bufmem[1] = AllocVec(AUDIO_BYTES + 64, MEMF_PUBLIC);
-    if (!pl->bufmem[0] || !pl->bufmem[1]) return FALSE;
-    pl->buf[0] = (WORD *)(((aw_uptr)pl->bufmem[0] + 31) & ~(aw_uptr)31);
-    pl->buf[1] = (WORD *)(((aw_uptr)pl->bufmem[1] + 31) & ~(aw_uptr)31);
+    {
+        int i;
+        for (i = 1; i < NBUF_MAX; i++) {
+            pl->req[i] = AllocVec(sizeof(struct AWAHIRequest), MEMF_PUBLIC);
+            if (!pl->req[i]) return FALSE;
+            CopyMem(pl->req[0], pl->req[i], sizeof(struct AWAHIRequest));
+        }
+        /* 32-byte aligned so a PowerPC decoder can write into them safely */
+        for (i = 0; i < NBUF_MAX; i++) {
+            pl->bufmem[i] = AllocVec(AUDIO_BYTES + 64, MEMF_PUBLIC);
+            if (!pl->bufmem[i]) return FALSE;
+            pl->buf[i] = (WORD *)(((aw_uptr)pl->bufmem[i] + 31) & ~(aw_uptr)31);
+        }
+    }
+    if (pl->nb < 2) pl->nb = NBUF_FILE;
     pl->ahi_open = TRUE;
     return TRUE;
 }
 
 static void ahi_close(struct Player *pl)
 {
+    int i;
     if (pl->ahi_open) CloseDevice((struct IORequest *)pl->req[0]);
-    if (pl->req[1]) FreeVec(pl->req[1]);
+    for (i = 1; i < NBUF_MAX; i++) if (pl->req[i]) FreeVec(pl->req[i]);
     if (pl->req[0]) DeleteIORequest((struct IORequest *)pl->req[0]);
-    if (pl->bufmem[0]) FreeVec(pl->bufmem[0]);
-    if (pl->bufmem[1]) FreeVec(pl->bufmem[1]);
+    for (i = 0; i < NBUF_MAX; i++) {
+        if (pl->bufmem[i]) FreeVec(pl->bufmem[i]);
+        pl->req[i] = NULL;
+        pl->bufmem[i] = NULL;
+        pl->buf[i] = NULL;
+        pl->pending[i] = 0;
+    }
     if (pl->port) DeleteMsgPort(pl->port);
-    pl->req[0] = NULL; pl->req[1] = NULL;
-    pl->bufmem[0] = pl->bufmem[1] = NULL;
-    pl->buf[0] = pl->buf[1] = NULL;
     pl->port = NULL;
-    pl->pending[0] = pl->pending[1] = 0;
     pl->ahi_open = FALSE;
     pl->ahi_susp = FALSE;
 }
@@ -231,7 +245,9 @@ static void ahi_close(struct Player *pl)
    too) but keep the buffers and what is in them */
 static void ahi_suspend(struct Player *pl)
 {
-    if (!pl->ahi_open || pl->pending[0] || pl->pending[1]) return;
+    int i;
+    if (!pl->ahi_open) return;
+    for (i = 0; i < NBUF_MAX; i++) if (pl->pending[i]) return;
     CloseDevice((struct IORequest *)pl->req[0]);
     pl->ahi_open = FALSE;
     pl->ahi_susp = TRUE;
@@ -242,7 +258,10 @@ static BOOL ahi_resume(struct Player *pl)
     if (!pl->ahi_susp) return pl->ahi_open;
     pl->req[0]->ahir_Version = 4;
     if (OpenDevice((STRPTR)AHI_DEVNAME, AHI_DEFAULT_UNIT, (struct IORequest *)pl->req[0], 0) != 0) return FALSE;
-    CopyMem(pl->req[0], pl->req[1], sizeof(struct AWAHIRequest));
+    {
+        int i;
+        for (i = 1; i < NBUF_MAX; i++) CopyMem(pl->req[0], pl->req[i], sizeof(struct AWAHIRequest));
+    }
     pl->ahi_susp = FALSE;
     pl->ahi_open = TRUE;
     return TRUE;
@@ -293,7 +312,7 @@ static void ahi_wait(struct Player *pl, int idx)
 
 static void ahi_send(struct Player *pl)
 {
-    int c = pl->cur, o = c ^ 1;
+    int c = pl->cur, o = (c + pl->nb - 1) % pl->nb, k;   /* o: the one queued before */
     struct AWAHIRequest *r = pl->req[c];
     if (pl->fill == 0) return;
 
@@ -318,24 +337,29 @@ static void ahi_send(struct Player *pl)
     pl->frames_in[c] = pl->fill;
     pl->played_rate = pl->rate;
 
-    pl->cur = o;
+    pl->cur = (c + 1) % pl->nb;
     pl->fill = 0;
     /* a radio stream: take in what has arrived before waiting */
     src_pump(&pl->src);
     if (pl->src.is_net) pl->ps->net_kb = src_buffered(&pl->src) / 1024;
-    /* wait for the older buffer: when it is done, ours is playing */
-    ahi_wait(pl, o);
+    /* the next one to fill is the oldest in the queue: wait until it has played */
+    ahi_wait(pl, pl->cur);
 #if !defined(AW_NO_DSP) && defined(__mc68000__)
     /* the next one to fill: out of the caches before the DSP writes to it */
-    if (pl->dsp_direct) CacheClearE(pl->buf[o], AUDIO_BYTES, CACRF_ClearD);
+    if (pl->dsp_direct) CacheClearE(pl->buf[pl->cur], AUDIO_BYTES, CACRF_ClearD);
 #endif
-    publish_vis(pl, c);
+    /* the visualiser shows the one playing now: the oldest still queued */
+    for (k = 1; k <= pl->nb; k++) {
+        int i = (pl->cur + k) % pl->nb;
+        if (pl->pending[i]) { publish_vis(pl, i); break; }
+    }
 }
 
 static void ahi_stop(struct Player *pl)
 {
     int i;
-    for (i = 0; i < 2; i++) {
+    /* newest first, so none starts as an older one is taken away */
+    for (i = NBUF_MAX - 1; i >= 0; i--) {
         if (pl->pending[i]) {
             AbortIO((struct IORequest *)pl->req[i]);
             WaitIO((struct IORequest *)pl->req[i]);
@@ -345,18 +369,17 @@ static void ahi_stop(struct Player *pl)
     pl->fill = 0;
     pl->cur = 0;
 #if !defined(AW_NO_DSP) && defined(__mc68000__)
-    if (pl->dsp_direct) {
-        CacheClearE(pl->buf[0], AUDIO_BYTES, CACRF_ClearD);
-        CacheClearE(pl->buf[1], AUDIO_BYTES, CACRF_ClearD);
-    }
+    if (pl->dsp_direct)
+        for (i = 0; i < NBUF_MAX; i++) CacheClearE(pl->buf[i], AUDIO_BYTES, CACRF_ClearD);
 #endif
 }
 
 static void ahi_drain(struct Player *pl)
 {
+    int i;
     ahi_send(pl);
-    ahi_wait(pl, 0);
-    ahi_wait(pl, 1);
+    /* oldest first */
+    for (i = 0; i < pl->nb; i++) ahi_wait(pl, (pl->cur + i) % pl->nb);
 }
 
 /* ---- decoding ------------------------------------------------------- */
@@ -390,8 +413,10 @@ static int handle_cmd_playing(struct Player *pl, int c)
     if (c != PC_PAUSE) return c;
 
     /* paused: let AHI finish what it has, then sleep */
-    ahi_wait(pl, 0);
-    ahi_wait(pl, 1);
+    {
+        int i;
+        for (i = 0; i < pl->nb; i++) ahi_wait(pl, (pl->cur + i) % pl->nb);
+    }
     set_state(pl, PS_PAUSED, NULL);
     {   /* paused for more than 2 seconds: let go of AHI (its driver goes
            quiet too); it opens again on resume */
@@ -2004,6 +2029,12 @@ static int play(struct Player *pl)
     pl->fill = 0;
     pl->played = 0;
     pl->played_rate = 0;
+    {   /* how many buffers to queue (only while none is queued) */
+        int i, busy = 0;
+        for (i = 0; i < NBUF_MAX; i++) busy |= pl->pending[i];
+        if (!busy) pl->nb = pl->src.is_net ? NBUF_NET : NBUF_FILE;
+        else if (pl->nb < 2) pl->nb = NBUF_FILE;
+    }
     pl->rate = 0;
 
     if (ps->decoder_pref != DEC_MHI) mhi_release(pl);
@@ -2096,8 +2127,12 @@ static int play(struct Player *pl)
             dsp_frames_init(df);
             dspmp3_reset();
             pl->dsp_ahead = 0;
-            pl->dsp_direct = dspmp3_reachable(pl->buf[0], AUDIO_BYTES) &&
-                             dspmp3_reachable(pl->buf[1], AUDIO_BYTES);
+            {
+                int i;
+                pl->dsp_direct = 1;
+                for (i = 0; i < pl->nb; i++)
+                    if (!dspmp3_reachable(pl->buf[i], AUDIO_BYTES)) pl->dsp_direct = 0;
+            }
 #ifdef __mc68000__
             if (pl->dsp_direct) CacheClearE(pl->buf[pl->cur], AUDIO_BYTES, CACRF_ClearD);
 #endif

@@ -13,7 +13,7 @@
 #include "awversion.h"
 #define AW_STR       128
 #define AW_URL       512
-#define VIS_BUF      4096     /* = AUDIO_FRAMES in player.c */
+#define VIS_BUF      8192     /* = AUDIO_FRAMES in player.c */
 
 /* MP3 decoder choice */
 enum {
