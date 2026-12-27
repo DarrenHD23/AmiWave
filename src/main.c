@@ -1117,7 +1117,9 @@ static void build_texts(const char **title, const char **artist, char *status, i
             if (strcmp(disp_decoder, "mpega") == 0 && app.ps.dec_pct) {
                 sprintf(q, "mpega decode %d%%", app.ps.dec_pct); perf_add(q);
             }
-            if (strcmp(disp_decoder, "PPC") == 0) perf_add("PowerPC decoding");
+            if (strcmp(disp_decoder, "PPC") == 0) {
+                sprintf(q, "PowerPC decoding %d%%", app.ps.dec_pct); perf_add(q);
+            }
             if (strncmp(disp_decoder, "68k+DSP", 7) == 0 && app.ps.dec_pct) {
                 sprintf(q, "68k decode %d%%", app.ps.dec_pct); perf_add(q);
                 if (dsp_busy_pct >= 0) { sprintf(q, "DSP synth %d%%", dsp_busy_pct); perf_add(q); }

@@ -1510,7 +1510,9 @@ static int run_ppc(struct Player *pl, int *finished, int *failed)
     struct PPCDecoder *d = pl->ppc;
     LONG staged = 0, off = 0, st;
     int eof = 0, started = 0, c;
+    ULONG t_win = pl_eclock(), acc = 0, t_a, t_b;
 
+    ps->dec_pct = 0;
     if (ppcdec_reset(d) != AWPPC_OK) {
         set_state(pl, PS_ERROR, "PPC decoder failed");
         *failed = 1;
@@ -1552,8 +1554,17 @@ static int run_ppc(struct Player *pl, int *finished, int *failed)
             off = 0;
         }
 
+        t_a = pl_eclock();
         st = ppcdec_decode(d, d->staging + off, staged - off, eof,
                            pl->buf[pl->cur] + pl->fill * 2, AUDIO_FRAMES - pl->fill);
+        t_b = pl_eclock();
+        /* the time spent in the PowerPC call: shows the PPC is really decoding */
+        acc += t_b - t_a;
+        if (t_b - t_win > pl_eclock_hz) {
+            ps->dec_pct = (UBYTE)((unsigned long long)acc * 100 / (t_b - t_win));
+            acc = 0;
+            t_win = t_b;
+        }
         off += d->job->in_taken;
 
         if (d->job->out_frames) {
