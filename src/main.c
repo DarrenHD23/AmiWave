@@ -450,9 +450,9 @@ static void do_layout(void)
         lay.btn[i].r = ir;
     }
     lay.text_x = m;
-    lay.title_y = h * 3 / 100;
-    lay.title_px = h * 103 / 1000;
-    lay.artist_px = h * 67 / 1000;
+    lay.title_y = h * 4 / 100;
+    lay.title_px = h * 88 / 1000;
+    lay.artist_px = h * 58 / 1000;
     lay.artist_y = lay.title_y + lay.title_px * 108 / 100;
 
     /* the visualiser: its own band, full width */
@@ -1110,7 +1110,7 @@ static void build_texts(const char **title, const char **artist, char *status, i
     if (disp_state == PS_PLAYING || disp_state == PS_PAUSED) {
         {
             char q[40];
-            if (strcmp(disp_decoder, AW_CPU) == 0 && app.ps.synth_pct + app.ps.dec_pct) {
+            if (strcmp(disp_decoder, AW_CPU) == 0 && strcmp(AW_CPU, "PPC") && app.ps.synth_pct + app.ps.dec_pct) {
                 sprintf(q, "68k decode %d%%", app.ps.dec_pct); perf_add(q);
                 sprintf(q, "68k synth %d%%", app.ps.synth_pct); perf_add(q);
             }
@@ -1118,7 +1118,9 @@ static void build_texts(const char **title, const char **artist, char *status, i
                 sprintf(q, "mpega decode %d%%", app.ps.dec_pct); perf_add(q);
             }
             if (strcmp(disp_decoder, "PPC") == 0) {
-                sprintf(q, "PPC decode %d%%", app.ps.dec_pct); perf_add(q);
+                /* the PowerPC's share, to a tenth: on OS4 and MorphOS it is
+                   often under 1% */
+                sprintf(q, "PPC decode %d.%d%%", app.ps.dec_pm / 10, app.ps.dec_pm % 10); perf_add(q);
             }
             if (strncmp(disp_decoder, "68k+DSP", 7) == 0 && app.ps.dec_pct) {
                 sprintf(q, "68k decode %d%%", app.ps.dec_pct); perf_add(q);

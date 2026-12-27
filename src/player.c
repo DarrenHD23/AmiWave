@@ -983,6 +983,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     *finished = 0;
     *failed = 0;
     ps->dec_pct = ps->synth_pct = 0;
+    ps->dec_pm = 0;
     ps->mhi_dry = 0;
     mhi_carry_n = 0;
     mhi_bufsize(ps->mhi_driver);
@@ -1566,8 +1567,10 @@ static int run_ppc(struct Player *pl, int *finished, int *failed)
         t_b = pl_eclock();
         if (t_b - t_win > pl_eclock_hz) {
             ULONG span = tb_last - tb_first;
-            ULONG pct = span ? (ULONG)((unsigned long long)tb_busy * 100 / span) : 0;
-            ps->dec_pct = (UBYTE)(pct > 100 ? 100 : pct);
+            ULONG pm = span ? (ULONG)((unsigned long long)tb_busy * 1000 / span) : 0;
+            if (pm > 1000) pm = 1000;
+            ps->dec_pm = (UWORD)pm;
+            ps->dec_pct = (UBYTE)(pm / 10);
             tb_busy = 0;
             tb_have = 0;
             t_win = t_b;
@@ -2225,6 +2228,8 @@ static int play(struct Player *pl)
             ULONG span = t_c - t_win;
             ps->dec_pct = (UBYTE)((unsigned long long)acc_dec * 100 / span);
             ps->synth_pct = (UBYTE)((unsigned long long)acc_syn * 100 / span);
+            /* all of it, to a tenth: the native PowerPC figure on OS4 and MorphOS */
+            ps->dec_pm = (UWORD)((unsigned long long)(acc_dec + acc_syn) * 1000 / span);
             acc_dec = acc_syn = 0;
             t_win = t_c;
         }
