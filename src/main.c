@@ -496,10 +496,10 @@ static void do_layout(void)
     lay.vol_icon_x = lay.vol_x0 - lay.vol_r * 2 - h * 2 / 100;
     lay.pb_x0 = m;
     lay.pb_x1 = lay.vol_icon_x - lay.vol_r - h * 5 / 100;
-    lay.pb_y = h * 695 / 1000;
+    lay.pb_y = h * 690 / 1000;
     lay.pb_t = h / 70 < 3 ? 3 : h / 70;
     r = h * 55 / 1000;
-    cy = h * 775 / 1000;
+    cy = h * 785 / 1000;          /* clear of the seek knob above */
     lay.btn[B_PLAY].cx = w / 2;                lay.btn[B_PLAY].cy = cy; lay.btn[B_PLAY].r = r;
     lay.btn[B_PREV].cx = w / 2 - r * 23 / 10;  lay.btn[B_PREV].cy = cy; lay.btn[B_PREV].r = r;
     lay.btn[B_NEXT].cx = w / 2 + r * 23 / 10;  lay.btn[B_NEXT].cy = cy; lay.btn[B_NEXT].r = r;
