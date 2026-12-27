@@ -2640,11 +2640,10 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Draw on the ZZ9000",   0, CHECKIT | MENUTOGGLE | ONLY_68K, 0, (APTR)MI_ARMGFX },
     {  NM_ITEM, (STRPTR)"Show timings",         (STRPTR)"I", CHECKIT | MENUTOGGLE, 0, (APTR)MI_TIMINGS },
     {  NM_ITEM, (STRPTR)"Network receive window", 0, 0, 0, 0 },
-    {   NM_SUB, (STRPTR)"8 KB",                 0, CHECKIT, MX(5, 0), (APTR)MI_NET8 },
-    {   NM_SUB, (STRPTR)"16 KB",                0, CHECKIT, MX(5, 1), (APTR)MI_NET16 },
-    {   NM_SUB, (STRPTR)"32 KB (normal)",       0, CHECKIT, MX(5, 2), (APTR)MI_NET32 },
-    {   NM_SUB, (STRPTR)"64 KB",                0, CHECKIT, MX(5, 3), (APTR)MI_NET64 },
-    {   NM_SUB, (STRPTR)"128 KB",               0, CHECKIT, MX(5, 4), (APTR)MI_NET128 },
+    /* (8 and 16 KB gave recoverable alerts when an https stream started) */
+    {   NM_SUB, (STRPTR)"32 KB (normal)",       0, CHECKIT, MX(3, 0), (APTR)MI_NET32 },
+    {   NM_SUB, (STRPTR)"64 KB",                0, CHECKIT, MX(3, 1), (APTR)MI_NET64 },
+    {   NM_SUB, (STRPTR)"128 KB",               0, CHECKIT, MX(3, 2), (APTR)MI_NET128 },
 
     {   NM_END, 0, 0, 0, 0, 0 }
 };
@@ -3742,7 +3741,7 @@ static void load_prefs(void)
             }
         } else if (strncmp(line, "netwin=", 7) == 0) {
             int k = atoi(line + 7);
-            if (k == 8 || k == 16 || k == 32 || k == 64 || k == 128) src_rcvbuf_kb = k;
+            if (k == 32 || k == 64 || k == 128) src_rcvbuf_kb = k;   /* 8, 16: back to 32 */
         } else if (strncmp(line, "eq=", 3) == 0) {
             int v[12], k;
             if (sscanf(line + 3, "%d %d %d %d %d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5],
