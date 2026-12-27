@@ -1510,7 +1510,9 @@ static int run_ppc(struct Player *pl, int *finished, int *failed)
     struct PPCDecoder *d = pl->ppc;
     LONG staged = 0, off = 0, st;
     int eof = 0, started = 0, c;
-    ULONG t_win = pl_eclock(), acc = 0, t_a, t_b;
+    ULONG t_win = pl_eclock(), t_b;
+    ULONG tb_busy = 0, tb_first = 0, tb_last = 0;    /* PowerPC timebase ticks */
+    int tb_have = 0;
 
     ps->dec_pct = 0;
     if (ppcdec_reset(d) != AWPPC_OK) {
@@ -1554,15 +1556,20 @@ static int run_ppc(struct Player *pl, int *finished, int *failed)
             off = 0;
         }
 
-        t_a = pl_eclock();
         st = ppcdec_decode(d, d->staging + off, staged - off, eof,
                            pl->buf[pl->cur] + pl->fill * 2, AUDIO_FRAMES - pl->fill);
+        /* how busy the PowerPC is: its own clock while decoding, against
+           its clock over the last second */
+        if (!tb_have) { tb_first = d->job->pad[4]; tb_have = 1; }
+        tb_busy += d->job->pad[5] - d->job->pad[4];
+        tb_last = d->job->pad[5];
         t_b = pl_eclock();
-        /* the time spent in the PowerPC call: shows the PPC is really decoding */
-        acc += t_b - t_a;
         if (t_b - t_win > pl_eclock_hz) {
-            ps->dec_pct = (UBYTE)((unsigned long long)acc * 100 / (t_b - t_win));
-            acc = 0;
+            ULONG span = tb_last - tb_first;
+            ULONG pct = span ? (ULONG)((unsigned long long)tb_busy * 100 / span) : 0;
+            ps->dec_pct = (UBYTE)(pct > 100 ? 100 : pct);
+            tb_busy = 0;
+            tb_have = 0;
             t_win = t_b;
         }
         off += d->job->in_taken;
