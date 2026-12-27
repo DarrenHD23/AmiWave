@@ -3920,7 +3920,11 @@ static void dbg(const char *what)
         PutStr((STRPTR)"AmiWave: ");
         PutStr((STRPTR)what);
         PutStr((STRPTR)"\n");
+#ifdef __amigaos4__
+        FFlush(Output());
+#else
         Flush(Output());
+#endif
     }
 }
 
