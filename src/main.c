@@ -193,6 +193,7 @@ static LONG hq_fb_size;
 static BOOL reopen_pending;
 static int skin_mode;           /* the main window shows a Winamp skin */
 static int sk_vis;              /* the skin's visualiser: SkinState.vis_mode */
+static const char *start_fail;  /* why AmiWave couldn't start */
 static void skin_scan(void);
 static BOOL skin_wanted(void);
 static int random_track(void);
@@ -3905,7 +3906,6 @@ static void reopen_main_window(void)
 
 /* says why AmiWave can't start: in the Shell it was started from, or in a
    requester when it came from Workbench */
-static const char *start_fail;
 static void say_fail(int from_wb)
 {
     if (!start_fail) start_fail = "AmiWave couldn't start (out of memory?)";
