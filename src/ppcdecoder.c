@@ -374,6 +374,7 @@ BOOL ppcgfx_start(struct PPCGfx *g, const struct HQState *st, ULONG *px)
     c->st.perf = copy_text(c->perf, st->perf);
     j->cmd = AWPPC_CMD_GFX_RENDER;
     j->in = (ULONG)&c->st;
+    j->in_len = sizeof(*c);          /* for the PPC to drop from its cache */
     j->out = (ULONG)px;
     j->status = AWPPC_ERR_CMD;
     memset(&g->pa, 0, sizeof(g->pa));

@@ -85,6 +85,8 @@ HIDDEN size_t strlen(const char *s)
 
 /* ---- commands --------------------------------------------------------------- */
 
+HIDDEN void aw_dc_flush(const void *p, unsigned long len);
+
 HIDDEN long aw_gfx_main(struct AWPPCJob *j)
 {
     switch (j->cmd) {
@@ -104,9 +106,16 @@ HIDDEN long aw_gfx_main(struct AWPPCJob *j)
     case AWPPC_CMD_GFX_FREE:
         hq_free();
         return AWPPC_OK;
-    case AWPPC_CMD_GFX_RENDER:
+    case AWPPC_CMD_GFX_RENDER: {
+        struct HQState *s = (struct HQState *)j->in;
+        int ok;
         if (!heap_base) return AWPPC_ERR_CMD;
-        return hq_render((struct HQState *)j->in, (uint32_t *)j->out) ? AWPPC_OK : AWPPC_ERR_HEAP;
+        aw_dc_flush(s, j->in_len);                  /* the state the 68k copied */
+        ok = hq_render(s, (uint32_t *)j->out);
+        aw_dc_flush((void *)j->out, (unsigned long)s->w * s->h * 4);   /* the picture */
+        aw_dc_flush(s, j->in_len);                  /* and what changed, for the 68k */
+        return ok ? AWPPC_OK : AWPPC_ERR_HEAP;
+    }
     }
     return AWPPC_ERR_CMD;
 }

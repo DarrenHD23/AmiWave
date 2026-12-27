@@ -117,6 +117,20 @@ static void mad_stop(void)
     st->mad_ready = 0;
 }
 
+/* The PPC's data cache and memory the 68k shares: on cards where the two
+   don't watch each other's caches (PCI cards like the Sonnet, with
+   SonnetAmiga's powerpc.library) a stale line here would give the 68k old
+   sound (static) or the PPC old input. So every shared block is written
+   out and dropped from the cache: what the 68k wrote before reading it,
+   and what the PPC wrote before going back */
+HIDDEN void aw_dc_flush(const void *p, unsigned long len)
+{
+    unsigned long a = (unsigned long)p & ~31UL, e = (unsigned long)p + len;
+    if (!p || !len) return;
+    for (; a < e; a += 32) __asm__ volatile("dcbf 0,%0" : : "r"(a) : "memory");
+    __asm__ volatile("sync" : : : "memory");
+}
+
 static unsigned long remaining(void)
 {
     if (!st->stream.buffer || !st->stream.next_frame) return 0;
@@ -172,8 +186,10 @@ static long decode(struct AWPPCJob *j)
 
     /* 2. new input */
     j->in_taken = 0;
-    if (j->in_len)
+    if (j->in_len) {
+        aw_dc_flush((const void *)j->in, j->in_len);     /* what the 68k just put there */
         j->in_taken = feed((const unsigned char *)j->in, j->in_len);
+    }
     else if (j->eof && !st->guard_added)
         add_guard();
 
@@ -234,6 +250,7 @@ static long decode(struct AWPPCJob *j)
     }
     if (n >= max && status != AWPPC_ERR_DECODE) status = AWPPC_OK;
 
+    aw_dc_flush(out, n * 4);            /* the sound, out to memory for the 68k */
     j->out_frames = n;
     j->samplerate = out_rate ? out_rate : st->rate;
     j->bitrate = st->bitrate;
@@ -244,7 +261,18 @@ static long decode(struct AWPPCJob *j)
 
 HIDDEN long aw_gfx_main(struct AWPPCJob *j);
 
+static long ppc_main(struct AWPPCJob *j);
+
 HIDDEN long aw_ppc_main(struct AWPPCJob *j)
+{
+    long r;
+    aw_dc_flush(j, sizeof(*j));         /* the job as the 68k wrote it */
+    r = ppc_main(j);
+    aw_dc_flush(j, sizeof(*j));         /* and the answers back to it */
+    return r;
+}
+
+static long ppc_main(struct AWPPCJob *j)
 {
     long status;
 
