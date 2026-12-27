@@ -160,6 +160,10 @@ History
       is let go when stopped or paused. All 18 visualiser styles in skins.
       Smaller seek knob and title text. Says why when it can't start.
       About 30% smaller program (packed fonts, one Layer III decoder).
+      Radio: steadier streams (the network read ~10 times a second, more
+      sound queued), reconnects by itself after a stall, Network receive
+      window setting, "Buffer n KB" figure. Radio window: resizable, opens
+      beside the main window, Recent searches drop-down, Copy link.
       Archives without directory entries.
 1.2   Winamp 2.x skins (.wsz) for the main window, with the equaliser and
       the playlist, at 1x, 1.5x or 2x, and a status line with the decoder's

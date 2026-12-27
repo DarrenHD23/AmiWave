@@ -45,8 +45,28 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
   than 2 seconds, so the sound card's driver (and its task) goes quiet too.
 - **Skins show all 18 AmiWave visualiser styles** in the skin's display, in
   the skin's colours.
-- **Look**: a smaller seek-bar knob that clears the buttons, slightly smaller
-  title and artist text, and the timings on one line.
+- **Radio streams play steadily**: AmiWave takes in the network about ten
+  times a second instead of only when the decoder wants more, so the server
+  never has to stop and wait, and radio streams keep about 0.75 s of sound
+  queued for AHI (local files keep about 0.37 s), so network and https work
+  can't leave the sound card empty. A stream that stalls (12 s without
+  data), breaks off or is ended by the server **reconnects by itself**
+  ("Reconnecting...", up to 5 times in a row).
+- **Settings ▸ Network receive window**: 32 KB (normal), 64 KB or 128 KB,
+  how much a radio server may send ahead. Kept in the prefs; used from the
+  next station on.
+- **Under the buttons**, for radio: `Buffer n KB`, how much of the stream
+  is waiting in AmiWave's own buffer (up to about 190 KB, some 12 s at
+  128 kbit/s); and with the 68k decoders, `MP3 errors n` if frames had to
+  be skipped.
+- **Radio stations window**: it can be resized (the list takes the room),
+  opens beside the main window when the screen has space for it (right,
+  left, below or above), has a **Recent** drop-down with your last 10
+  searches (kept in `AmiWave-Searches.txt`), and a **Copy link** button
+  (or **C**) that puts the station's stream address on the clipboard.
+- **Look**: a smaller seek-bar knob that clears the buttons, smaller song
+  title and artist text, larger "volume" text in small windows, and the
+  timings on one line.
 - **If AmiWave can't start**, it says why, in the Shell or in a requester.
   For a trace of the start, `setenv AmiWave/Debug 1` before running it.
 - **A smaller program**: the classic AmiWave is about 360 KB instead of
@@ -186,6 +206,15 @@ directory:
 - **Favourite on/off** (or **F**) stars it; stars show as `*` in the list,
   and *Your favourites* lists them. They are the same favourites as the
   main window's star.
+- **Recent**: a drop-down of your last 10 searches; pick one to search
+  again. They are kept in `AmiWave-Searches.txt` next to the program.
+- **Copy link** (or **C**) puts the station's stream address on the
+  clipboard, to paste into a browser, an editor or another player.
+
+The window can be resized, and opens next to the main window when the screen
+has room. While a station plays, `Buffer n KB` under the main window's
+buttons shows how much of the stream is waiting. If a station stalls or
+breaks off, AmiWave reconnects to it by itself.
 
 Only stations AmiWave can play are listed: MP3 streams (https:// needs AmiSSL, or MorphOS 3.20).
 The search runs in the background, so the player keeps going meanwhile.
@@ -334,7 +363,9 @@ Hold the right mouse button over the AmiWave window:
   Visualiser (Off, 3 LED wall modes and 18 visualiser styles), Colours (Sunset / Ocean / Fire / Amiga),
   Window (AmiWave style / Standard window), Winamp skin (None / the skins in
   `skins` / Normal, 1.5x or Double size), Graphics (Smooth true colour /
-  Classic, fewer colours), Frame rate (25 / 12 per second), Draw on the PowerPC, Show timings
+  Classic, fewer colours), Frame rate (25 / 12 per second), Draw on the PowerPC,
+  Write straight to the screen, Draw on the ZZ9000, Show timings, Network
+  receive window (32 / 64 / 128 KB)
 
 ## Speed
 
@@ -382,8 +413,9 @@ change. If it still takes too much CPU:
   seconds; AmiWave's status line says "starting the driver..." until then.
 - **Settings ▸ Show timings** (key `I`) puts the time per frame in the status
   line: `draw` (building the picture), `copy` (getting it to the screen),
-  `fft` (the spectrum maths), the frames drawn per second, and how much of the
-  CPU the display takes in all. The frame rate always opens the status line,
+  `fft` (the spectrum maths), all in milliseconds, the frames drawn per
+  second, and at the end the share of the CPU the window takes in all over
+  the last second (decoding not included). The frame rate always opens the status line,
   and the decoder's figures are always shown at the top right (on the status
   line with the classic graphics): `68k decode` and `68k synth` (the share of the
   time the 68k spends on each), `DSP synth` (how busy the DSP3210 decoder keeps
