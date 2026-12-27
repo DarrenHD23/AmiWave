@@ -194,6 +194,8 @@ static BOOL reopen_pending;
 static int skin_mode;           /* the main window shows a Winamp skin */
 static int sk_vis;              /* the skin's visualiser: SkinState.vis_mode */
 static const char *start_fail;  /* why AmiWave couldn't start */
+static int reopen_failed;
+static void dbg(const char *what);
 static void skin_scan(void);
 static BOOL skin_wanted(void);
 static int random_track(void);
@@ -3510,6 +3512,7 @@ static void handle_window(void)
 
         switch (cls) {
         case IDCMP_CLOSEWINDOW:
+            dbg("close gadget");
             quit = TRUE;
             break;
         case IDCMP_MENUPICK:
@@ -3900,7 +3903,24 @@ static void reopen_main_window(void)
     if (!open_main_window(left, top, cw, ch)) {
         /* fall back to the other style rather than vanish */
         app.winstyle = app.winstyle == WS_STANDARD ? WS_BORDERLESS : WS_STANDARD;
-        if (!open_main_window(left, top, cw, ch)) quit = TRUE;
+        if (!open_main_window(left, top, cw, ch)) { quit = TRUE; reopen_failed = 1; }
+    }
+}
+
+/* with ENV:AmiWave/Debug set, AmiWave says in the Shell what it is doing
+   while it starts (to find where a start goes wrong) */
+static int dbg_on = -1;
+static void dbg(const char *what)
+{
+    if (dbg_on < 0) {
+        char v[8];
+        dbg_on = GetVar((STRPTR)"AmiWave/Debug", (STRPTR)v, sizeof(v), 0) >= 0;
+    }
+    if (dbg_on && Output()) {
+        PutStr((STRPTR)"AmiWave: ");
+        PutStr((STRPTR)what);
+        PutStr((STRPTR)"\n");
+        Flush(Output());
     }
 }
 
@@ -3946,16 +3966,20 @@ int main(int argc, char **argv)
     InitSemaphore(&app.ps.lock);
     (void)version;
 
+    dbg("main started");
     load_prefs();
+    dbg("prefs read");
     norm_w = pref_w;
     norm_h = pref_h;
     skin_scan();
     skin_apply();
+    dbg("skins looked at");
     pl_load(&app.pl, PLAYLIST_FILE);
     pl_load(&app.favs, FAVS_FILE);
     first_new = app.pl.count;
     newargs = add_args(argc, argv);
     if (app.pl.count == 0) default_stations();
+    dbg("playlist read");
 
     sigbit = AllocSignal(-1);
     if (sigbit < 0) { start_fail = "no free signal"; goto out; }
@@ -3964,11 +3988,13 @@ int main(int argc, char **argv)
     app.ps.volume = app.volume;
     app.ps.decoder_pref = app.decoder;
 
+    dbg("starting the player");
     if (!player_start(&app.ps)) {
         start_fail = "can't start the player process";
         goto out;
     }
 
+    dbg("player started");
     app.scr = LockPubScreen(NULL);
     if (!app.scr) { start_fail = "can't lock the Workbench screen"; goto out; }
 
@@ -3984,6 +4010,7 @@ int main(int argc, char **argv)
         if (!ICyberGfx) { CloseLibrary(CyberGfxBase); CyberGfxBase = NULL; }
     }
 #endif
+    dbg("opening the window");
     if (!open_main_window(pref_x, pref_y, pref_w, pref_h)) {
         if (!start_fail) start_fail = "can't open the window";
         UnlockPubScreen(NULL, app.scr);
@@ -4012,8 +4039,10 @@ int main(int argc, char **argv)
         dspvis_open(err);         /* quietly falls back to the CPU */
     }
 
+    dbg("window open, timer running");
     obtain_pens();
     render();
+    dbg("first frame drawn");
 
     if (newargs > 0) app_play(first_new);
 
@@ -4028,6 +4057,7 @@ int main(int argc, char **argv)
 
     start_timer();
     rc = 0;
+    dbg("running");
 
     while (!quit) {
         ULONG winsig = 1UL << app.win->UserPort->mp_SigBit;
@@ -4036,7 +4066,7 @@ int main(int argc, char **argv)
         ULONG rsig = radiowin_sigmask();
         ULONG sigs = Wait(winsig | timsig | plsig | rsig | app.ps.gui_sigmask | SIGBREAKF_CTRL_C);
 
-        if (sigs & SIGBREAKF_CTRL_C) quit = TRUE;
+        if (sigs & SIGBREAKF_CTRL_C) { dbg("Ctrl-C"); quit = TRUE; }
         if (sigs & app.ps.gui_sigmask) status_changed();
         if (sigs & winsig) handle_window();
         if (reopen_pending) reopen_main_window();
@@ -4093,6 +4123,7 @@ int main(int argc, char **argv)
 
 out:
     if (rc) say_fail(argc == 0);
+    else dbg(reopen_failed ? "quits: the window couldn't be opened again" : "quits");
     if (meter) {
         RemSemaphore(&meter->sem);
         ObtainSemaphore(&meter->sem);       /* anyone still reading is done */
