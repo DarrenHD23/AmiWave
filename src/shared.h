@@ -65,6 +65,8 @@ struct PlayerShared {
     unsigned char mhi_lg[128];  /* MHI: spectrum read from the MP3 data   */
     volatile ULONG mhi_seq;     /* changes when mhi_lg does               */
     volatile int spec_off;      /* the visualiser is off: no MHI spectra needed */
+    volatile ULONG ahi_dry;     /* times AHI played all it had before the next buffer came */
+    volatile ULONG net_kb;      /* a radio stream: KB waiting in AmiWave's buffer */
     volatile ULONG mhi_dry;     /* times the MHI driver had no buffer left (this track) */
     volatile int mhi_eq;        /* EQ_... preset for the MHI driver       */
     /* the graphic equaliser (68k libmad decoding and 10-band MHI drivers):

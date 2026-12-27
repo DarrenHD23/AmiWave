@@ -1149,6 +1149,17 @@ static void build_texts(const char **title, const char **artist, char *status, i
                 perf_add(q);
             }
         }
+        /* radio: how much is waiting, and any gaps in the sound */
+        if (disp_stream && strncmp(disp_decoder, "MHI", 3)) {
+            char q[40];
+            sprintf(q, "net %lu KB", (unsigned long)app.ps.net_kb);
+            perf_add(q);
+        }
+        if (app.ps.ahi_dry) {
+            char q[40];
+            sprintf(q, "AHI ran dry %lu", (unsigned long)app.ps.ahi_dry);
+            perf_add(q);
+        }
     }
     if (decoder_note > 0) {
         /* one name per DEC_ value (shared.h): the compiler checks the count */

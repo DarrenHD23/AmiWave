@@ -311,6 +311,8 @@ static void ahi_send(struct Player *pl)
     r->ahir_Volume = (LONG)pl->ps->volume << 10;     /* 64 -> 0x10000 */
     r->ahir_Position = 0x8000;
     r->ahir_Link = pl->pending[o] ? pl->req[o] : NULL;
+    /* the one before already finished: the sound had a gap */
+    if (pl->pending[o] && CheckIO((struct IORequest *)pl->req[o])) pl->ps->ahi_dry++;
     SendIO((struct IORequest *)r);
     pl->pending[c] = 1;
     pl->frames_in[c] = pl->fill;
@@ -320,6 +322,7 @@ static void ahi_send(struct Player *pl)
     pl->fill = 0;
     /* a radio stream: take in what has arrived before waiting */
     src_pump(&pl->src);
+    if (pl->src.is_net) pl->ps->net_kb = src_buffered(&pl->src) / 1024;
     /* wait for the older buffer: when it is done, ours is playing */
     ahi_wait(pl, o);
 #if !defined(AW_NO_DSP) && defined(__mc68000__)
@@ -987,6 +990,8 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     ps->dec_pct = ps->synth_pct = 0;
     ps->dec_pm = 0;
     ps->mhi_dry = 0;
+    ps->ahi_dry = 0;
+    ps->net_kb = 0;
     mhi_carry_n = 0;
     mhi_bufsize(ps->mhi_driver);
     if (pl->mhi_keep) {
