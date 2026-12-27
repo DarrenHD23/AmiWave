@@ -184,6 +184,16 @@ jobs:
         run: |
           make -j2 TARGET=${{ matrix.target }} AMISSL=/tmp/amissl/AmiSSL/Developer dist
           ls -la build/${{ matrix.target }}/AmiWave AmiWave-${{ matrix.target }}.*
+      - name: OS4 start-up tests
+        if: matrix.target == 'os4'
+        run: |
+          mkdir -p t/AmiWaveTests && cd t
+          ppc-amigaos-gcc -mcrt=newlib -O1 -o AmiWaveTests/Test1 ../tools/os4test/hello.c
+          ppc-amigaos-gcc -mcrt=newlib -O1 -DWITH_AUTO -o AmiWaveTests/Test2 ../tools/os4test/hello.c -lauto
+          ppc-amigaos-gcc -mcrt=newlib -O1 -DWITH_PRINTF -o AmiWaveTests/Test3 ../tools/os4test/hello.c
+          ppc-amigaos-strip AmiWaveTests/Test* || true
+          lha ao5 ../AmiWave-os4-tests.lha AmiWaveTests/Test1 AmiWaveTests/Test2 AmiWaveTests/Test3
+          lha v ../AmiWave-os4-tests.lha
       - uses: actions/upload-artifact@v4
         with:
           name: AmiWave-${{ matrix.target }}
