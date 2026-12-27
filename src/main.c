@@ -1080,7 +1080,8 @@ static void build_texts(const char **title, const char **artist, char *status, i
                     (arm_gfx && app.armgfx && arm_scr_ok && hq_active) ? "ARM wait" :
                     (ppc_gfx && app.ppcgfx && hq_active) ? "PPC wait" : "draw",
                     a, copy_path, b, c, (unsigned long)t_load);
-            if (strcmp(disp_decoder, "DSP decoding") == 0) strcat(status, "  DSP decoding");
+            /* which decoder is playing, so the timings don't hide it */
+            if (disp_decoder[0]) { strcat(status, "  "); strncat(status, disp_decoder, 23); }
 
         } else {
         if (disp_bitrate) sprintf(status + strlen(status), "   %lu kbps", (unsigned long)disp_bitrate);
@@ -1116,6 +1117,7 @@ static void build_texts(const char **title, const char **artist, char *status, i
             if (strcmp(disp_decoder, "mpega") == 0 && app.ps.dec_pct) {
                 sprintf(q, "mpega decode %d%%", app.ps.dec_pct); perf_add(q);
             }
+            if (strcmp(disp_decoder, "PPC") == 0) perf_add("PowerPC decoding");
             if (strncmp(disp_decoder, "68k+DSP", 7) == 0 && app.ps.dec_pct) {
                 sprintf(q, "68k decode %d%%", app.ps.dec_pct); perf_add(q);
                 if (dsp_busy_pct >= 0) { sprintf(q, "DSP synth %d%%", dsp_busy_pct); perf_add(q); }
