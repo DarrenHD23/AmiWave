@@ -1108,6 +1108,17 @@ static void build_texts(const char **title, const char **artist, char *status, i
     }
     /* the figures under the buttons, whatever Show timings says */
     if (disp_state == PS_PLAYING || disp_state == PS_PAUSED) {
+        /* gaps and skipped frames first: only three lines fit there */
+        if (app.ps.ahi_dry) {
+            char q[40];
+            sprintf(q, "AHI ran dry %lu", (unsigned long)app.ps.ahi_dry);
+            perf_add(q);
+        }
+        if (app.ps.mp3_err) {
+            char q[40];
+            sprintf(q, "MP3 errors %lu", (unsigned long)app.ps.mp3_err);
+            perf_add(q);
+        }
         {
             char q[40];
             if (strcmp(disp_decoder, AW_CPU) == 0 && strcmp(AW_CPU, "PPC") && app.ps.synth_pct + app.ps.dec_pct) {
@@ -1136,7 +1147,12 @@ static void build_texts(const char **title, const char **artist, char *status, i
             aw_strlcpy(nm, f, sizeof(nm));
             e = strstr(nm, ".library");
             if (e) *e = 0;
-            sprintf(q_mhi, "MHI %s", nm);
+            sprintf(q_mhi, "MHI %s",         /* radio: how much is waiting */
+        if (disp_stream && strncmp(disp_decoder, "MHI", 3)) {
+            char q[40];
+            sprintf(q, "net %lu KB", (unsigned long)app.ps.net_kb);
+            perf_add(q);
+        }nm);
             perf_add(q_mhi);
             if (app.ps.dec_pct) {
                 char q[40];
@@ -1149,22 +1165,7 @@ static void build_texts(const char **title, const char **artist, char *status, i
                 perf_add(q);
             }
         }
-        /* radio: how much is waiting, and any gaps in the sound */
-        if (disp_stream && strncmp(disp_decoder, "MHI", 3)) {
-            char q[40];
-            sprintf(q, "net %lu KB", (unsigned long)app.ps.net_kb);
-            perf_add(q);
-        }
-        if (app.ps.mp3_err) {
-            char q[40];
-            sprintf(q, "MP3 errors %lu", (unsigned long)app.ps.mp3_err);
-            perf_add(q);
-        }
-        if (app.ps.ahi_dry) {
-            char q[40];
-            sprintf(q, "AHI ran dry %lu", (unsigned long)app.ps.ahi_dry);
-            perf_add(q);
-        }
+
     }
     if (decoder_note > 0) {
         /* one name per DEC_ value (shared.h): the compiler checks the count */

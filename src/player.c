@@ -990,8 +990,6 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     ps->dec_pct = ps->synth_pct = 0;
     ps->dec_pm = 0;
     ps->mhi_dry = 0;
-    ps->ahi_dry = 0;
-    ps->mp3_err = 0;
     ps->net_kb = 0;
     mhi_carry_n = 0;
     mhi_bufsize(ps->mhi_driver);
@@ -1938,6 +1936,9 @@ static int play(struct Player *pl)
     ps->duration = 0;
     ps->seekable = 0;
     ps->finished = 0;
+    ps->ahi_dry = 0;
+    ps->mp3_err = 0;
+    ps->net_kb = 0;
     ps->is_stream = (strncmp(pl->url, "http", 4) == 0);
     ReleaseSemaphore(&ps->lock);
 
