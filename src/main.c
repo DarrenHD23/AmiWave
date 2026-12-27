@@ -3921,15 +3921,15 @@ static int dbg_on = -1;
 static int ctor_dbg(void)
 {
     char v[8];
-    return IDOS && IDOS->GetVar((STRPTR)"AmiWave/Debug", (STRPTR)v, sizeof(v), 0) >= 0;
+    return IDOS && GetVar((STRPTR)"AmiWave/Debug", (STRPTR)v, sizeof(v), 0) >= 0;
 }
 static void __attribute__((constructor(101))) aw_ctor_first(void)
 {
-    if (ctor_dbg()) { IDOS->PutStr((STRPTR)"AmiWave: start-up begins\n"); IDOS->FFlush(IDOS->Output()); }
+    if (ctor_dbg()) { PutStr((STRPTR)"AmiWave: start-up begins\n"); FFlush(Output()); }
 }
 static void __attribute__((constructor(65000))) aw_ctor_last(void)
 {
-    if (ctor_dbg()) { IDOS->PutStr((STRPTR)"AmiWave: start-up nearly done\n"); IDOS->FFlush(IDOS->Output()); }
+    if (ctor_dbg()) { PutStr((STRPTR)"AmiWave: start-up nearly done\n"); FFlush(Output()); }
 }
 #endif
 
