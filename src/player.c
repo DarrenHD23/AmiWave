@@ -998,6 +998,8 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     ULONG spec_acc = 0, spec_win = pl_eclock();   /* E-clock: the 68k's time in the spectra */
     struct { int i; LONG off; } spq[MHI_NBUF];    /* buffers whose spectra are still to read, oldest first */
     int spq_n = 0, spec_skip = 0;
+    ULONG spec_t = 0;
+    LONG spec_budget = 0;
     ULONG tail = 0;                     /* polls since the last buffer went to the driver */
     unsigned long long done = 0;        /* audio bytes played (returned by the driver) */
     unsigned long long qbytes = 0;      /* audio bytes given to the driver */
@@ -1226,7 +1228,17 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             } \
         } while (0)
         if (spec && started && ps->spec_off) { spq_n = 0; spec_skip = 1; ps->dec_pct = 0; }
-        if (spec && spq_n) SPEC_FEED(6144, -1);
+        if (spec && spq_n) {
+            /* at about twice the speed the music plays (not as fast as the
+               68k can), so the work is spread out evenly instead of a burst
+               each time the driver takes a buffer */
+            ULONG now_ = pl_eclock(), rate_ = (ps->bitrate ? ps->bitrate : 192) * 1000 / 8 * 2;
+            if (!spec_t) spec_t = now_;
+            spec_budget += (LONG)((unsigned long long)(now_ - spec_t) * rate_ / pl_eclock_hz);
+            spec_t = now_;
+            if (spec_budget > 8192) spec_budget = 8192;
+            if (spec_budget >= 512) { LONG b_ = spec_budget; SPEC_FEED(b_, -1); spec_budget = 0; }
+        }
 
         /* buffers the driver has finished with: that one and all before it */
         {
