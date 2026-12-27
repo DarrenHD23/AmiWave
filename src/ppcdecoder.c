@@ -329,6 +329,16 @@ struct PPCGfx *ppcgfx_open(ULONG max_pixels, char *err)
        its PowerPC reaches Amiga memory only through a slow emulation, so it
        draws into a picture in its own memory and the 68k copies from it */
     g->sonnet = g->d.base->lib_Version >= 17;
+    /* ...but tried on a Sonnet G3 in an A4000 it cost the 68k more than
+       drawing itself (11-14 fps, 70% CPU against 24 fps, 50%): reading the
+       picture back over PCI is too slow. So the 68k draws there. */
+    if (g->sonnet) {
+        aw_strlcpy(err, "SonnetLibrary - the 68k draws faster", 128);
+        CloseLibrary(g->d.base);
+        g->d.base = NULL;
+        FreeVec(g);
+        return NULL;
+    }
     if (!load_module(&g->d, err)) { ppcgfx_close(g); return NULL; }
     /* background and overlay buffers, plus room for fonts and the rest */
     g->gheap_size = max_pixels * 8 + 3 * 1024 * 1024;
