@@ -105,6 +105,7 @@ struct PlayerShared {
     volatile ULONG vis_frames[2];
     volatile int   vis_idx;
     volatile ULONG vis_seq;
+    volatile ULONG vis_t0;      /* E-clock (low word) when that block began to play */
 };
 
 /* player.c */

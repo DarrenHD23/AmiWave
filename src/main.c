@@ -2018,7 +2018,14 @@ static void update_vis_levels(void)
         } else
             ticks_since_vis++;
         if (frames >= VIS_SAMPLES) {
-            off = ticks_since_vis * step;
+            /* where the music is in that block: by the clock, so it stays in
+               step whatever frame rate the window manages */
+            eclock();
+            if (eclock_freq && TimerBase) {
+                ULONG el = eclock() - ps->vis_t0;
+                off = (ULONG)((unsigned long long)el * (disp_rate ? disp_rate : 44100) / eclock_freq);
+            } else
+                off = ticks_since_vis * step;
             if (off > frames - VIS_SAMPLES) off = frames - VIS_SAMPLES;
             for (i = 0; i < VIS_SAMPLES; i++) vis_window[i] = ps->vis[idx][off + i];
             if (dspvis_active()) {

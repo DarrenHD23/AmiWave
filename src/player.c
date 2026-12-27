@@ -299,6 +299,7 @@ static void publish_vis(struct Player *pl, int idx)
         o[i] = (WORD)(((LONG)b[i * 2] + (LONG)b[i * 2 + 1]) >> 1);
     ps->vis_frames[w] = frames;
     ps->vis_idx = w;
+    ps->vis_t0 = pl_eclock();
     ps->vis_seq++;
 }
 
