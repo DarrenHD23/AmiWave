@@ -1155,6 +1155,11 @@ static void build_texts(const char **title, const char **artist, char *status, i
             sprintf(q, "net %lu KB", (unsigned long)app.ps.net_kb);
             perf_add(q);
         }
+        if (app.ps.mp3_err) {
+            char q[40];
+            sprintf(q, "MP3 errors %lu", (unsigned long)app.ps.mp3_err);
+            perf_add(q);
+        }
         if (app.ps.ahi_dry) {
             char q[40];
             sprintf(q, "AHI ran dry %lu", (unsigned long)app.ps.ahi_dry);

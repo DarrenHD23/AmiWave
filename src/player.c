@@ -991,6 +991,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     ps->dec_pm = 0;
     ps->mhi_dry = 0;
     ps->ahi_dry = 0;
+    ps->mp3_err = 0;
     ps->net_kb = 0;
     mhi_carry_n = 0;
     mhi_bufsize(ps->mhi_driver);
@@ -2175,7 +2176,7 @@ static int play(struct Player *pl)
         eq_refresh(ps, pl->rate ? pl->rate : 44100);
         if (mad_frame_decode(fp, &d->stream)) {
             if (d->stream.error == MAD_ERROR_BUFLEN) continue;
-            if (MAD_RECOVERABLE(d->stream.error)) continue;
+            if (MAD_RECOVERABLE(d->stream.error)) { if (started) ps->mp3_err++; continue; }
             set_state(pl, PS_ERROR, "MP3 decoding error");
             ahi_stop(pl);
             goto done_err;
