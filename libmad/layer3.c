@@ -2557,11 +2557,10 @@ void III_imdct_lo(mad_fixed_t const X[18], mad_fixed_t output[36],
  * DESCRIPTION:	decode frame main_data
  */
 /* AmiWave: when set, III_decode stops after the first granule's frequency
-   lines and hands them to aw_l3_spectrum_hook (the visualiser's spectrum
-   while an MHI card plays). Set only by mp3spec.c, around its own call,
-   in the player task that does all the decoding. */
-int volatile aw_l3_spec_only;
-void aw_l3_spectrum_hook(mad_fixed_t (*xr)[576], unsigned int nch, unsigned int samplerate);
+   lines and hands them to this function (the visualiser's spectrum while
+   an MHI card plays). Set only by mp3spec.c, around its own call, in the
+   player task that does all the decoding. */
+void (*volatile aw_l3_spec_only)(mad_fixed_t (*xr)[576], unsigned int nch, unsigned int samplerate);
 
 # if !defined(AW_L3_SPECTRUM)
 /* AmiWave: the graphic equaliser. The player points this at 576 gains for
@@ -2679,7 +2678,7 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
     if (aw_l3_spec_only) {
       /* AmiWave: only the spectrum of the first granule is wanted (for the
          visualiser while an MHI card plays); skip the rest of the decoding */
-      aw_l3_spectrum_hook(xr, nch, header->samplerate);
+      aw_l3_spec_only(xr, nch, header->samplerate);
       return MAD_ERROR_NONE;
     }
 

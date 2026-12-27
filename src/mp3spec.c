@@ -16,7 +16,7 @@
 
 /* libmad's own Layer III decoder, told to stop at the spectrum */
 int mad_layer_III(struct mad_stream *stream, struct mad_frame *frame);
-extern int volatile aw_l3_spec_only;
+extern void (*volatile aw_l3_spec_only)(mad_fixed_t (*xr)[576], unsigned int nch, unsigned int samplerate);
 
 #define INSZ 16384
 
@@ -127,9 +127,9 @@ void mp3spec_feed(struct Mp3Spec *ms, const unsigned char *data, long len)
             fpos = ms->in_pos + (unsigned long)(ms->stream.this_frame - ms->in);
             if (ms->frame.header.layer != MAD_LAYER_III) continue;
             cur_ok = 0;
-            aw_l3_spec_only = 1;
+            aw_l3_spec_only = aw_l3_spectrum_hook;
             r = mad_layer_III(&ms->stream, &ms->frame);
-            aw_l3_spec_only = 0;
+            aw_l3_spec_only = NULL;
             if (r == -1 && !cur_ok) {
                 if (ms->stream.error == MAD_ERROR_BUFLEN) break;
                 continue;                 /* e.g. the bit reservoir isn't there yet */
