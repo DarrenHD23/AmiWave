@@ -60,7 +60,7 @@ struct SocketIFace *ISocket = NULL;
 #define AW_EINTR       4
 
 #define CONNECT_TIMEOUT 12
-#define READ_TIMEOUT    20
+#define READ_TIMEOUT    12      /* seconds without data: the stream has stalled */
 
 /* ------------------------------------------------------------------ */
 /* small helpers                                                        */

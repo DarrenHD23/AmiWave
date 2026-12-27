@@ -89,6 +89,8 @@ struct Player {
     WORD                *buf[NBUF_MAX];
     int                  cur;
     int                  nb;         /* buffers in use (2) */
+    int                  retries;    /* radio: reconnections in a row */
+    int                  reconnect;  /* this play() is a reconnection */
     ULONG                afr;        /* frames per buffer: FRAMES_FILE, or FRAMES_NET for radio */
     ULONG                fill;
     ULONG                dsp_ahead;  /* frames the DSP has queued, past fill */
@@ -1948,6 +1950,19 @@ static void eq_refresh(struct PlayerShared *ps, ULONG rate)
     aw_eq_gain = eq_tab;
 }
 
+/* may a radio stream that stopped be connected again? It must have been
+   playing; after a minute of good playing the count starts over */
+static int reconnect_ok(struct Player *pl, int started)
+{
+    if (!started) return 0;
+    if (pl->played_rate && pl->played / pl->played_rate > 60) pl->retries = 0;
+    if (pl->retries >= 5) return 0;
+    pl->retries++;
+    pl->reconnect = 1;
+    set_state(pl, PS_CONNECTING, "Reconnecting...");
+    return 1;
+}
+
 static int play(struct Player *pl)
 {
     ULONG t_a = 0, t_b, t_c, t_win = pl_eclock(), acc_dec = 0, acc_syn = 0;
@@ -1958,6 +1973,10 @@ static int play(struct Player *pl)
     struct DspFrames *df = NULL;            /* with the DSP3210 doing the synthesis */
     struct mad_frame *fp = &d->frame;
     ULONG dsub = 0;
+
+    /* a station the user started: a fresh count of reconnections */
+    if (!pl->reconnect) pl->retries = 0;
+    pl->reconnect = 0;
 
     ObtainSemaphore(&ps->lock);
     ps->samplerate = 0;
@@ -2307,6 +2326,13 @@ static int play(struct Player *pl)
 
 finish:
     if (df && finished) while (dsp_output(pl, 1)) ;
+    /* a radio station that just ended (the server let go): connect again,
+       as AmiWave would have to anyway, instead of going on to the next */
+    if (finished && pl->src.is_net && result == PC_NONE && reconnect_ok(pl, started)) {
+        ahi_drain(pl);
+        result = PC_PLAY;
+        goto done_err;
+    }
     if (finished) ahi_drain(pl);
     else ahi_stop(pl);
 
@@ -2318,6 +2344,12 @@ finish:
     notify(pl);
 
 done_err:
+    /* a radio station that broke off while playing (timed out, connection
+       lost): connect again, a few times */
+    if (result == PC_NONE && pl->src.is_net && ps->state == PS_ERROR && reconnect_ok(pl, started)) {
+        ahi_stop(pl);
+        result = PC_PLAY;
+    }
     if (df) {
         dspmp3_close();
         pl->dsp_direct = FALSE;
