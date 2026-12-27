@@ -1147,12 +1147,7 @@ static void build_texts(const char **title, const char **artist, char *status, i
             aw_strlcpy(nm, f, sizeof(nm));
             e = strstr(nm, ".library");
             if (e) *e = 0;
-            sprintf(q_mhi, "MHI %s",         /* radio: how much is waiting */
-        if (disp_stream && strncmp(disp_decoder, "MHI", 3)) {
-            char q[40];
-            sprintf(q, "net %lu KB", (unsigned long)app.ps.net_kb);
-            perf_add(q);
-        }nm);
+            sprintf(q_mhi, "MHI %s", nm);
             perf_add(q_mhi);
             if (app.ps.dec_pct) {
                 char q[40];
@@ -1164,6 +1159,12 @@ static void build_texts(const char **title, const char **artist, char *status, i
                 sprintf(q, "MHI ran dry %lu", (unsigned long)app.ps.mhi_dry);
                 perf_add(q);
             }
+        }
+        /* radio: how much is waiting */
+        if (disp_stream && strncmp(disp_decoder, "MHI", 3)) {
+            char q[40];
+            sprintf(q, "net %lu KB", (unsigned long)app.ps.net_kb);
+            perf_add(q);
         }
 
     }
