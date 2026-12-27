@@ -319,6 +319,16 @@ struct PPCGfx *ppcgfx_open(ULONG max_pixels, char *err)
         FreeVec(g);
         return NULL;
     }
+    /* SonnetLibrary (powerpc.library 17, for PCI cards like the Sonnet):
+       its PowerPC reaches Amiga memory only through a slow emulation and
+       the picture came out garbled, so the 68k draws there */
+    if (g->d.base->lib_Version >= 17) {
+        aw_strlcpy(err, "SonnetLibrary - the 68k draws", 128);
+        CloseLibrary(g->d.base);
+        g->d.base = NULL;
+        FreeVec(g);
+        return NULL;
+    }
     if (!load_module(&g->d, err)) { ppcgfx_close(g); return NULL; }
     /* background and overlay buffers, plus room for fonts and the rest */
     g->gheap_size = max_pixels * 8 + 3 * 1024 * 1024;
