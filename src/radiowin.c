@@ -70,7 +70,7 @@ static struct Node popnodes[NRECENT];
 
 static void recent_labels(void)
 {
-    recent_btn = nrecent ? "Choose a recent search  \x bb" : "No searches yet";
+    recent_btn = nrecent ? "Choose a recent search  \xbb" : "No searches yet";
 }
 
 /* the text on the drop-down button (its own label sits to the left) */
@@ -577,6 +577,7 @@ BOOL radiowin_open(void)
         relayout();
     }
     GT_RefreshWindow(app.radiowin, NULL);
+    recent_face();
     if (shown->n) fill_list();          /* what was there last time */
     else pick_genre(genre);
     return TRUE;
@@ -584,6 +585,7 @@ BOOL radiowin_open(void)
 
 void radiowin_close(void)
 {
+    pop_close();
     if (app.radiowin) {
         if (g_text) aw_strlcpy(text_keep, (char *)((struct StringInfo *)g_text->SpecialInfo)->Buffer, sizeof(text_keep));
         CloseWindow(app.radiowin);
@@ -615,6 +617,7 @@ void radiowin_handle(ULONG sigs)
     BOOL close = FALSE;
 
     if (sig >= 0 && (sigs & (1UL << sig))) results_in();
+    if (popwin) pop_handle();
     if (!app.radiowin) return;
     while (app.radiowin && (im = GT_GetIMsg(app.radiowin->UserPort)) != NULL) {
         ULONG cls = im->Class;
@@ -636,9 +639,12 @@ void radiowin_handle(ULONG sigs)
         case IDCMP_REFRESHWINDOW:
             GT_BeginRefresh(app.radiowin);
             GT_EndRefresh(app.radiowin, TRUE);
+            recent_face();
             break;
         case IDCMP_NEWSIZE:
+            pop_close();
             relayout();
+            recent_face();
             break;
         case IDCMP_VANILLAKEY:
             if (code == 27) close = TRUE;
@@ -653,14 +659,8 @@ void radiowin_handle(ULONG sigs)
             case G_GO: search_text(); break;
             case G_GENRE: pick_genre(code); break;
             case G_RECENT:
-                /* a search from the list: into the box, and search again */
-                if (code >= 1 && code <= nrecent && g_text) {
-                    char what[61];
-                    aw_strlcpy(what, recent[code - 1], sizeof(what));
-                    GT_SetGadgetAttrs(g_text, app.radiowin, NULL, GTST_String, AWT what, TAG_DONE);
-                    search_text();      /* moves it to the top of the list */
-                } else if (g_recent)
-                    GT_SetGadgetAttrs(g_recent, app.radiowin, NULL, GTCY_Active, 0, TAG_DONE);
+                recent_face();          /* the press drew over its text */
+                pop_open();
                 break;
             case G_LIST:
                 selected = code;
