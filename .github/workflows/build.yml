@@ -30,7 +30,7 @@ jobs:
           grep -q "frames 2" result.txt
       - name: Test PPC drawing in qemu
         run: |
-          G="src/hqrender.c src/rgbgfx.c src/viz.c src/fontdata.c"
+          G="src/hqrender.c src/rgbgfx.c src/viz.c src/fontdata.c src/inflate.c"
           powerpc-linux-gnu-gcc -O1 -static -w -Isrc -o gfxtest-ppc ppc/test/gfxtest.c $G
           gcc -O1 -w -Isrc -o gfxtest-host ppc/test/gfxtest.c $G
           qemu-ppc ./gfxtest-ppc AmiWave.ppc > ppc.txt

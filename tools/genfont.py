@@ -56,3 +56,7 @@ for name, path in FONTS:
     o.append("const struct FontData font_%s = { %d, %d, %d, %s_glyphs, %s_data };" % (name, SIZE, asc, desc, name, name))
     o.append("")
 open(sys.argv[1], "w").write("\n".join(o))
+
+# the run-length data is then DEFLATE-packed (see tools/packfont.py)
+import subprocess
+subprocess.check_call([sys.executable, __file__.replace("genfont.py", "packfont.py"), sys.argv[1]])

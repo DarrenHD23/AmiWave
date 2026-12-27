@@ -14,7 +14,9 @@
 #include "mad.h"
 #include "mp3spec.h"
 
-int aw_l3_spectrum_layer(struct mad_stream *stream, struct mad_frame *frame);
+/* libmad's own Layer III decoder, told to stop at the spectrum */
+int mad_layer_III(struct mad_stream *stream, struct mad_frame *frame);
+extern int volatile aw_l3_spec_only;
 
 #define INSZ 16384
 
@@ -105,6 +107,7 @@ void mp3spec_reset(struct Mp3Spec *ms, unsigned long pos)
 
 void mp3spec_feed(struct Mp3Spec *ms, const unsigned char *data, long len)
 {
+    int r;
     while (len > 0) {
         long take = INSZ - ms->inlen;
         if (take > len) take = len;
@@ -124,7 +127,10 @@ void mp3spec_feed(struct Mp3Spec *ms, const unsigned char *data, long len)
             fpos = ms->in_pos + (unsigned long)(ms->stream.this_frame - ms->in);
             if (ms->frame.header.layer != MAD_LAYER_III) continue;
             cur_ok = 0;
-            if (aw_l3_spectrum_layer(&ms->stream, &ms->frame) == -1 && !cur_ok) {
+            aw_l3_spec_only = 1;
+            r = mad_layer_III(&ms->stream, &ms->frame);
+            aw_l3_spec_only = 0;
+            if (r == -1 && !cur_ok) {
                 if (ms->stream.error == MAD_ERROR_BUFLEN) break;
                 continue;                 /* e.g. the bit reservoir isn't there yet */
             }

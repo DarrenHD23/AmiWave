@@ -2556,6 +2556,13 @@ void III_imdct_lo(mad_fixed_t const X[18], mad_fixed_t output[36],
  * NAME:	III_decode()
  * DESCRIPTION:	decode frame main_data
  */
+/* AmiWave: when set, III_decode stops after the first granule's frequency
+   lines and hands them to aw_l3_spectrum_hook (the visualiser's spectrum
+   while an MHI card plays). Set only by mp3spec.c, around its own call,
+   in the player task that does all the decoding. */
+int volatile aw_l3_spec_only;
+void aw_l3_spectrum_hook(mad_fixed_t (*xr)[576], unsigned int nch, unsigned int samplerate);
+
 # if !defined(AW_L3_SPECTRUM)
 /* AmiWave: the graphic equaliser. The player points this at 576 gains for
    the lines of a long block followed by 32 for the subbands of a short one
@@ -2659,26 +2666,22 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
       if (nch == 2 && nz[1] > nzmax) nzmax = nz[1];
       for (ch = 0; ch < nch; ++ch) {
 	unsigned int need, k;
-# if defined(AW_L3_SPECTRUM)
-	need = 576;
-# else
-	if (granule->ch[ch].block_type == 2 || (joint && (header->mode_extension & I_STEREO)))
+	if (aw_l3_spec_only || granule->ch[ch].block_type == 2 || (joint && (header->mode_extension & I_STEREO)))
 	  need = 576;
 	else {
 	  need = ((joint ? nzmax : nz[ch]) + 8 + 17) / 18 * 18;
 	  if (need > 576) need = 576;
 	}
-# endif
 	for (k = nz[ch]; k < need; ++k) xr[ch][k] = 0;
       }
     }
 
-# if defined(AW_L3_SPECTRUM)
-    /* AmiWave: only the spectrum of the first granule is wanted (for the
-       visualiser while an MHI card plays); skip the rest of the decoding */
-    aw_l3_spectrum_hook(xr, nch, header->samplerate);
-    return MAD_ERROR_NONE;
-# endif
+    if (aw_l3_spec_only) {
+      /* AmiWave: only the spectrum of the first granule is wanted (for the
+         visualiser while an MHI card plays); skip the rest of the decoding */
+      aw_l3_spectrum_hook(xr, nch, header->samplerate);
+      return MAD_ERROR_NONE;
+    }
 
     /* joint stereo processing */
 

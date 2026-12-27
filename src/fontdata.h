@@ -15,7 +15,9 @@ struct FontGlyph {
 struct FontData {
     short size, ascent, descent;
     const struct FontGlyph *glyphs;   /* 32..126, then 160..255           */
-    const unsigned char *data;        /* 16 grey levels, run-length packed */
+    const unsigned char *zdata;       /* 16 grey levels, run-length packed,
+                                         then DEFLATE-compressed            */
+    unsigned long zlen, dlen;         /* packed size, run-length size      */
 };
 
 extern const struct FontData font_bold, font_book;

@@ -101,7 +101,7 @@ LDFLAGS  = $(CPU) $(SYS) $(STRIP)
 
 SRC = src/main.c src/player.c src/source.c src/playlist.c src/plwin.c src/vis.c \
       src/ppcdecoder.c src/dspvis.c src/dspmp3.c src/rgbgfx.c src/hqrender.c src/fontdata.c \
-      src/viz.c src/mp3info.c src/mhi.c src/mp3spec.c src/l3spec.c \
+      src/viz.c src/mp3info.c src/mhi.c src/mp3spec.c \
       src/radio.c src/radiowin.c src/tls.c src/zz9k.c src/cardin.c src/armgfx.c \
       src/skin.c src/skinwin.c src/inflate.c
 MAD = libmad/bit.c libmad/fixed.c libmad/frame.c libmad/huffman.c \
@@ -154,6 +154,14 @@ all: $(EXE)
 ppc:
 	$(MAKE) -C ppc
 
+# Parts that aren't time-critical (window handling, menus, skins, the
+# playlist and radio windows, stream set-up) are built for size on the 68k
+# builds; the decoder, the drawing and the player's loops stay at -O2.
+ifneq ($(filter $(TARGET),classic vampire emu68),)
+SMALL = main skinwin plwin radio radiowin skin source tls cardin mp3info playlist
+$(SMALL:%=$(B)/%.o): COMMON = -Os -fomit-frame-pointer -Wall -Wno-pointer-sign -Isrc -Ilibmad
+endif
+
 $(EXE): $(OBJ)
 	$(CC) $(LDFLAGS) -o $@ $(OBJ) $(LIBS)
 
@@ -182,11 +190,6 @@ $(B)/armgfx.o: CFLAGS += $(AAR_INC)
 $(B)/%.o: src/%.c src/*.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -c -o $@ $<
-
-# libmad's Layer III, stopped early (the MHI visualiser): libmad's own flags
-$(B)/l3spec.o: src/l3spec.c libmad/layer3.c
-	@mkdir -p $(B)
-	$(CC) $(MADFLAGS) -c -o $@ $<
 
 $(B)/mad_%.o: libmad/%.c
 	@mkdir -p $(B)

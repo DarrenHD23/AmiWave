@@ -9,7 +9,7 @@ PPCFLAGS = -O2 -mcpu=603e -mtune=604e -fPIC -fvisibility=hidden -ffreestanding \
            -mno-strict-align -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -w -DHAVE_CONFIG_H -DFPM_64BIT -DOPT_ACCURACY \
            -I../libmad -I../src
 MAD = bit fixed frame huffman layer12 layer3 stream synth timer version
-GFX = hqrender rgbgfx viz fontdata
+GFX = hqrender rgbgfx viz fontdata inflate
 OBJ = entry.o ppcdec.o ppcgfx.o libc.o $(MAD:%=mad_%.o) $(GFX:%=gfx_%.o)
 
 all: ../AmiWave.ppc

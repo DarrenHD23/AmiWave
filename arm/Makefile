@@ -4,7 +4,7 @@
 AAR_SDK ?= /opt/aar
 AAR_FREESTANDING := 1
 APP := AmiWave
-SRCS := awarm.c ../src/hqrender.c ../src/rgbgfx.c ../src/viz.c ../src/fontdata.c
+SRCS := awarm.c ../src/hqrender.c ../src/rgbgfx.c ../src/viz.c ../src/fontdata.c ../src/inflate.c
 CFLAGS += -I../src -Wno-error -w -std=gnu11 -O2
 # awarm.c has its own malloc, calloc and strlen: without these GCC makes
 # calloc's malloc + memset into a call to calloc, which never returns

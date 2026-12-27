@@ -4,6 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rgbgfx.h"
+#include "inflate.h"
 
 /* ---- pixels ------------------------------------------------------- */
 
@@ -445,6 +446,7 @@ struct RGlyph {
 
 struct RFont {
     const struct FontData *fd;
+    const unsigned char *data;      /* the font's run-length data, inflated */
     int px;
     struct RGlyph g[NGLYPHS];
 };
@@ -456,10 +458,48 @@ static int glyph_index(unsigned char c)
     return '?' - 32;
 }
 
+/* The fonts are kept DEFLATE-packed in the program; each is inflated once,
+   when the first RFont of it opens, and freed when the last one closes. */
+#define NFONTDATA 4
+static struct { const struct FontData *fd; unsigned char *buf; int users; } fdata[NFONTDATA];
+
+static const unsigned char *font_get(const struct FontData *fd)
+{
+    int i, fr = -1;
+    for (i = 0; i < NFONTDATA; i++) {
+        if (fdata[i].fd == fd && fdata[i].buf) { fdata[i].users++; return fdata[i].buf; }
+        if (!fdata[i].buf && fr < 0) fr = i;
+    }
+    if (fr < 0) return NULL;
+    fdata[fr].buf = malloc(fd->dlen);
+    if (!fdata[fr].buf) return NULL;
+    if (aw_inflate(fdata[fr].buf, fd->dlen, fd->zdata, fd->zlen) != (long)fd->dlen) {
+        free(fdata[fr].buf);
+        fdata[fr].buf = NULL;
+        return NULL;
+    }
+    fdata[fr].fd = fd;
+    fdata[fr].users = 1;
+    return fdata[fr].buf;
+}
+
+static void font_put(const struct FontData *fd)
+{
+    int i;
+    for (i = 0; i < NFONTDATA; i++)
+        if (fdata[i].fd == fd && fdata[i].buf && --fdata[i].users <= 0) {
+            free(fdata[i].buf);
+            fdata[i].buf = NULL;
+            fdata[i].fd = NULL;
+        }
+}
+
 struct RFont *rf_open(const struct FontData *fd, int px)
 {
     struct RFont *f = calloc(1, sizeof(*f));
     if (!f) return NULL;
+    f->data = font_get(fd);
+    if (!f->data) { free(f); return NULL; }
     f->fd = fd;
     f->px = px < 4 ? 4 : px;
     return f;
@@ -470,6 +510,7 @@ void rf_close(struct RFont *f)
     int i;
     if (!f) return;
     for (i = 0; i < NGLYPHS; i++) free(f->g[i].a);
+    font_put(f->fd);
     free(f);
 }
 
@@ -560,7 +601,7 @@ static struct RGlyph *glyph(struct RFont *f, int idx)
         return g;
     }
     /* unpack */
-    p = f->fd->data + fg->offset;
+    p = f->data + fg->offset;
     n = fg->w * fg->h;
     for (i = 0; i < n;) {
         unsigned char b = *p++;
