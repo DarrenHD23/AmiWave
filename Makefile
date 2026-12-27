@@ -60,6 +60,9 @@ ifeq ($(TARGET),os4)
   FPM     = -DFPM_64BIT -DOPT_ACCURACY
   DEFS    = -D__USE_INLINE__ -D__USE_OLD_TIMEVAL__
   LIBS    = -lauto
+  # no -s: OS4's loader needs the symbol table for the relocations it keeps,
+  # and a program linked with -s ends without a word before main()
+  STRIP   =
 endif
 
 ifeq ($(TARGET),morphos)
