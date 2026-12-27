@@ -34,6 +34,7 @@
 
 #include "source.h"
 #include "tls.h"
+#include "translit.h"
 
 #ifdef __amigaos4__
 /* AmigaOS 4 replaced Seek() with 64-bit calls */
@@ -129,6 +130,18 @@ const char *src_display_name(const char *loc)
 /* text decoding for tags and metadata (to Latin-1, the Amiga charset)  */
 /* ------------------------------------------------------------------ */
 
+/* a character past Latin-1: Cyrillic, Greek or accented Latin spelled in
+   Latin letters, else '?' */
+static LONG put_wide(char *dst, LONG o, LONG dsize, ULONG cp)
+{
+    char t[5];
+    int k = aw_translit(cp, t), j;
+    if (k < 0) return o;
+    if (k == 0) { t[0] = '?'; k = 1; }
+    for (j = 0; j < k && o < dsize - 1; j++) dst[o++] = t[j];
+    return o;
+}
+
 static void utf8_to_latin1(char *dst, const UBYTE *src, LONG len, LONG dsize)
 {
     LONG i = 0, o = 0;
@@ -138,7 +151,8 @@ static void utf8_to_latin1(char *dst, const UBYTE *src, LONG len, LONG dsize)
         if (c < 0x80) { dst[o++] = c; i++; }
         else if ((c & 0xE0) == 0xC0 && i + 1 < len) {
             ULONG cp = ((c & 0x1F) << 6) | (src[i + 1] & 0x3F);
-            dst[o++] = cp < 256 ? (char)cp : '?';
+            if (cp < 256) dst[o++] = (char)cp;
+            else o = put_wide(dst, o, dsize, cp);
             i += 2;
         } else if ((c & 0xF0) == 0xE0) {
             ULONG cp = 0;
@@ -147,7 +161,7 @@ static void utf8_to_latin1(char *dst, const UBYTE *src, LONG len, LONG dsize)
             if (cp == 0x2019 || cp == 0x2018) dst[o++] = '\'';
             else if (cp == 0x201C || cp == 0x201D) dst[o++] = '"';
             else if (cp == 0x2013 || cp == 0x2014) dst[o++] = '-';
-            else dst[o++] = '?';
+            else o = put_wide(dst, o, dsize, cp);
             i += 3;
         } else if ((c & 0xF8) == 0xF0) { dst[o++] = '?'; i += 4; }
         else { dst[o++] = c; i++; }   /* not UTF-8 after all: keep Latin-1 */
@@ -185,7 +199,8 @@ static void id3_text(char *dst, LONG dsize, const UBYTE *p, LONG len)
         for (i = 0; i + 1 < len && o < dsize - 1; i += 2) {
             UWORD cp = be ? (p[i] << 8) | p[i + 1] : (p[i + 1] << 8) | p[i];
             if (cp == 0) break;
-            dst[o++] = cp < 256 ? (char)cp : '?';
+            if (cp < 256) dst[o++] = (char)cp;
+            else o = put_wide(dst, o, dsize, cp);
         }
         dst[o] = 0;
     } else if (enc == 3) {

@@ -14,6 +14,7 @@
 #include <exec/memory.h>
 #include <string.h>
 #include "radio.h"
+#include "translit.h"
 
 #ifndef RADIO_HOSTTEST
 #include <dos/dos.h>
@@ -111,7 +112,17 @@ static const char *jstr(const char *p, char *out, int max)
         else if (c == 0x201C || c == 0x201D) c = '"';
         else if (c == 0x2013 || c == 0x2014) c = '-';
         else if (c < 32 || (c >= 0x7F && c < 0xA0)) c = ' ';
-        else if (c > 0xFF) c = '?';
+        else if (c > 0xFF) {
+            /* Cyrillic, Greek, accented Latin: spelled in Latin letters */
+            char t[5];
+            int k = aw_translit(c, t), j;
+            if (k < 0) continue;
+            if (k > 0) {
+                for (j = 0; j < k; j++) if (out && n < max - 1) out[n++] = t[j];
+                continue;
+            }
+            c = '?';
+        }
         if (out && n < max - 1) out[n++] = (char)c;
     }
     if (*p != '"') return NULL;
