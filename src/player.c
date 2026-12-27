@@ -48,13 +48,16 @@ struct AWAHIRequest {
 };
 
 /* ---- sizes ---- */
-#define AUDIO_FRAMES  8192                    /* stereo frames per buffer (two: ~0.37 s queued at 44.1 kHz) */
+#define AUDIO_FRAMES  16384                   /* the most stereo frames in a buffer (radio streams) */
+#define FRAMES_FILE   8192                    /* files: two of these, ~0.37 s queued at 44.1 kHz */
+#define FRAMES_NET    16384                   /* radio: two of these, ~0.75 s queued */
 #define AUDIO_BYTES   (AUDIO_FRAMES * 4)
-/* AHI buffers queued: two for files; four for radio streams, whose network
-   and TLS work can hold the player up for longer than one buffer lasts */
-#define NBUF_MAX      4
+/* AHI buffers queued. Two: a request linked to one that is itself still
+   waiting can be lost by AHI (the player then waited for it for ever), so
+   radio streams get bigger buffers instead of more of them. */
+#define NBUF_MAX      2
 #define NBUF_FILE     2
-#define NBUF_NET      4
+#define NBUF_NET      2
 #define INBUF_SIZE    16384
 #define PREBUFFER     (40 * 1024)             /* ~2.5 s at 128 kbit/s     */
 
@@ -85,7 +88,8 @@ struct Player {
     ULONG                frames_in[NBUF_MAX];
     WORD                *buf[NBUF_MAX];
     int                  cur;
-    int                  nb;         /* buffers in use: 2, or 4 for radio streams */
+    int                  nb;         /* buffers in use (2) */
+    ULONG                afr;        /* frames per buffer: FRAMES_FILE, or FRAMES_NET for radio */
     ULONG                fill;
     ULONG                dsp_ahead;  /* frames the DSP has queued, past fill */
     BOOL                 dsp_direct; /* the DSP writes into buf[] itself */
@@ -218,6 +222,7 @@ static BOOL ahi_open(struct Player *pl)
         }
     }
     if (pl->nb < 2) pl->nb = NBUF_FILE;
+    if (!pl->afr) pl->afr = FRAMES_FILE;
     pl->ahi_open = TRUE;
     return TRUE;
 }
@@ -572,7 +577,7 @@ static void zz_take(struct Player *pl, struct ZZDec *z, ULONG bytes)
 {
     static WORD tmp[2048];
     ULONG ch = zz_channels(z), step = z->width / 2, unit = z->width * ch;
-    if (bytes > (AUDIO_FRAMES - pl->fill) * unit) bytes = (AUDIO_FRAMES - pl->fill) * unit;
+    if (bytes > (pl->afr - pl->fill) * unit) bytes = (pl->afr - pl->fill) * unit;
     z->seen += bytes;
     z->ack += bytes;
     while (bytes) {
@@ -591,7 +596,7 @@ static void zz_take(struct Player *pl, struct ZZDec *z, ULONG bytes)
         for (i = 0; i < frames; i++, p += step * ch, o += 2) { o[0] = p[0]; o[1] = ch == 2 ? p[step] : p[0]; }
         pl->fill += frames;
     }
-    if (pl->fill == AUDIO_FRAMES) ahi_send(pl);
+    if (pl->fill == pl->afr) ahi_send(pl);
 }
 
 /* a command to jump in the file; the caller begins a new session. 0: can't */
@@ -1590,7 +1595,7 @@ static int run_ppc(struct Player *pl, int *finished, int *failed)
         }
 
         st = ppcdec_decode(d, d->staging + off, staged - off, eof,
-                           pl->buf[pl->cur] + pl->fill * 2, AUDIO_FRAMES - pl->fill);
+                           pl->buf[pl->cur] + pl->fill * 2, pl->afr - pl->fill);
         /* how busy the PowerPC is: its own clock while decoding, against
            its clock over the last second */
         if (!tb_have) { tb_first = d->job->pad[4]; tb_have = 1; }
@@ -1620,7 +1625,7 @@ static int run_ppc(struct Player *pl, int *finished, int *failed)
                 started = 1;
             }
             pl->fill += d->job->out_frames;
-            if (pl->fill >= AUDIO_FRAMES) ahi_send(pl);
+            if (pl->fill >= pl->afr) ahi_send(pl);
         }
 
         if (st == AWPPC_DONE) {
@@ -1671,16 +1676,16 @@ static int dsp_output(struct Player *pl, int wait)
     pl->dsp_ahead -= nslots * 32;
     if (ndirect) {                              /* already in place */
         pl->fill += ndirect * 32;
-        if (pl->fill >= AUDIO_FRAMES) ahi_send(pl);
+        if (pl->fill >= pl->afr) ahi_send(pl);
     }
     for (n = (nslots - ndirect) * 32; n; ) {    /* the rest: copied */
-        ULONG k = AUDIO_FRAMES - pl->fill;
+        ULONG k = pl->afr - pl->fill;
         if (k > n) k = n;
         CopyMemQuick((APTR)p, pl->buf[pl->cur] + pl->fill * 2, k * 4);
         p += k * 2;
         n -= k;
         pl->fill += k;
-        if (pl->fill == AUDIO_FRAMES) ahi_send(pl);
+        if (pl->fill == pl->afr) ahi_send(pl);
     }
     dspmp3_release();
     return 1;
@@ -1857,7 +1862,7 @@ static int run_mpega(struct Player *pl, int *finished, int *failed)
             WORD *o = pl->buf[pl->cur] + pl->fill * 2;
             o[0] = pcm0[i];
             o[1] = ms->dec_channels == 2 ? pcm1[i] : pcm0[i];
-            if (++pl->fill == AUDIO_FRAMES) ahi_send(pl);
+            if (++pl->fill == pl->afr) ahi_send(pl);
         }
     }
     MPEGA_close(ms);
@@ -2032,8 +2037,11 @@ static int play(struct Player *pl)
     {   /* how many buffers to queue (only while none is queued) */
         int i, busy = 0;
         for (i = 0; i < NBUF_MAX; i++) busy |= pl->pending[i];
-        if (!busy) pl->nb = pl->src.is_net ? NBUF_NET : NBUF_FILE;
-        else if (pl->nb < 2) pl->nb = NBUF_FILE;
+        if (!busy) {
+            pl->nb = pl->src.is_net ? NBUF_NET : NBUF_FILE;
+            pl->afr = pl->src.is_net ? FRAMES_NET : FRAMES_FILE;
+        } else if (pl->nb < 2) pl->nb = NBUF_FILE;
+        if (!pl->afr) pl->afr = FRAMES_FILE;
     }
     pl->rate = 0;
 
@@ -2245,12 +2253,12 @@ static int play(struct Player *pl)
                     /* straight into the AHI buffer being filled: it has to
                        start there (the other one is playing) */
                     ULONG w;
-                    while (pl->fill + pl->dsp_ahead >= AUDIO_FRAMES)
+                    while (pl->fill + pl->dsp_ahead >= pl->afr)
                         if (!dsp_output(pl, 1)) break;
                     w = pl->fill + pl->dsp_ahead;
-                    if (w < AUDIO_FRAMES && !(w & 31)) {
+                    if (w < pl->afr && !(w & 31)) {
                         dst = pl->buf[pl->cur] + w * 2;
-                        nd = (int)((AUDIO_FRAMES - w) / 32);
+                        nd = (int)((pl->afr - w) / 32);
                         if (nd > ns) nd = ns;
                     }
                 }
@@ -2287,7 +2295,7 @@ static int play(struct Player *pl)
                 WORD *o = pl->buf[pl->cur] + pl->fill * 2;
                 o[0] = scale(left[i]);
                 o[1] = scale(right[i]);
-                if (++pl->fill == AUDIO_FRAMES) ahi_send(pl);
+                if (++pl->fill == pl->afr) ahi_send(pl);
             }
         }
     }
