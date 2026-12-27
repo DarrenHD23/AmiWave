@@ -694,7 +694,17 @@ static void draw_progress(struct RBuf *b, const struct HQState *st)
 }
 
 /* the volume text's size (the figures' is 40% larger) */
-#define VOL_PX(st) ((st)->perf_px * 5 / 7)
+/* the volume text's size: 5/7 of the figures', and up to 40% more in a
+   small window, where it would otherwise be hard to read (the extra fades
+   out as the window grows, by about twice the smallest height) */
+static int vol_px(const struct HQState *st)
+{
+    int p = st->perf_px, base = p * 5 / 7, k = 22 - p;
+    if (k < 0) k = 0;
+    if (k > 15) k = 15;
+    return base + base * 2 * k / 75;        /* 40% at k = 15 */
+}
+#define VOL_PX(st) vol_px(st)
 
 /* the volume text's top, below the slider's knob */
 static int vol_text_dy(const struct HQState *st)
