@@ -1111,7 +1111,7 @@ static void build_texts(const char **title, const char **artist, char *status, i
     }
     /* the figures under the buttons, whatever Show timings says */
     if (disp_state == PS_PLAYING || disp_state == PS_PAUSED) {
-        /* gaps and skipped frames first: only three lines fit there */
+        /* gaps and skipped frames first: only four lines fit there */
         if (app.ps.mp3_err) {
             char q[40];
             sprintf(q, "MP3 errors %lu", (unsigned long)app.ps.mp3_err);

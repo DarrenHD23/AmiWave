@@ -1160,14 +1160,14 @@ static int tiles_frame(struct HQState *st, uint32_t *px)
 
 /* ---- the decoder figures under the buttons ------------------------------ */
 
-/* their box: right-aligned at perf_x, up to three lines, kept above the
+/* their box: right-aligned at perf_x, up to four lines, kept above the
    visualiser; 0 if there is no room */
 static int perf_box(const struct HQState *st, int *x0, int *y0, int *x1, int *y1)
 {
     int lh = st->perf_px * 110 / 100;
     if (st->perf_px <= 4 || st->perf_maxw <= 0) return 0;
     *x0 = st->perf_x - st->perf_maxw - 2; *x1 = st->perf_x + 3;
-    *y0 = st->perf_y - 2; *y1 = st->perf_y + 3 * lh + st->perf_px / 3 + 2;
+    *y0 = st->perf_y - 2; *y1 = st->perf_y + 4 * lh + st->perf_px / 3 + 2;
     if (*x0 < 0) *x0 = 0;
     if (*y0 < 0) *y0 = 0;
     if (*x1 > st->w) *x1 = st->w;
@@ -1188,7 +1188,7 @@ static void draw_perf(struct RBuf *b, const struct HQState *st)
     if (fpx_perf != st->perf_px) { rf_close(f_perf); f_perf = rf_open(&font_book, st->perf_px); fpx_perf = st->perf_px; }
     if (!f_perf) return;
     y = st->perf_y + rf_ascent(f_perf);
-    while (*s && n < 3) {
+    while (*s && n < 4) {
         char line[64];
         int k = 0, w;
         while (*s && *s != '\n' && k < (int)sizeof(line) - 1) line[k++] = *s++;
