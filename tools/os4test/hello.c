@@ -30,3 +30,8 @@ int main(void)
     IDOS->PutStr("Test: done\n");
     return 0;
 }
+
+/* Test4: the stack cookie AmiWave has */
+#ifdef WITH_COOKIE
+static const char stack_cookie[] __attribute__((used)) = "$STACK:262144";
+#endif

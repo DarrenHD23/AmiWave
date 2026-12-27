@@ -191,8 +191,18 @@ jobs:
           ppc-amigaos-gcc -mcrt=newlib -O1 -o AmiWaveTests/Test1 ../tools/os4test/hello.c
           ppc-amigaos-gcc -mcrt=newlib -O1 -DWITH_AUTO -o AmiWaveTests/Test2 ../tools/os4test/hello.c -lauto
           ppc-amigaos-gcc -mcrt=newlib -O1 -DWITH_PRINTF -o AmiWaveTests/Test3 ../tools/os4test/hello.c
+          ppc-amigaos-gcc -mcrt=newlib -O1 -DWITH_COOKIE -o AmiWaveTests/Test4 ../tools/os4test/hello.c
+          # AmiWave's own objects, with a small main in front
+          B=../build/os4
+          OBJS=$(ls $B/*.o | grep -v '/main.o$')
+          ppc-amigaos-gcc -mcrt=newlib -O1 -D__USE_INLINE__ -c -o w5.o ../tools/os4test/wrap.c
+          ppc-amigaos-gcc -mcrt=newlib -o AmiWaveTests/Test5 w5.o $OBJS -lauto -Wl,--unresolved-symbols=ignore-all || echo "Test5 link failed"
+          ppc-amigaos-objcopy --redefine-sym main=aw_real_main $B/main.o realmain.o
+          ppc-amigaos-gcc -mcrt=newlib -O1 -DCALL_REAL -c -o w6.o ../tools/os4test/wrap.c
+          ppc-amigaos-gcc -mcrt=newlib -o AmiWaveTests/Test6 w6.o realmain.o $OBJS -lauto || echo "Test6 link failed"
           ppc-amigaos-strip AmiWaveTests/Test* || true
-          lha ao5 ../AmiWave-os4-tests.lha AmiWaveTests/Test1 AmiWaveTests/Test2 AmiWaveTests/Test3
+          ls -l AmiWaveTests
+          lha ao5 ../AmiWave-os4-tests.lha AmiWaveTests/Test*
           lha v ../AmiWave-os4-tests.lha
       - uses: actions/upload-artifact@v4
         with:
