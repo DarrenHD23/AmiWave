@@ -49,8 +49,18 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
   title and artist text, and the timings on one line.
 - **If AmiWave can't start**, it says why, in the Shell or in a requester.
   For a trace of the start, `setenv AmiWave/Debug 1` before running it.
+- **A smaller program**: the classic AmiWave is about 360 KB instead of
+  513 KB, with nothing taken out. The built-in fonts are stored compressed
+  and unpacked when first needed, one Layer III decoder now serves both
+  playing and the MHI visualiser, and the parts that aren't speed-critical
+  are built for size on the 68k builds. The PowerPC and ARM modules are
+  smaller too.
+- Under the buttons, an MHI driver is named briefly: `MHI z3660` rather
+  than `MHI mhiz3660.library`.
 - The LHA archives no longer hold directory entries (Amiga LhA made an empty
   file called AmiWave from them).
+- The settings AmiWave reads from environment variables are listed in
+  [Environment variables](#environment-variables).
 
 ## What's new in 1.2
 
@@ -410,6 +420,25 @@ or select MP3 icons and double-click AmiWave.
 - `AmiWave-Favorites.m3u` – favourites
 - `AmiWave.prefs` – theme, mode, volume, window position and size
 
+## Environment variables
+
+AmiWave works without any of these; they are for testing, or for setups
+that need them. Set one in a Shell with `setenv`, and copy it to `ENVARC:`
+to keep it after a reboot:
+
+    setenv AmiWave/MHIBuf 32
+    copy ENV:AmiWave/MHIBuf ENVARC:AmiWave/
+
+(`makedir ENVARC:AmiWave` first, if that drawer isn't there.) `unsetenv`
+removes one again; delete the ENVARC: copy too.
+
+| Variable | Systems | What it does |
+|---|---|---|
+| `AmiWave/Debug` | all | Any value: AmiWave prints each step of its start in the Shell it was run from (`AmiWave: prefs read`, `window open`, ...). On AmigaOS 4 two more lines show the start-up before AmiWave's own code. For when AmiWave won't start. |
+| `AmiWave/MHIBuf` | 68k | The size of the buffers AmiWave gives an MHI driver, in KB (4 to 64). Normally 16 KB, and 32 KB for `mhiz3660`. Try another size if a driver clicks or runs dry (`MHI ran dry n` under the buttons). |
+| `AmiWave/DSPRAM` | classic | `board`: the 68k + DSP3210 decoder keeps its DSP buffers in the A3000's own RAM instead of fast RAM. |
+| `MHIMDEV` | classic | Not AmiWave's own: mhimdev.library (dsp3210mpeg's MHI driver) reads it to know which device and unit to use, for example `dsp3210mpeg.device 0`. See [MHI hardware decoders](#mhi-hardware-decoders). |
+
 ## Building
 
 **Download:** the newest build is always at
@@ -453,7 +482,8 @@ dsp3210.device / dsp3210.resource / dsp3210.library 7+ (DSP3210 package 4.x).
 ## Fonts
 
 The smooth text uses DejaVu Sans, embedded by `tools/genfont.py`
-(Bitstream Vera licence).
+(Bitstream Vera licence) and compressed by `tools/packfont.py`; AmiWave
+unpacks each font the first time it is needed.
 
 ## Credits
 

@@ -70,6 +70,17 @@ Suggestions and bug reports are welcome.
 If you like AmiWave and want to encourage its continued development, a
 small donation through PayPal to darrenhd@gmail.com is much appreciated.
 
+Environment variables
+---------------------
+None are needed. Set one with setenv, and copy it to ENVARC: to keep it.
+AmiWave/Debug   any value: AmiWave prints each step of its start in the
+                Shell (for when it won't start)
+AmiWave/MHIBuf  68k: MHI buffer size in KB, 4-64 (normally 16; 32 for
+                mhiz3660), if a driver clicks or runs dry
+AmiWave/DSPRAM  classic: "board" puts the 68k + DSP3210 decoder's buffers
+                in the A3000's own RAM
+MHIMDEV         read by mhimdev.library, e.g. "dsp3210mpeg.device 0"
+
 Licence
 -------
 GPL-2.0-or-later (it includes libmad). Source and the full manual:
@@ -85,6 +96,7 @@ History
       equaliser can't clip, and MHI plays as loud as the 68k with it. AHI
       is let go when stopped or paused. All 18 visualiser styles in skins.
       Smaller seek knob and title text. Says why when it can't start.
+      About 30% smaller program (packed fonts, one Layer III decoder).
       Archives without directory entries.
 1.2   Winamp 2.x skins (.wsz) for the main window, with the equaliser and
       the playlist, at 1x, 1.5x or 2x, and a status line with the decoder's
