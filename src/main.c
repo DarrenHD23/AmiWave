@@ -1129,8 +1129,14 @@ static void build_texts(const char **title, const char **artist, char *status, i
         }
         if (strncmp(disp_decoder, "MHI", 3) == 0 && app.ps.mhi_driver[0]) {
             /* which driver is decoding */
+            /* "MHI z3660" for mhiz3660.library: no "mhi" twice, no ".library" */
             const char *f = FilePart((STRPTR)app.ps.mhi_driver);
-            sprintf(q_mhi, "MHI %.40s", f);
+            char nm[41], *e;
+            if ((f[0] | 32) == 'm' && (f[1] | 32) == 'h' && (f[2] | 32) == 'i' && f[3] && f[3] != '.') f += 3;
+            aw_strlcpy(nm, f, sizeof(nm));
+            e = strstr(nm, ".library");
+            if (e) *e = 0;
+            sprintf(q_mhi, "MHI %s", nm);
             perf_add(q_mhi);
             if (app.ps.dec_pct) {
                 char q[40];
