@@ -1109,11 +1109,6 @@ static void build_texts(const char **title, const char **artist, char *status, i
     /* the figures under the buttons, whatever Show timings says */
     if (disp_state == PS_PLAYING || disp_state == PS_PAUSED) {
         /* gaps and skipped frames first: only three lines fit there */
-        if (app.ps.ahi_dry) {
-            char q[40];
-            sprintf(q, "AHI ran dry %lu", (unsigned long)app.ps.ahi_dry);
-            perf_add(q);
-        }
         if (app.ps.mp3_err) {
             char q[40];
             sprintf(q, "MP3 errors %lu", (unsigned long)app.ps.mp3_err);
@@ -1163,7 +1158,7 @@ static void build_texts(const char **title, const char **artist, char *status, i
         /* radio: how much is waiting */
         if (disp_stream && strncmp(disp_decoder, "MHI", 3)) {
             char q[40];
-            sprintf(q, "net %lu KB", (unsigned long)app.ps.net_kb);
+            sprintf(q, "Network buffer %lu KB", (unsigned long)app.ps.net_kb);
             perf_add(q);
         }
 
@@ -2554,7 +2549,7 @@ enum {
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
-    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_PPCGFX, MI_DIRECT, MI_ARMGFX,
+    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX,
     MI_EQ0, MI_EQ_LAST = MI_EQ0 + NEQ - 1,
     MI_SKIN0, MI_SKIN_LAST = MI_SKIN0 + MAX_SKINS, MI_SKINSZ1, MI_SKINSZ15, MI_SKINSZ2
 };
@@ -2643,6 +2638,12 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Write straight to the screen", 0, CHECKIT | MENUTOGGLE | ONLY_68K, 0, (APTR)MI_DIRECT },
     {  NM_ITEM, (STRPTR)"Draw on the ZZ9000",   0, CHECKIT | MENUTOGGLE | ONLY_68K, 0, (APTR)MI_ARMGFX },
     {  NM_ITEM, (STRPTR)"Show timings",         (STRPTR)"I", CHECKIT | MENUTOGGLE, 0, (APTR)MI_TIMINGS },
+    {  NM_ITEM, (STRPTR)"Network receive window", 0, 0, 0, 0 },
+    {   NM_SUB, (STRPTR)"8 KB",                 0, CHECKIT, MX(5, 0), (APTR)MI_NET8 },
+    {   NM_SUB, (STRPTR)"16 KB",                0, CHECKIT, MX(5, 1), (APTR)MI_NET16 },
+    {   NM_SUB, (STRPTR)"32 KB (normal)",       0, CHECKIT, MX(5, 2), (APTR)MI_NET32 },
+    {   NM_SUB, (STRPTR)"64 KB",                0, CHECKIT, MX(5, 3), (APTR)MI_NET64 },
+    {   NM_SUB, (STRPTR)"128 KB",               0, CHECKIT, MX(5, 4), (APTR)MI_NET128 },
 
     {   NM_END, 0, 0, 0, 0, 0 }
 };
@@ -2681,6 +2682,7 @@ static void sync_menus(void)
     check_item(menustrip, MI_FPS_12, app.slowfps != 0);
     check_item(menustrip, MI_HQ_OFF, app.hq == 0);
     check_item(menustrip, MI_TIMINGS, app.timings != 0);
+    for (i = 0; i < 5; i++) check_item(menustrip, MI_NET8 + i, src_rcvbuf_kb == (8 << i));
     check_item(menustrip, MI_PPCGFX, app.ppcgfx != 0);
     check_item(menustrip, MI_DIRECT, app.direct != 0);
     check_item(menustrip, MI_ARMGFX, app.armgfx != 0);
@@ -2924,6 +2926,12 @@ static void menu_pick(UWORD code)
             break;
         }
         case MI_TIMINGS: app.timings = (it->Flags & CHECKED) ? 1 : 0; render(); break;
+        case MI_NET8: case MI_NET16: case MI_NET32: case MI_NET64: case MI_NET128:
+            /* used from the next connection on */
+            src_rcvbuf_kb = 8 << ((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_NET8);
+            aw_strlcpy(dsp_note, "Network window: from the next station on", sizeof(dsp_note));
+            decoder_note = 75;
+            break;
         case MI_FPS_12: set_slowfps(1);
             break;
         }
@@ -3731,6 +3739,9 @@ static void load_prefs(void)
                 sk_remaining = rem ? 1 : 0;
                 sk_vis = vm >= 0 && vm < SKV_STYLE + VIZ_STYLES - 1 ? vm : 0;
             }
+        } else if (strncmp(line, "netwin=", 7) == 0) {
+            int k = atoi(line + 7);
+            if (k == 8 || k == 16 || k == 32 || k == 64 || k == 128) src_rcvbuf_kb = k;
         } else if (strncmp(line, "eq=", 3) == 0) {
             int v[12], k;
             if (sscanf(line + 3, "%d %d %d %d %d %d %d %d %d %d %d %d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5],
@@ -3760,6 +3771,8 @@ static void save_prefs(void)
     FPuts(fh, (STRPTR)app.skin);
     sprintf(line, "\nskinopt=%d %d %d %d %d %d %d\n", app.skin_scale * 50, app.skin_eq, app.skin_pl,
             app.shuffle, app.repeat, sk_remaining, sk_vis);
+    FPuts(fh, (STRPTR)line);
+    sprintf(line, "netwin=%d\n", src_rcvbuf_kb);
     FPuts(fh, (STRPTR)line);
     sprintf(line, "eq=%d %d %d %d %d %d %d %d %d %d %d %d\n", app.ps.eq_on, app.ps.eq_pre,
             app.ps.eq_band[0], app.ps.eq_band[1], app.ps.eq_band[2], app.ps.eq_band[3], app.ps.eq_band[4],

@@ -602,7 +602,7 @@ static LONG tcp_connect(struct Source *s, struct Url *url, ULONG sigmask)
     {
         /* a larger receive window: the server can send ahead while the
            player is busy decoding, instead of waiting for the next read */
-        LONG rcv = 32 * 1024;
+        LONG rcv = (LONG)src_rcvbuf_kb * 1024;
         setsockopt(sock, SOL_SOCKET, SO_RCVBUF, (APTR)&rcv, sizeof(rcv));
     }
 
@@ -1116,6 +1116,8 @@ LONG src_prefill(struct Source *s, ULONG sigmask)
     if (r == SRC_ERR) return SRC_ERR;
     return s->rcount;            /* caller checks s->eof */
 }
+
+int src_rcvbuf_kb = 32;            /* Settings > Network receive window */
 
 /* takes in whatever the network has brought, without waiting: the player
    calls it while it plays, so the socket is emptied often and the server

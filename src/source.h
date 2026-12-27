@@ -71,6 +71,7 @@ LONG src_poll(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask, int wait);
 LONG src_prefill(struct Source *s, ULONG sigmask);
 
 void src_pump(struct Source *s);
+extern int src_rcvbuf_kb;         /* the TCP receive window asked for, in KB */
 LONG src_buffered(struct Source *s);
 
 /* files: jump to permille/1000 of the track. Returns 0 or SRC_ERR. */
