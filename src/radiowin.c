@@ -16,6 +16,7 @@
 #include <proto/exec.h>
 #include <proto/intuition.h>
 #include <proto/gadtools.h>
+#include <proto/dos.h>
 #include <clib/alib_protos.h>
 
 #include <string.h>
@@ -24,7 +25,7 @@
 #include "app.h"
 #include "radio.h"
 
-enum { G_TEXT = 1, G_GO, G_GENRE, G_LIST, G_PLAY, G_ADD, G_FAV, G_STATUS };
+enum { G_TEXT = 1, G_GO, G_GENRE, G_LIST, G_PLAY, G_ADD, G_FAV, G_STATUS, G_RECENT };
 
 static const char *const genre_label[] = {
     "Top stations", "Your favourites", "Pop", "Rock", "Jazz", "Classical", "Country",
@@ -49,6 +50,73 @@ static ULONG last_secs, last_micros;
 static BYTE sig = -1;
 static int genre;
 static char status[80];
+static WORD win_w, win_h;           /* the inner size, kept while AmiWave runs */
+static char text_keep[64];          /* the search box, across a resize */
+
+/* ---- recent searches: the last 10, newest first, kept in a file ---- */
+#define RECENT_FILE "PROGDIR:AmiWave-Searches.txt"
+#define NRECENT 10
+static char recent[NRECENT][61];
+static int nrecent, recent_loaded;
+static struct Gadget *g_recent;
+static const char *recent_lab[NRECENT + 2];
+
+static void recent_labels(void)
+{
+    int i;
+    recent_lab[0] = nrecent ? "Recent searches..." : "No searches yet";
+    for (i = 0; i < nrecent; i++) recent_lab[i + 1] = recent[i];
+    recent_lab[nrecent + 1] = NULL;
+}
+
+static void recent_load(void)
+{
+    BPTR fh;
+    char line[80];
+    recent_loaded = 1;
+    nrecent = 0;
+    fh = Open((STRPTR)RECENT_FILE, MODE_OLDFILE);
+    if (fh) {
+        while (nrecent < NRECENT && FGets(fh, (STRPTR)line, sizeof(line))) {
+            char *e = line + strlen(line);
+            while (e > line && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ')) *--e = 0;
+            if (line[0]) aw_strlcpy(recent[nrecent++], line, sizeof(recent[0]));
+        }
+        Close(fh);
+    }
+    recent_labels();
+}
+
+static void recent_save(void)
+{
+    BPTR fh = Open((STRPTR)RECENT_FILE, MODE_NEWFILE);
+    int i;
+    if (!fh) return;
+    for (i = 0; i < nrecent; i++) { FPuts(fh, (STRPTR)recent[i]); FPuts(fh, (STRPTR)"\n"); }
+    Close(fh);
+}
+
+static int same_text(const char *a, const char *b)
+{
+    for (; *a && *b; a++, b++)
+        if ((*a | 32) != (*b | 32) && !(*a == *b)) return 0;
+    return *a == *b;
+}
+
+/* puts a search at the top of the list (moving it there if it was in it) */
+static void recent_add(const char *what)
+{
+    int i, j;
+    if (!what[0]) return;
+    for (i = 0; i < nrecent; i++) if (same_text(recent[i], what)) break;
+    if (i == nrecent) { if (nrecent < NRECENT) nrecent++; i = nrecent - 1; }
+    for (j = i; j > 0; j--) memcpy(recent[j], recent[j - 1], sizeof(recent[0]));
+    aw_strlcpy(recent[0], what, sizeof(recent[0]));
+    recent_save();
+    recent_labels();
+    if (app.radiowin && g_recent)
+        GT_SetGadgetAttrs(g_recent, app.radiowin, NULL, GTCY_Labels, AWT recent_lab, GTCY_Active, 0, TAG_DONE);
+}
 
 ULONG radiowin_sigmask(void)
 {
@@ -135,6 +203,7 @@ static void search_text(void)
     char *s = (char *)((struct StringInfo *)g_text->SpecialInfo)->Buffer;
     while (*s == ' ') s++;
     if (!*s) { pick_genre(genre); return; }
+    recent_add(s);
     start(RADIO_NAME, s);
 }
 
@@ -194,50 +263,24 @@ void radiowin_favs_changed(void)
     else fill_list();
 }
 
-BOOL radiowin_open(void)
+/* the gadgets for an inner size of iw x ih; the list takes what is left.
+   *min_h is set to the height it needs with a short list, for the window's minimum. */
+static struct Gadget *make_gadgets(WORD iw, WORD ih, WORD *min_h)
 {
     struct NewGadget ng;
     struct Gadget *g;
-    struct TextAttr *ta;
-    WORD fh, bh, x0, y0, iw, ih, bw, lvh, gap = 4, lw;
+    struct TextAttr *ta = app.scr->Font;
+    WORD fh = ta->ta_YSize, bh = fh + 6, gap = 4, lw = 8 * 7, bw, lvh;
+    WORD x0 = app.scr->WBorLeft + 6;
+    WORD y0 = app.scr->WBorTop + app.scr->Font->ta_YSize + 1 + 6;
+    WORD fixed = 6 + 3 * (bh + gap) + gap + 2 * (bh + gap) + 6;   /* all but the list */
 
-    if (app.radiowin) {
-        WindowToFront(app.radiowin);
-        ActivateWindow(app.radiowin);
-        return TRUE;
-    }
-    if (sig < 0) sig = AllocSignal(-1);
-    if (sig < 0) return FALSE;
-#if defined(AW_HAVE_AMISSL) || defined(AW_HAVE_MOSSL)
-    {   /* list https:// stations too when AmiSSL (MorphOS: its OpenSSL) is installed */
-#ifdef AW_HAVE_MOSSL
-        struct Library *m = OpenLibrary((STRPTR)"openssl4.library", 0);
-#else
-        struct Library *m = OpenLibrary((STRPTR)"amisslmaster.library", 5);
-#endif
-        radio_https_ok = m != NULL;
-        if (m) CloseLibrary(m);
-    }
-#endif
-    if (!shown) shown = AllocVec(sizeof(struct RadioResult), MEMF_PUBLIC | MEMF_CLEAR);
-    if (!incoming) incoming = AllocVec(sizeof(struct RadioResult), MEMF_PUBLIC | MEMF_CLEAR);
-    if (!nodes) nodes = AllocVec(sizeof(struct Node) * RADIO_MAX, MEMF_PUBLIC | MEMF_CLEAR);
-    if (!labels) labels = AllocVec(128 * RADIO_MAX, MEMF_PUBLIC | MEMF_CLEAR);
-    if (!shown || !incoming || !nodes || !labels) return FALSE;
-    NewList(&list);
-
-    vi = GetVisualInfo(app.scr, TAG_DONE);
-    if (!vi) return FALSE;
-    ta = app.scr->Font;
-    fh = ta->ta_YSize;
-    bh = fh + 6;
-    iw = 520;
-    lvh = (fh + 1) * 14 + 4;
-    x0 = app.scr->WBorLeft + 6;
-    y0 = app.scr->WBorTop + app.scr->Font->ta_YSize + 1 + 6;
-    lw = 8 * 7;                         /* room for the labels on the left */
+    lvh = ih - fixed;
+    if (lvh < (fh + 1) * 3 + 4) lvh = (fh + 1) * 3 + 4;
+    if (min_h) *min_h = fixed + (fh + 1) * 3 + 4;
     bw = (iw - 12 - 2 * gap) / 3;
 
+    glist = NULL;
     g = CreateContext(&glist);
     memset(&ng, 0, sizeof(ng));
     ng.ng_VisualInfo = vi;
@@ -251,7 +294,7 @@ BOOL radiowin_open(void)
     ng.ng_GadgetText = (UBYTE *)"Search";
     ng.ng_Flags = PLACETEXT_LEFT;
     ng.ng_GadgetID = G_TEXT;
-    g = g_text = CreateGadget(STRING_KIND, g, &ng, GTST_MaxChars, 60, TAG_DONE);
+    g = g_text = CreateGadget(STRING_KIND, g, &ng, GTST_MaxChars, 60, GTST_String, AWT text_keep, TAG_DONE);
     ng.ng_LeftEdge = x0 + iw - 12 - 90;
     ng.ng_Width = 90;
     ng.ng_GadgetText = (UBYTE *)"Find";
@@ -259,12 +302,18 @@ BOOL radiowin_open(void)
     ng.ng_GadgetID = G_GO;
     g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
 
-    /* genre */
+    /* the last searches */
     ng.ng_LeftEdge = x0 + lw;
     ng.ng_TopEdge += bh + gap;
     ng.ng_Width = iw - 12 - lw;
-    ng.ng_GadgetText = (UBYTE *)"Browse";
+    ng.ng_GadgetText = (UBYTE *)"Recent";
     ng.ng_Flags = PLACETEXT_LEFT;
+    ng.ng_GadgetID = G_RECENT;
+    g = g_recent = CreateGadget(CYCLE_KIND, g, &ng, GTCY_Labels, AWT recent_lab, GTCY_Active, 0, TAG_DONE);
+
+    /* genre */
+    ng.ng_TopEdge += bh + gap;
+    ng.ng_GadgetText = (UBYTE *)"Browse";
     ng.ng_GadgetID = G_GENRE;
     g = g_genre = CreateGadget(CYCLE_KIND, g, &ng, GTCY_Labels, AWT genre_label, GTCY_Active, genre, TAG_DONE);
 
@@ -302,12 +351,87 @@ BOOL radiowin_open(void)
     ng.ng_GadgetID = G_STATUS;
     g = g_status = CreateGadget(TEXT_KIND, g, &ng, GTTX_Text, AWT status, GTTX_Border, TRUE, TAG_DONE);
 
-    if (!g) {
-        FreeGadgets(glist); glist = NULL;
+    if (!g) { FreeGadgets(glist); glist = NULL; }
+    return glist;
+}
+
+/* the window was resized: new gadgets for the new size */
+static void relayout(void)
+{
+    struct Window *w = app.radiowin;
+    WORD iw = w->Width - w->BorderLeft - w->BorderRight;
+    WORD ih = w->Height - w->BorderTop - w->BorderBottom;
+    if (iw == win_w && ih == win_h) return;
+    if (g_text) aw_strlcpy(text_keep, (char *)((struct StringInfo *)g_text->SpecialInfo)->Buffer, sizeof(text_keep));
+    RemoveGList(w, glist, -1);
+    FreeGadgets(glist);
+    glist = NULL;
+    g_text = g_list = g_status = g_genre = g_recent = NULL;
+    win_w = iw;
+    win_h = ih;
+    SetAPen(w->RPort, 0);
+    RectFill(w->RPort, w->BorderLeft, w->BorderTop, w->Width - w->BorderRight - 1, w->Height - w->BorderBottom - 1);
+    if (make_gadgets(iw, ih, NULL)) {
+        AddGList(w, glist, ~0, -1, NULL);
+        RefreshGList(glist, w, NULL, -1);
+        GT_RefreshWindow(w, NULL);
+        fill_list();
+    }
+    RefreshWindowFrame(w);
+}
+
+BOOL radiowin_open(void)
+{
+    WORD iw, ih, min_h, fh;
+    WORD top_h;
+
+    if (app.radiowin) {
+        WindowToFront(app.radiowin);
+        ActivateWindow(app.radiowin);
+        return TRUE;
+    }
+    if (sig < 0) sig = AllocSignal(-1);
+    if (sig < 0) return FALSE;
+#if defined(AW_HAVE_AMISSL) || defined(AW_HAVE_MOSSL)
+    {   /* list https:// stations too when AmiSSL (MorphOS: its OpenSSL) is installed */
+#ifdef AW_HAVE_MOSSL
+        struct Library *m = OpenLibrary((STRPTR)"openssl4.library", 0);
+#else
+        struct Library *m = OpenLibrary((STRPTR)"amisslmaster.library", 5);
+#endif
+        radio_https_ok = m != NULL;
+        if (m) CloseLibrary(m);
+    }
+#endif
+    if (!shown) shown = AllocVec(sizeof(struct RadioResult), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!incoming) incoming = AllocVec(sizeof(struct RadioResult), MEMF_PUBLIC | MEMF_CLEAR);
+    if (!nodes) nodes = AllocVec(sizeof(struct Node) * RADIO_MAX, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!labels) labels = AllocVec(128 * RADIO_MAX, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!shown || !incoming || !nodes || !labels) return FALSE;
+    if (!recent_loaded) recent_load();
+    NewList(&list);
+
+    vi = GetVisualInfo(app.scr, TAG_DONE);
+    if (!vi) return FALSE;
+    fh = app.scr->Font->ta_YSize;
+    top_h = app.scr->WBorTop + fh + 1;
+    /* the size it had last time, or 520 wide with 14 stations showing,
+       smaller if the screen is */
+    iw = win_w ? win_w : 520;
+    if (win_h) ih = win_h;
+    else {
+        make_gadgets(iw, 0, &min_h);
+        if (glist) { FreeGadgets(glist); glist = NULL; }
+        ih = min_h + (fh + 1) * 11;
+    }
+    if (iw > app.scr->Width - 20) iw = app.scr->Width - 20;
+    if (ih > app.scr->Height - top_h - 20) ih = app.scr->Height - top_h - 20;
+    if (!make_gadgets(iw, ih, &min_h)) {
         FreeVisualInfo(vi); vi = NULL;
         return FALSE;
     }
-    ih = ng.ng_TopEdge + bh + 6 - (app.scr->WBorTop + app.scr->Font->ta_YSize + 1);
+    win_w = iw;
+    win_h = ih;
 
     app.radiowin = OpenWindowTags(NULL,
         WA_Left, app.win->LeftEdge + 20,
@@ -320,16 +444,28 @@ BOOL radiowin_open(void)
         WA_DragBar, TRUE,
         WA_DepthGadget, TRUE,
         WA_CloseGadget, TRUE,
+        WA_SizeGadget, TRUE,
+        WA_SizeBBottom, TRUE,
+        WA_MinWidth, 300,
+        WA_MinHeight, min_h + top_h + app.scr->WBorBottom + 10,
+        WA_MaxWidth, -1,
+        WA_MaxHeight, -1,
         WA_Activate, TRUE,
         WA_SimpleRefresh, TRUE,
         WA_AutoAdjust, TRUE,
         WA_IDCMP, LISTVIEWIDCMP | BUTTONIDCMP | STRINGIDCMP | CYCLEIDCMP | IDCMP_CLOSEWINDOW |
-                  IDCMP_REFRESHWINDOW | IDCMP_VANILLAKEY,
+                  IDCMP_REFRESHWINDOW | IDCMP_VANILLAKEY | IDCMP_NEWSIZE,
         TAG_DONE);
     if (!app.radiowin) {
         FreeGadgets(glist); glist = NULL;
         FreeVisualInfo(vi); vi = NULL;
         return FALSE;
+    }
+    /* the window may have come out smaller than asked (a small screen) */
+    if (app.radiowin->Width - app.radiowin->BorderLeft - app.radiowin->BorderRight != iw ||
+        app.radiowin->Height - app.radiowin->BorderTop - app.radiowin->BorderBottom != ih) {
+        win_w = win_h = -1;
+        relayout();
     }
     GT_RefreshWindow(app.radiowin, NULL);
     if (shown->n) fill_list();          /* what was there last time */
@@ -340,12 +476,13 @@ BOOL radiowin_open(void)
 void radiowin_close(void)
 {
     if (app.radiowin) {
+        if (g_text) aw_strlcpy(text_keep, (char *)((struct StringInfo *)g_text->SpecialInfo)->Buffer, sizeof(text_keep));
         CloseWindow(app.radiowin);
         app.radiowin = NULL;
     }
     if (glist) { FreeGadgets(glist); glist = NULL; }
     if (vi) { FreeVisualInfo(vi); vi = NULL; }
-    g_text = g_list = g_status = g_genre = NULL;
+    g_text = g_list = g_status = g_genre = g_recent = NULL;
 }
 
 void radiowin_cleanup(void)
@@ -391,6 +528,9 @@ void radiowin_handle(ULONG sigs)
             GT_BeginRefresh(app.radiowin);
             GT_EndRefresh(app.radiowin, TRUE);
             break;
+        case IDCMP_NEWSIZE:
+            relayout();
+            break;
         case IDCMP_VANILLAKEY:
             if (code == 27) close = TRUE;
             else if ((code == 'f' || code == 'F') && (s = current())) toggle_fav(s);
@@ -403,6 +543,16 @@ void radiowin_handle(ULONG sigs)
                 break;
             case G_GO: search_text(); break;
             case G_GENRE: pick_genre(code); break;
+            case G_RECENT:
+                /* a search from the list: into the box, and search again */
+                if (code >= 1 && code <= nrecent && g_text) {
+                    char what[61];
+                    aw_strlcpy(what, recent[code - 1], sizeof(what));
+                    GT_SetGadgetAttrs(g_text, app.radiowin, NULL, GTST_String, AWT what, TAG_DONE);
+                    search_text();      /* moves it to the top of the list */
+                } else if (g_recent)
+                    GT_SetGadgetAttrs(g_recent, app.radiowin, NULL, GTCY_Active, 0, TAG_DONE);
+                break;
             case G_LIST:
                 selected = code;
                 if ((LONG)code == last_click && DoubleClick(last_secs, last_micros, secs, micros)) {
