@@ -18,6 +18,7 @@
 #include <proto/intuition.h>
 #include <proto/gadtools.h>
 #include <proto/asl.h>
+#include <proto/graphics.h>
 
 #include <string.h>
 
@@ -63,31 +64,27 @@ void plwin_update(void)
     attach();
 }
 
-BOOL plwin_open(void)
+static WORD pw_w, pw_h;             /* the inner size, kept while AmiWave runs */
+static char url_keep[512] = "http://";
+
+/* the gadgets for an inner size of iw x ih; the list takes what is left.
+   *min_h: the height they need with a short list (the window's minimum) */
+static struct Gadget *make_gadgets(WORD iw, WORD ih, WORD *min_h)
 {
     struct NewGadget ng;
     struct Gadget *g;
-    struct TextAttr *ta;
-    WORD fh, bh, x0, y0, iw, ih, bw, lvh, gap = 4;
+    struct TextAttr *ta = app.scr->Font;
+    WORD fh = ta->ta_YSize, bh = fh + 6, gap = 4, bw, lvh;
+    WORD x0 = app.scr->WBorLeft + 6;
+    WORD y0 = app.scr->WBorTop + app.scr->Font->ta_YSize + 1 + 6;
+    WORD fixed = 6 + gap + 4 * (bh + gap) + 6;     /* all but the list */
 
-    if (app.plwin) {
-        WindowToFront(app.plwin);
-        ActivateWindow(app.plwin);
-        return TRUE;
-    }
-
-    vi = GetVisualInfo(app.scr, TAG_DONE);
-    if (!vi) return FALSE;
-
-    ta = app.scr->Font;
-    fh = ta->ta_YSize;
-    bh = fh + 6;
-    iw = 440;
-    lvh = (fh + 1) * 12 + 4;
-    x0 = app.scr->WBorLeft + 6;
-    y0 = app.scr->WBorTop + app.scr->Font->ta_YSize + 1 + 6;
+    lvh = ih - fixed;
+    if (lvh < (fh + 1) * 4 + 4) lvh = (fh + 1) * 4 + 4;
+    if (min_h) *min_h = fixed + (fh + 1) * 4 + 4;
     bw = (iw - 12 - 3 * gap) / 4;
 
+    glist = NULL;
     g = CreateContext(&glist);
     memset(&ng, 0, sizeof(ng));
     ng.ng_VisualInfo = vi;
@@ -113,7 +110,7 @@ BOOL plwin_open(void)
     ng.ng_GadgetText = (UBYTE *)"URL";
     ng.ng_Flags = PLACETEXT_LEFT;
     ng.ng_GadgetID = G_URL;
-    g = g_url = CreateGadget(STRING_KIND, g, &ng, GTST_String, AWT "http://", GTST_MaxChars, 500, TAG_DONE);
+    g = g_url = CreateGadget(STRING_KIND, g, &ng, GTST_String, AWT url_keep, GTST_MaxChars, 500, TAG_DONE);
 
     ng.ng_LeftEdge = x0 + iw - 12 - bw;
     ng.ng_Width = bw;
@@ -143,7 +140,7 @@ BOOL plwin_open(void)
     ng.ng_GadgetID = G_DOWN;
     g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
     ng.ng_LeftEdge += ng.ng_Width + gap;
-    ng.ng_Width = bw;
+    ng.ng_Width = x0 + iw - 12 - ng.ng_LeftEdge;
     ng.ng_GadgetText = (UBYTE *)"Play";
     ng.ng_GadgetID = G_PLAY;
     g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
@@ -151,6 +148,7 @@ BOOL plwin_open(void)
     /* row 2 */
     ng.ng_TopEdge += bh + gap;
     ng.ng_LeftEdge = x0;
+    ng.ng_Width = bw;
     ng.ng_GadgetText = (UBYTE *)"Load...";
     ng.ng_GadgetID = G_LOAD;
     g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
@@ -163,6 +161,7 @@ BOOL plwin_open(void)
     ng.ng_GadgetID = G_FAVS;
     g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
     ng.ng_LeftEdge += bw + gap;
+    ng.ng_Width = x0 + iw - 12 - ng.ng_LeftEdge;
     ng.ng_GadgetText = (UBYTE *)"Clear";
     ng.ng_GadgetID = G_CLEAR;
     g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
@@ -175,15 +174,67 @@ BOOL plwin_open(void)
     ng.ng_GadgetID = G_RADIO;
     g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
 
-    if (!g) {
-        FreeGadgets(glist);
-        glist = NULL;
+    if (!g) { FreeGadgets(glist); glist = NULL; }
+    return glist;
+}
+
+/* the window was resized: new gadgets for the new size */
+static void relayout(void)
+{
+    struct Window *w = app.plwin;
+    WORD iw = w->Width - w->BorderLeft - w->BorderRight;
+    WORD ih = w->Height - w->BorderTop - w->BorderBottom;
+    if (iw == pw_w && ih == pw_h) return;
+    if (g_url) aw_strlcpy(url_keep, (char *)((struct StringInfo *)g_url->SpecialInfo)->Buffer, sizeof(url_keep));
+    RemoveGList(w, glist, -1);
+    FreeGadgets(glist);
+    glist = NULL;
+    g_list = g_url = NULL;
+    pw_w = iw;
+    pw_h = ih;
+    SetAPen(w->RPort, 0);
+    RectFill(w->RPort, w->BorderLeft, w->BorderTop, w->Width - w->BorderRight - 1, w->Height - w->BorderBottom - 1);
+    if (make_gadgets(iw, ih, NULL)) {
+        AddGList(w, glist, ~0, -1, NULL);
+        RefreshGList(glist, w, NULL, -1);
+        GT_RefreshWindow(w, NULL);
+        attach();
+    }
+    RefreshWindowFrame(w);
+}
+
+BOOL plwin_open(void)
+{
+    WORD fh, iw, ih, min_h, top_h;
+
+    if (app.plwin) {
+        WindowToFront(app.plwin);
+        ActivateWindow(app.plwin);
+        return TRUE;
+    }
+
+    vi = GetVisualInfo(app.scr, TAG_DONE);
+    if (!vi) return FALSE;
+
+    fh = app.scr->Font->ta_YSize;
+    top_h = app.scr->WBorTop + fh + 1;
+    /* the size it had last time, or 440 wide with 12 lines showing */
+    iw = pw_w ? pw_w : 440;
+    if (pw_h) ih = pw_h;
+    else {
+        make_gadgets(iw, 0, &min_h);
+        if (glist) { FreeGadgets(glist); glist = NULL; }
+        ih = min_h + (fh + 1) * 8;
+    }
+    if (iw > app.scr->Width - 20) iw = app.scr->Width - 20;
+    if (ih > app.scr->Height - top_h - 20) ih = app.scr->Height - top_h - 20;
+    if (!make_gadgets(iw, ih, &min_h)) {
         FreeVisualInfo(vi);
         vi = NULL;
         return FALSE;
     }
-
-    ih = ng.ng_TopEdge + bh + 6 - (app.scr->WBorTop + app.scr->Font->ta_YSize + 1);
+    pw_w = iw;
+    pw_h = ih;
 
     app.plwin = OpenWindowTags(NULL,
         WA_Left, app.win->LeftEdge,
@@ -196,11 +247,17 @@ BOOL plwin_open(void)
         WA_DragBar, TRUE,
         WA_DepthGadget, TRUE,
         WA_CloseGadget, TRUE,
+        WA_SizeGadget, TRUE,
+        WA_SizeBBottom, TRUE,
+        WA_MinWidth, 360,
+        WA_MinHeight, min_h + top_h + app.scr->WBorBottom + 10,
+        WA_MaxWidth, -1,
+        WA_MaxHeight, -1,
         WA_Activate, TRUE,
         WA_SimpleRefresh, TRUE,
         WA_AutoAdjust, TRUE,
         WA_IDCMP, LISTVIEWIDCMP | BUTTONIDCMP | STRINGIDCMP | IDCMP_CLOSEWINDOW |
-                  IDCMP_REFRESHWINDOW | IDCMP_VANILLAKEY,
+                  IDCMP_REFRESHWINDOW | IDCMP_VANILLAKEY | IDCMP_NEWSIZE,
         TAG_DONE);
     if (!app.plwin) {
         FreeGadgets(glist);
@@ -208,6 +265,12 @@ BOOL plwin_open(void)
         FreeVisualInfo(vi);
         vi = NULL;
         return FALSE;
+    }
+    /* the window may have come out smaller than asked (a small screen) */
+    if (app.plwin->Width - app.plwin->BorderLeft - app.plwin->BorderRight != iw ||
+        app.plwin->Height - app.plwin->BorderTop - app.plwin->BorderBottom != ih) {
+        pw_w = pw_h = -1;
+        relayout();
     }
     GT_RefreshWindow(app.plwin, NULL);
     selected = app.cur;
@@ -217,6 +280,7 @@ BOOL plwin_open(void)
 void plwin_close(void)
 {
     if (app.plwin) {
+        if (g_url) aw_strlcpy(url_keep, (char *)((struct StringInfo *)g_url->SpecialInfo)->Buffer, sizeof(url_keep));
         CloseWindow(app.plwin);
         app.plwin = NULL;
     }
@@ -411,6 +475,9 @@ void plwin_handle(void)
         case IDCMP_REFRESHWINDOW:
             GT_BeginRefresh(app.plwin);
             GT_EndRefresh(app.plwin, TRUE);
+            break;
+        case IDCMP_NEWSIZE:
+            relayout();
             break;
         case IDCMP_VANILLAKEY:
             if (code == 27) close = TRUE;

@@ -59,6 +59,7 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
   is waiting in AmiWave's own buffer (up to about 190 KB, some 12 s at
   128 kbit/s); and with the 68k decoders, `MP3 errors n` if frames had to
   be skipped.
+- **The playlist window can be resized** too; the list takes the room.
 - **Radio stations window**: it can be resized (the list takes the room),
   opens beside the main window when the screen has space for it (right,
   left, below or above), has a **Recent** drop-down with your last 10
@@ -220,7 +221,7 @@ Only stations AmiWave can play are listed: MP3 streams (https:// needs AmiSSL, o
 The search runs in the background, so the player keeps going meanwhile.
 
 The **playlist window** opens with the ♪ icon at the top right of the main
-window, **P**, or Project ▸ Playlist...
+window, **P**, or Project ▸ Playlist... It can be resized.
 
 ## ZZ9000 (BlitterStudio firmware 3)
 
