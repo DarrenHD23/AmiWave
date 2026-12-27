@@ -1065,7 +1065,8 @@ static void build_texts(const char **title, const char **artist, char *status, i
         char t[16];
         format_time(t, disp_elapsed);
         /* the frame rate first, then the song's time */
-        sprintf(status, "%lu fps   ", (unsigned long)t_fps);
+        /* with the timings on, tighter spacing so it all fits on one line */
+        sprintf(status, app.timings ? "%lu fps  " : "%lu fps   ", (unsigned long)t_fps);
         if (disp_stream) sprintf(status + strlen(status), "LIVE  %s", t);
         else if (disp_duration) {
             char d[16];
@@ -1077,7 +1078,8 @@ static void build_texts(const char **title, const char **artist, char *status, i
         if (app.timings) {
             char a[12], b[12], c[12];
             fmt_ms(a, t_draw_us); fmt_ms(b, t_copy_us); fmt_ms(c, t_fft_us);
-            sprintf(status + strlen(status), "   %s %s  copy%s %s  fft %s ms  %lu%%",
+            /* times in ms; the last figure is the 68k's time on the window */
+            sprintf(status + strlen(status), "  %s %s  copy%s %s  fft %s  %lu%%",
                     (arm_gfx && app.armgfx && arm_scr_ok && hq_active) ? "ARM wait" :
                     (ppc_gfx && app.ppcgfx && hq_active) ? "PPC wait" : "draw",
                     a, copy_path, b, c, (unsigned long)t_load);

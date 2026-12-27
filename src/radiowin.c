@@ -53,6 +53,7 @@ static BYTE sig = -1;
 static int genre;
 static char status[80];
 static WORD win_w, win_h;           /* the inner size, kept while AmiWave runs */
+static WORD win_x, win_y;
 static char text_keep[64];          /* the search box, across a resize */
 
 /* ---- recent searches: the last 10, newest first, kept in a file ---- */
@@ -585,9 +586,37 @@ BOOL radiowin_open(void)
     win_w = iw;
     win_h = ih;
 
+    {
+        /* beside the main window if the screen has room: right, left,
+           below or above it, in that order; else a little in from it */
+        struct Window *m = app.win;
+        WORD ow = iw + app.scr->WBorLeft + app.scr->WBorRight + 18;          /* with the size gadget */
+        WORD oh = ih + top_h + app.scr->WBorBottom + 10;
+        WORD sw = app.scr->Width, sh = app.scr->Height, gap = 4;
+        WORD bar = app.scr->BarHeight + 1;
+        win_x = m->LeftEdge + 20;
+        win_y = m->TopEdge + 20;
+        if (m->LeftEdge + m->Width + gap + ow <= sw) {
+            win_x = m->LeftEdge + m->Width + gap;
+            win_y = m->TopEdge;
+        } else if (m->LeftEdge - gap - ow >= 0) {
+            win_x = m->LeftEdge - gap - ow;
+            win_y = m->TopEdge;
+        } else if (m->TopEdge + m->Height + gap + oh <= sh) {
+            win_x = m->LeftEdge;
+            win_y = m->TopEdge + m->Height + gap;
+        } else if (m->TopEdge - gap - oh >= bar) {
+            win_x = m->LeftEdge;
+            win_y = m->TopEdge - gap - oh;
+        }
+        if (win_y + oh > sh) win_y = sh - oh;
+        if (win_x + ow > sw) win_x = sw - ow;
+        if (win_y < bar) win_y = bar;
+        if (win_x < 0) win_x = 0;
+    }
     app.radiowin = OpenWindowTags(NULL,
-        WA_Left, app.win->LeftEdge + 20,
-        WA_Top, app.win->TopEdge + 20,
+        WA_Left, win_x,
+        WA_Top, win_y,
         WA_InnerWidth, iw,
         WA_InnerHeight, ih,
         WA_Title, AWT "AmiWave Radio Stations",
