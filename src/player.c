@@ -87,6 +87,7 @@ struct Player {
     ULONG                played;     /* frames played in this track */
     ULONG                played_rate;
     BOOL                 ahi_open;
+    BOOL                 ahi_susp;      /* device closed for a pause, buffers kept */
     APTR                 bufmem[2];  /* unaligned blocks behind buf[] */
     struct PPCDecoder   *ppc;
     BOOL                 ppc_tried;
@@ -223,11 +224,34 @@ static void ahi_close(struct Player *pl)
     pl->port = NULL;
     pl->pending[0] = pl->pending[1] = 0;
     pl->ahi_open = FALSE;
+    pl->ahi_susp = FALSE;
+}
+
+/* A long pause: close the device (so the card's AHI driver stops working
+   too) but keep the buffers and what is in them */
+static void ahi_suspend(struct Player *pl)
+{
+    if (!pl->ahi_open || pl->pending[0] || pl->pending[1]) return;
+    CloseDevice((struct IORequest *)pl->req[0]);
+    pl->ahi_open = FALSE;
+    pl->ahi_susp = TRUE;
+}
+
+static BOOL ahi_resume(struct Player *pl)
+{
+    if (!pl->ahi_susp) return pl->ahi_open;
+    pl->req[0]->ahir_Version = 4;
+    if (OpenDevice((STRPTR)AHI_DEVNAME, AHI_DEFAULT_UNIT, (struct IORequest *)pl->req[0], 0) != 0) return FALSE;
+    CopyMem(pl->req[0], pl->req[1], sizeof(struct AWAHIRequest));
+    pl->ahi_susp = FALSE;
+    pl->ahi_open = TRUE;
+    return TRUE;
 }
 
 /* AHI open for software decoding; a failed attempt leaves nothing behind */
 static BOOL ahi_ensure(struct Player *pl)
 {
+    if (pl->ahi_susp && ahi_resume(pl)) return TRUE;
     if (pl->ahi_open) return TRUE;
     if (ahi_open(pl)) return TRUE;
     ahi_close(pl);
@@ -364,14 +388,27 @@ static int handle_cmd_playing(struct Player *pl, int c)
     ahi_wait(pl, 0);
     ahi_wait(pl, 1);
     set_state(pl, PS_PAUSED, NULL);
+    {   /* paused for more than 2 seconds: let go of AHI (its driver goes
+           quiet too); it opens again on resume */
+        int t;
+        for (t = 0; t < 20 && !(SetSignal(0, 0) & CMD_SIGS); t++) Delay(5);
+        if (!(SetSignal(0, 0) & CMD_SIGS)) ahi_suspend(pl);
+    }
     for (;;) {
         Wait(CMD_SIGS);
         c = take_cmd(pl);
         if (c == PC_RESUME) {
+            if (!ahi_resume(pl)) {
+                set_state(pl, PS_ERROR, "AHI didn't open again after the pause");
+                return PC_STOP;
+            }
             set_state(pl, PS_PLAYING, NULL);
             return 0;
         }
-        if (c != PC_NONE && c != PC_PAUSE) return c;
+        if (c != PC_NONE && c != PC_PAUSE) {
+            ahi_resume(pl);         /* whatever comes next finds AHI as it was */
+            return c;
+        }
     }
 }
 
