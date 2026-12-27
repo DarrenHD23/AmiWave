@@ -2227,6 +2227,18 @@ static void player_entry(void)
         for (;;) {
             int c = pl->next_cmd;
             pl->next_cmd = PC_NONE;
+            if (c == PC_NONE && pl->ahi_open) {
+                /* nothing playing: let go of AHI after 3 seconds, so its
+                   driver (and its task, z3660ax.audio and the like) stops
+                   too. Play opens it again; the wait keeps the next track
+                   of a playlist from closing and opening it in between */
+                int t;
+                for (t = 0; t < 30 && !(SetSignal(0, 0) & CMD_SIGS); t++) Delay(5);
+                if (!(SetSignal(0, 0) & CMD_SIGS)) {
+                    ahi_stop(pl);
+                    ahi_close(pl);
+                }
+            }
             if (c == PC_NONE) {
                 Wait(CMD_SIGS);
                 c = take_cmd(pl);
