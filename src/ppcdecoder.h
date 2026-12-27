@@ -8,6 +8,10 @@
 #include "awppc.h"
 
 #define PPC_STAGING 16384
+/* The PPC writes its sound into memory of its own (on PCI cards like the
+   Sonnet it reaches Amiga memory only slowly, and can't flush it from its
+   cache); the 68k copies it on */
+#define PPC_PCM_FRAMES 4096
 
 struct PPCDecoder {
     struct Library  *base;          /* powerpc.library                     */
@@ -17,6 +21,7 @@ struct PPCDecoder {
     UBYTE           *stack;
     UBYTE           *heap;
     UBYTE           *staging;       /* input for the PPC, PPC_STAGING bytes */
+    WORD            *pcm;           /* the PPC's output, PPC_PCM_FRAMES stereo frames */
 };
 
 /* Opens powerpc.library and loads PROGDIR:AmiWave.ppc. Must be called by

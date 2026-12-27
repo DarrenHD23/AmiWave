@@ -112,8 +112,9 @@ HIDDEN long aw_gfx_main(struct AWPPCJob *j)
         if (!heap_base) return AWPPC_ERR_CMD;
         aw_dc_flush(s, j->in_len);                  /* the state the 68k copied */
         ok = hq_render(s, (uint32_t *)j->out);
-        aw_dc_flush((void *)j->out, (unsigned long)s->w * s->h * 4);   /* the picture */
-        aw_dc_flush(s, j->in_len);                  /* and what changed, for the 68k */
+        /* (the picture is in Amiga memory: not flushed - on the Sonnet the
+           PPC can't, and doesn't cache it) */
+        aw_dc_flush(s, j->in_len);                  /* what changed, for the 68k */
         return ok ? AWPPC_OK : AWPPC_ERR_HEAP;
     }
     }

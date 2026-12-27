@@ -192,7 +192,8 @@ struct PPCDecoder *ppcdec_open(char *err)
     d->stack = AllocVec32(d->base, PPC_STACK, MEMF_PUBLIC);
     d->heap = AllocVec32(d->base, PPC_HEAP, MEMF_PUBLIC | MEMF_CLEAR);
     d->staging = AllocVec32(d->base, PPC_STAGING, MEMF_PUBLIC);
-    if (!d->job || !d->stack || !d->heap || !d->staging) {
+    d->pcm = AllocVec32(d->base, PPC_PCM_FRAMES * 4, MEMF_PUBLIC);
+    if (!d->job || !d->stack || !d->heap || !d->staging || !d->pcm) {
         aw_strlcpy(err, "Not enough memory for the PPC decoder", 128);
         ppcdec_close(d);
         return NULL;
@@ -219,6 +220,7 @@ void ppcdec_close(struct PPCDecoder *d)
     if (!d) return;
     if (d->base) {
         if (d->staging) FreeVec32(d->base, d->staging);
+        if (d->pcm) FreeVec32(d->base, d->pcm);
         if (d->heap) FreeVec32(d->base, d->heap);
         if (d->stack) FreeVec32(d->base, d->stack);
         if (d->job) FreeVec32(d->base, d->job);
@@ -243,11 +245,15 @@ LONG ppcdec_decode(struct PPCDecoder *d, const UBYTE *in, ULONG in_len, BOOL eof
     j->in = (ULONG)in;
     j->in_len = in_len;
     j->eof = eof ? 1 : 0;
-    j->out = (ULONG)out;
-    j->out_max = out_max;
+    j->out = (ULONG)d->pcm;
+    j->out_max = out_max < PPC_PCM_FRAMES ? out_max : PPC_PCM_FRAMES;
     st = call(d);
-    /* make sure the 68k sees what the PPC wrote */
-    if (j->out_frames) CacheClearE(out, j->out_frames * 4, CACRF_ClearD);
+    if (j->out_frames) {
+        if (j->out_frames > j->out_max) j->out_frames = j->out_max;
+        /* drop what the 68k's cache holds of the PPC's buffer, then copy */
+        CacheClearE(d->pcm, j->out_frames * 4, CACRF_ClearD);
+        CopyMem(d->pcm, out, j->out_frames * 4);
+    }
     return st;
 }
 
