@@ -1080,8 +1080,8 @@ static void build_texts(const char **title, const char **artist, char *status, i
                     (arm_gfx && app.armgfx && arm_scr_ok && hq_active) ? "ARM wait" :
                     (ppc_gfx && app.ppcgfx && hq_active) ? "PPC wait" : "draw",
                     a, copy_path, b, c, (unsigned long)t_load);
-            /* which decoder is playing, so the timings don't hide it */
-            if (disp_decoder[0]) { strcat(status, "  "); strncat(status, disp_decoder, 23); }
+            /* the decoder is named under the buttons; only the DSP one here */
+            if (strcmp(disp_decoder, "DSP decoding") == 0) strcat(status, "  DSP decoding");
 
         } else {
         if (disp_bitrate) sprintf(status + strlen(status), "   %lu kbps", (unsigned long)disp_bitrate);
