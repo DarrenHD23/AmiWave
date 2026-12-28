@@ -1256,27 +1256,86 @@ static int perf_box(const struct HQState *st, int *x0, int *y0, int *x1, int *y1
     return *x1 > *x0 && *y1 > *y0;
 }
 
+/* one line of figures split as "label number unit": "PPC decode" "10.8" "%",
+   "Buffer" "153" " KB". The number is the last word starting with a digit.
+   Returns 0 when the line has none. */
+static int perf_split(const char *line, int *lab_end, int *num0, int *num1)
+{
+    int i, n = -1;
+    for (i = 0; line[i]; i++)
+        if ((i == 0 || line[i - 1] == ' ') && line[i] >= '0' && line[i] <= '9') n = i;
+    if (n <= 0) return 0;
+    *lab_end = n - 1;
+    *num0 = n;
+    for (i = n; (line[i] >= '0' && line[i] <= '9') || line[i] == '.'; i++) ;
+    *num1 = i;
+    return 1;
+}
+
+static int sub_width(struct RFont *f, const char *s, int a, int b)
+{
+    char t[64];
+    int k = 0;
+    while (a < b && k < (int)sizeof(t) - 1) t[k++] = s[a++];
+    t[k] = 0;
+    return k ? rf_width(f, t) : 0;
+}
+
+static void perf_text(struct RBuf *b, const struct HQState *st, int x, int y, const char *s, int a, int e, int o)
+{
+    char t[64];
+    int k = 0;
+    while (a < e && k < (int)sizeof(t) - 1) t[k++] = s[a++];
+    t[k] = 0;
+    if (!k) return;
+    rf_text(b, f_perf, x + o, y + o, t, st->perf_maxw, BLACK, 110);
+    rf_text(b, f_perf, x, y, t, st->perf_maxw, RGB(225, 228, 240), 255);
+}
+
+/* the figures, right-aligned under the buttons. Lines with a number are set
+   in columns: the labels, the numbers lined up on their right edge, then
+   their units ("%", "KB") */
 static void draw_perf(struct RBuf *b, const struct HQState *st)
 {
     const char *s = st->perf;
-    int y, lh = st->perf_px * 110 / 100, n = 0, bx0, by0, bx1, by1, o = st->perf_px / 14 + 1;
+    char lines[4][64];
+    int nl = 0, i, y, lh = st->perf_px * 110 / 100, bx0, by0, bx1, by1, o = st->perf_px / 14 + 1;
+    int wl = 0, wn = 0, wu = 0, sp, numx, labx;
     if (!s || !*s || !perf_box(st, &bx0, &by0, &bx1, &by1)) return;
     if (fpx_perf != st->perf_px) { rf_close(f_perf); f_perf = rf_open(&font_book, st->perf_px); fpx_perf = st->perf_px; }
     if (!f_perf) return;
-    y = st->perf_y + rf_ascent(f_perf);
-    while (*s && n < 4) {
-        char line[64];
-        int k = 0, w;
-        while (*s && *s != '\n' && k < (int)sizeof(line) - 1) line[k++] = *s++;
-        line[k] = 0;
+    while (*s && nl < 4) {
+        int k = 0;
+        while (*s && *s != '\n' && k < 63) lines[nl][k++] = *s++;
+        lines[nl][k] = 0;
         if (*s == '\n') s++;
+        nl++;
+    }
+    for (i = 0; i < nl; i++) {
+        int le, n0, n1, w;
+        if (!perf_split(lines[i], &le, &n0, &n1)) continue;
+        w = sub_width(f_perf, lines[i], 0, le); if (w > wl) wl = w;
+        w = sub_width(f_perf, lines[i], n0, n1); if (w > wn) wn = w;
+        w = sub_width(f_perf, lines[i], n1, (int)strlen(lines[i])); if (w > wu) wu = w;
+    }
+    sp = rf_width(f_perf, " ");
+    numx = st->perf_x - wu;                     /* the numbers' right edge */
+    labx = numx - wn - sp - wl;                 /* the labels' left edge */
+    y = st->perf_y + rf_ascent(f_perf);
+    for (i = 0; i < nl; i++) {
+        const char *line = lines[i];
+        int le, n0, n1;
         if (y + rf_height(f_perf) - rf_ascent(f_perf) > by1) break;
-        w = rf_width(f_perf, line);
-        if (w > st->perf_maxw) w = st->perf_maxw;
-        rf_text(b, f_perf, st->perf_x - w + o, y + o, line, st->perf_maxw, BLACK, 110);
-        rf_text(b, f_perf, st->perf_x - w, y, line, st->perf_maxw, RGB(225, 228, 240), 255);
+        if (perf_split(line, &le, &n0, &n1)) {
+            perf_text(b, st, labx, y, line, 0, le, o);
+            perf_text(b, st, numx - sub_width(f_perf, line, n0, n1), y, line, n0, n1, o);
+            perf_text(b, st, numx, y, line, n1, (int)strlen(line), o);
+        } else {
+            int w = rf_width(f_perf, line);
+            if (w > st->perf_maxw) w = st->perf_maxw;
+            perf_text(b, st, st->perf_x - w, y, line, 0, (int)strlen(line), o);
+        }
         y += lh;
-        n++;
     }
 }
 
