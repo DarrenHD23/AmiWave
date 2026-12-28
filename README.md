@@ -99,6 +99,13 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
   ("DSP didn't start - trying again"); a file carries on from where it was.
   With Show timings, `Holds n back n` shows the buffers the driver holds
   and has given back.
+- **Settings ▸ Paula sound to AHI (DSP3210mpeg)** (68k builds): dsp3210mpeg
+  plays its sound itself, through Paula. With this on, AmiWave catches what
+  the device's play task sends to audio.device, puts the 14-bit sound back
+  together (four channels) into 16-bit stereo and plays it through AHI, so
+  it comes out of your sound card - and full-rate (HQUAL) sound isn't held
+  back by Paula's limit on a normal screen mode. Other programs' Paula sound
+  isn't touched. It starts with the next track; AmiWave remembers it.
 - The LHA archives no longer hold directory entries (Amiga LhA made an empty
   file called AmiWave from them).
 - The settings AmiWave reads from environment variables are listed in
