@@ -55,7 +55,6 @@ BOOL ppcgfx_render(struct PPCGfx *g, struct HQState *st, ULONG *px);
 BOOL ppcgfx_start(struct PPCGfx *g, const struct HQState *st, ULONG *px);
 BOOL ppcgfx_busy(struct PPCGfx *g);
 BOOL ppcgfx_finish(struct PPCGfx *g, struct HQState *st);
-int ppcgfx_busy_pm(struct PPCGfx *g);  /* drawing's share of the PowerPC, 0.1% units */
 /* forgets the cached background, overlay and glyphs */
 void ppcgfx_free(struct PPCGfx *g);
 

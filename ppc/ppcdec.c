@@ -276,7 +276,7 @@ HIDDEN long aw_ppc_main(struct AWPPCJob *j)
     unsigned long t0 = aw_tb();
     aw_dc_flush(j, sizeof(*j));         /* the job as the 68k wrote it */
     r = ppc_main(j);
-    if (j->cmd == AWPPC_CMD_DECODE || j->cmd == AWPPC_CMD_GFX_RENDER) {
+    if (j->cmd == AWPPC_CMD_DECODE) {
         /* the PowerPC's own clock at the start and end of the work, so the
            68k can tell how busy the PowerPC really is */
         j->pad[4] = t0;
