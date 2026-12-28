@@ -192,7 +192,7 @@ static void mixer_entry(void)
     WORD *buf[NBLK] = { 0 };
     int busy[NBLK] = { 0 }, cur = 0, ahi_open = 0, fill = 0, i;
     ULONG rate = 0, clock = SysBase->ex_EClockFrequency * 5;   /* the Paula clock */
-    ULONG idle = 0, last_mask = 0;
+    ULONG idle = 0, last_mask = 0, stale = 0;
 
     if (!clock) clock = 3546895;
     mixer_sig = AllocSignal(-1);
@@ -294,8 +294,14 @@ static void mixer_entry(void)
             }
         }
 
-        /* send the buffer when it is full, or when AHI has nothing else */
-        if (fill && !busy[cur] && (fill >= BLOCK_FRAMES || !busy[cur ^ 1])) {
+        /* send the buffer when it is full; when AHI has nothing else, as soon
+           as it holds 1/8 s (the device's own buffers are tiny: sent one by
+           one, AHI got a buffer every 26 ms, which cost a lot), or when the
+           device has stopped sending */
+        if (moved) stale = 0;
+        if (fill && !busy[cur] &&
+            (fill >= BLOCK_FRAMES ||
+             (!busy[cur ^ 1] && (fill >= (int)((rate ? rate : 44100) / 8) || stale >= 3)))) {
             if (!ahi_open) {
                 open->ahir_Version = 4;
                 if (OpenDevice((STRPTR)"ahi.device", 0, (struct IORequest *)open, 0) == 0) {
@@ -323,6 +329,7 @@ static void mixer_entry(void)
             fill = 0;
             cur ^= 1;
             idle = 0;
+            stale = 0;
         }
 
         /* nothing for a while: let go of AHI (an MHI driver may want the
@@ -336,7 +343,12 @@ static void mixer_entry(void)
 
         if (!moved) {
             ULONG w = (1UL << mixer_sig) | SIGBREAKF_CTRL_C | (1UL << port->mp_SigBit);
-            if (ahi_open && !busy[0] && !busy[1]) {
+            if (fill && !busy[cur ^ 1]) {
+                /* part of a buffer and AHI idle: more is surely coming */
+                if (!(SetSignal(0, 0) & w)) Delay(2);
+                SetSignal(0, w);
+                stale++;
+            } else if (ahi_open && !busy[0] && !busy[1]) {
                 /* idle with AHI open: look again now and then, to let it go */
                 if (!(SetSignal(0, 0) & w)) Delay(2);
                 SetSignal(0, w);
