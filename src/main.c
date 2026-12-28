@@ -2538,7 +2538,7 @@ static void set_hq(int on)
     sync_menus();
     /* with a skin showing, this applies to AmiWave's own look, for when the
        skin is set to None */
-    if (app.skin[0] && skin_loaded && screen_rtg())
+    if (skin_wanted())
         aw_strlcpy(dsp_note, !on ? "Classic graphics: used without a skin" : "Smooth graphics: used without a skin", sizeof(dsp_note));
 }
 
