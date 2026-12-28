@@ -23,6 +23,7 @@ static struct RFont *f_title, *f_artist, *f_status;
 static struct RFont *f_perf, *f_vol;
 static int fpx_perf, fpx_vol;
 static unsigned long perf_key;
+static int title_off = -1;                  /* where the sliding title was last drawn */
 static int fpx_title, fpx_artist, fpx_status;
 static unsigned char *cellmask;
 static int cell_key;
@@ -80,7 +81,7 @@ void hq_free(void)
     free(cstate); cstate = NULL; cs_valid = 0;
     free(th_prev); free(th_cur); free(tdirty); th_prev = th_cur = NULL; tdirty = NULL; tl_valid = 0;
     rf_close(f_title); rf_close(f_artist); rf_close(f_status);
-    rf_close(f_perf); f_perf = NULL; fpx_perf = 0; perf_key = 0;
+    rf_close(f_perf); f_perf = NULL; fpx_perf = 0; perf_key = 0; title_off = -1;
     rf_close(f_vol); f_vol = NULL; fpx_vol = 0;
     rf_close(f_small_viz); f_small_viz = NULL; fpx_viz = 0;
     f_title = f_artist = f_status = NULL;
@@ -780,7 +781,7 @@ static unsigned long overlay_key(const struct HQState *st)
     h = h * 31 + st->play_icon; h = h * 31 + st->fav; h = h * 31 + st->mode_icon;
     h = h * 31 + st->artist_is_error; h = h * 31 + st->borderless;
     h = h * 31 + st->paused;
-    h = h * 31 + st->title_alt;
+    h = h * 31 + (st->title_scroll ? 2 : st->title_alt);
     h = h * 31 + (unsigned long)(size_t)st->grad;
     for (i = 0; i < HQB_N; i++) h = h * 31 + st->btn[i].pressed * 7 + st->btn[i].r;
     return h;
@@ -850,6 +851,54 @@ static int status_only(const struct HQState *st)
 static int perf_box(const struct HQState *st, int *x0, int *y0, int *x1, int *y1);
 static void draw_perf(struct RBuf *b, const struct HQState *st);
 
+/* a long title sliding along (fast machines): held at its start for 3
+   seconds, slides left until its end shows, held 2 seconds, slides back
+   twice as fast. Returns how far it is moved, in pixels (0: it fits). */
+static int title_slide(const struct HQState *st)
+{
+    long over, v, mv, back, per, t;
+    if (!st->title_scroll || !f_title || !st->title || st->text_maxw <= 0) return 0;
+    over = rf_width(f_title, st->title) - st->text_maxw;
+    if (over <= 0) return 0;
+    v = st->title_px * 3 / 2;                   /* pixels a second */
+    if (v < 24) v = 24;
+    mv = over * 1000 / v;
+    back = mv / 2;
+    per = 3000 + mv + 2000 + back;
+    t = (long)(st->title_ms % (unsigned long)per);
+    if (t < 3000) return 0;
+    t -= 3000;
+    if (t < mv) return (int)(over * t / mv);
+    t -= mv;
+    if (t < 2000) return (int)over;
+    t -= 2000;
+    return (int)(over - over * t / (back ? back : 1));
+}
+
+/* the box the title sits in (its shadow included) */
+static void title_box(const struct HQState *st, int *x0, int *y0, int *x1, int *y1)
+{
+    int o = st->title_px / 14 + 1;
+    *x0 = st->text_x; *x1 = st->text_x + st->text_maxw + o;
+    *y0 = st->title_y - st->title_px / 4; *y1 = st->title_y + rf_height(f_title) + o + 2;
+    if (*x0 < 0) *x0 = 0;
+    if (*y0 < 0) *y0 = 0;
+    if (*x1 > ov.w) *x1 = ov.w;
+    if (*y1 > ov.h) *y1 = ov.h;
+}
+
+/* the sliding title, clipped to its box */
+static void draw_title_slid(const struct HQState *st, int off)
+{
+    int x0, y0, x1, y1;
+    title_box(st, &x0, &y0, &x1, &y1);
+    ov.cx0 = x0; ov.cy0 = y0; ov.cx1 = x1; ov.cy1 = y1;
+    text_shadowed(f_title, st->text_x - off, st->title_y + rf_ascent(f_title), st->title,
+                  rf_width(f_title, st->title) + 8, WHITE, st->title_px);
+    ov.cx1 = 0;
+    title_off = off;
+}
+
 static void build_overlay(const struct HQState *st)
 {
     int i, y;
@@ -867,7 +916,10 @@ static void build_overlay(const struct HQState *st)
            "...", then as much of the end as fits */
         const char *t = st->title;
         static char tail[AW_TITLE_TAIL];
-        if (st->title_alt && t && rf_width(f_title, t) > st->text_maxw) {
+        if (st->title_scroll && t && rf_width(f_title, t) > st->text_maxw) {
+            draw_title_slid(st, title_slide(st));
+            t = NULL;
+        } else if (st->title_alt && t && rf_width(f_title, t) > st->text_maxw) {
             const char *p = t;
             while (*p) {
                 {   /* no strcpy/strncat in the PowerPC and ARM modules */
@@ -882,7 +934,7 @@ static void build_overlay(const struct HQState *st)
             }
             if (*p) t = tail;
         }
-        text_shadowed(f_title, st->text_x, st->title_y + rf_ascent(f_title), t, st->text_maxw, WHITE, st->title_px);
+        if (t) text_shadowed(f_title, st->text_x, st->title_y + rf_ascent(f_title), t, st->text_maxw, WHITE, st->title_px);
     }
     if (f_artist) text_shadowed(f_artist, st->text_x, st->artist_y + rf_ascent(f_artist), st->artist, st->artist_maxw,
                                 st->artist_is_error ? RGB(255, 170, 70) : WHITE, st->artist_px);
@@ -1243,11 +1295,12 @@ static int ov_on_wall(const struct HQState *st)
 /* the figures changed: redraw them into the overlay and put the area under
    them back: the background with the overlay here, and the LED cells or
    visualiser tiles under the box marked so this frame draws them again */
+static void ov_patch(const struct HQState *st, uint32_t *px, void *rect, int x0, int y0, int x1, int y1);
+
 static void perf_update(const struct HQState *st, uint32_t *px, void *rect)
 {
-    struct { int x, y, w, h; } *pr = rect;
     unsigned long pk = hash_str(5381, st->perf) * 31 + st->perf_px;
-    int x0, y0, x1, y1, y, x;
+    int x0, y0, x1, y1, y;
     if (pk == perf_key) return;
     perf_key = pk;
     if (!perf_box(st, &x0, &y0, &x1, &y1)) return;
@@ -1255,6 +1308,16 @@ static void perf_update(const struct HQState *st, uint32_t *px, void *rect)
     ov.cx0 = x0; ov.cy0 = y0; ov.cx1 = x1; ov.cy1 = y1;
     draw_perf(&ov, st);
     ov.cx1 = 0;
+    ov_patch(st, px, rect, x0, y0, x1, y1);
+}
+
+/* the overlay changed inside x0..x1, y0..y1: its row extents found again and
+   the area put back on the picture (the LED cells or visualiser tiles under
+   it marked so this frame draws them again) */
+static void ov_patch(const struct HQState *st, uint32_t *px, void *rect, int x0, int y0, int x1, int y1)
+{
+    struct { int x, y, w, h; } *pr = rect;
+    int y, x;
     for (y = y0; y < y1; y++) {
         const uint32_t *p = ov.px + y * ov.w;
         int a = 0, b = ov.w - 1;
@@ -1290,6 +1353,39 @@ static void perf_update(const struct HQState *st, uint32_t *px, void *rect)
     pr->x = x0; pr->y = y0; pr->w = x1 - x0; pr->h = y1 - y0;
 }
 
+/* the sliding title moved: drawn again where it is now */
+static void title_update(const struct HQState *st, uint32_t *px, void *rect)
+{
+    int off, x0, y0, x1, y1, y;
+    if (!st->title_scroll || !f_title || !ov_x0) return;
+    off = title_slide(st);
+    if (off == title_off || (!off && title_off < 0)) return;
+    title_box(st, &x0, &y0, &x1, &y1);
+    if (x1 <= x0 || y1 <= y0) return;
+    for (y = y0; y < y1; y++) memset(ov.px + y * ov.w + x0, 0, (size_t)(x1 - x0) * 4);
+    draw_title_slid(st, off);
+    if (f_artist && st->artist_y < y1) {        /* the top of the line under it shares the box */
+        ov.cx0 = x0; ov.cy0 = y0; ov.cx1 = x1; ov.cy1 = y1;
+        text_shadowed(f_artist, st->text_x, st->artist_y + rf_ascent(f_artist), st->artist, st->artist_maxw,
+                      st->artist_is_error ? RGB(255, 170, 70) : WHITE, st->artist_px);
+        ov.cx1 = 0;
+    }
+    ov_patch(st, px, rect, x0, y0, x1, y1);
+}
+
+static void add_rect(struct HQState *st, int x, int y, int w, int h)
+{
+    if (st->nrects < HQ_MAX_RECTS) st->nrects++;
+    else {                                      /* full: send a bigger last one */
+        int k = HQ_MAX_RECTS - 1, ux0 = st->rects[k].x, uy0 = st->rects[k].y;
+        int ux1 = ux0 + st->rects[k].w, uy1 = uy0 + st->rects[k].h, x1 = x + w, y1 = y + h;
+        x = x < ux0 ? x : ux0; y = y < uy0 ? y : uy0;
+        w = (x1 > ux1 ? x1 : ux1) - x; h = (y1 > uy1 ? y1 : uy1) - y;
+    }
+    st->rects[st->nrects - 1].x = x; st->rects[st->nrects - 1].y = y;
+    st->rects[st->nrects - 1].w = w; st->rects[st->nrects - 1].h = h;
+}
+
 int hq_render(struct HQState *st, uint32_t *px)
 {
     struct RBuf out;
@@ -1297,7 +1393,7 @@ int hq_render(struct HQState *st, uint32_t *px)
     memset(&out, 0, sizeof(out));
     out.px = px; out.w = st->w; out.h = st->h;      /* the status band below draws into it on every path */
     int bl = st->borderless, full = st->force_full, band = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0, y;
-    struct { int x, y, w, h; } prect = { 0, 0, 0, 0 };
+    struct { int x, y, w, h; } prect = { 0, 0, 0, 0 }, trect = { 0, 0, 0, 0 };
     unsigned long skey;
 
     if (!alloc_buf(&bg, st->w, st->h) || !alloc_buf(&ov, st->w, st->h)) { hq_free(); return 0; }
@@ -1347,6 +1443,7 @@ int hq_render(struct HQState *st, uint32_t *px)
     /* the decoder figures changed: into the overlay, and the area under them
        redrawn (cells and tiles there too) */
     if (!full) perf_update(st, px, &prect);
+    if (!full) title_update(st, px, &trect);
 
     /* the LED wall on its own: only the cells that changed (each with the
        overlay put back on it) */
@@ -1455,7 +1552,8 @@ status_band:
             st->dirty2_x = bx0; st->dirty2_y = by0; st->dirty2_w = bx1 - bx0; st->dirty2_h = by1 - by0;
         }
     }
-    /* the figures' box, when they changed this frame */
+    /* the figures' box and the sliding title's, when they changed this frame */
+    if (trect.w > 0) add_rect(st, trect.x, trect.y, trect.w, trect.h);
     if (prect.w > 0) {
         if (st->nrects < HQ_MAX_RECTS) st->nrects++;
         else {                                  /* full: send a bigger last one */

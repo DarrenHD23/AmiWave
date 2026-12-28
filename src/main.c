@@ -222,6 +222,33 @@ static ULONG eclock(void)
     return ev.ev_lo;
 }
 
+/* a clock in milliseconds, for the sliding title */
+static ULONG gui_ms(void)
+{
+    static ULONG last, ms;
+    static unsigned long long acc;
+    ULONG now = eclock();
+    if (!eclock_freq) return tick_count * 40;
+    acc += (ULONG)(now - last);
+    last = now;
+    if (acc >= eclock_freq * 2ULL) acc = 0;        /* first call, or a long gap */
+    ms += (ULONG)(acc * 1000 / eclock_freq);
+    acc -= (unsigned long long)(ULONG)(acc * 1000 / eclock_freq) * eclock_freq / 1000;
+    return ms;
+}
+
+/* a long title slides smoothly where the CPU has time for it: OS4, MorphOS,
+   AROS, Emu68, and drawing on a PowerPC or the ZZ9000's ARM. A plain 68k
+   shows its end now and then instead (every move redraws the text). */
+static int title_slides(void)
+{
+#if defined(__amigaos4__) || defined(__MORPHOS__) || defined(__AROS__) || defined(AW_EMU68)
+    return 1;
+#else
+    return (ppc_gfx && app.ppcgfx) || (arm_gfx && app.armgfx && arm_scr_ok);
+#endif
+}
+
 static ULONG ticks_us(ULONG ticks)
 {
     return eclock_freq ? (ULONG)((unsigned long long)ticks * 1000000UL / eclock_freq) : 0;
@@ -1809,7 +1836,10 @@ static void render_hq(int ahead)
     st.title = title; st.artist = artist; st.status = status;
     /* every 10 seconds, the end of a long title for 4 seconds (the drawing
        only uses it when the title doesn't fit) */
-    st.title_alt = (tick_count / 25) % 10 >= 6;
+    st.title_alt = (gui_ms() / 1000) % 10 >= 6;
+    /* where the CPU has time for it: the title slides along smoothly */
+    st.title_scroll = title_slides();
+    st.title_ms = gui_ms();
     st.perf = perf;
     /* under the four buttons, right-aligned with them, above the visualiser */
     st.perf_px = lay.h * 56 / 1000;      /* it may reach down over the visualiser */
@@ -4211,6 +4241,7 @@ int main(int argc, char **argv)
                 /* 12 fps: draw every other tick; no visualiser: twice a second */
                 if (app.ui_hold > 0) app.ui_hold--;     /* a list scrolls in another window */
                 else if ((app.visoff || idle_ticks >= 75) ? (tick_count % 12) == 0 || seeking ||
+                                                            (hq_active && !skin_mode && title_slides() && (tick_count & 1) == 0) ||
                                                             (skin_mode && (tick_count & 1) == 0)   /* the title scrolls */
                                : !app.slowfps || (tick_count & 1) == 0 || seeking)
                     render_frame(1);
