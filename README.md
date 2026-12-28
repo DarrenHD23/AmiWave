@@ -378,8 +378,15 @@ Hold the right mouse button over the AmiWave window:
   Window (AmiWave style / Standard window), Winamp skin (None / the skins in
   `skins` / Normal, 1.5x or Double size), Graphics (Smooth true colour /
   Classic, fewer colours), Frame rate (25 / 12 per second), Draw on the PowerPC,
-  Write straight to the screen, Draw on the ZZ9000, Show timings, Network
-  receive window (32 / 64 / 128 KB)
+  Write straight to the screen, Draw on the ZZ9000, Figures under the
+  buttons (Off / every 1, 2, 3, 4, 5 or 10 seconds), Move long titles, Show
+  timings, Network receive window (32 / 64 / 128 KB)
+
+The figures under the buttons (PPC decode, PPC total, 68k decode, Buffer...)
+change once a second unless **Settings ▸ Figures under the buttons** says
+less often, or Off. Each change is redrawn and sent to the screen, so on a
+slow machine a longer time saves a little CPU. They still show at once when
+a line comes or goes (a station starts, the decoder changes).
 
 A title too long for the window moves so it can be read whole (**Settings ▸
 Move long titles**, on unless you turn it off). On OS4, MorphOS, AROS, Emu68
