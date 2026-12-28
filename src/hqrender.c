@@ -1318,6 +1318,9 @@ static void draw_perf(struct RBuf *b, const struct HQState *st)
         w = sub_width(f_perf, lines[i], n0, n1); if (w > wn) wn = w;
         w = sub_width(f_perf, lines[i], n1, (int)strlen(lines[i])); if (w > wu) wu = w;
     }
+    /* room for at least "99.9", so the labels don't move when a figure
+       gains or loses a digit */
+    if (wn && rf_width(f_perf, "99.9") > wn) wn = rf_width(f_perf, "99.9");
     sp = rf_width(f_perf, " ");
     numx = st->perf_x - wu;                     /* the numbers' right edge */
     labx = numx - wn - sp - wl;                 /* the labels' left edge */
