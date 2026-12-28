@@ -780,10 +780,13 @@ static unsigned long overlay_key(const struct HQState *st)
     h = h * 31 + st->play_icon; h = h * 31 + st->fav; h = h * 31 + st->mode_icon;
     h = h * 31 + st->artist_is_error; h = h * 31 + st->borderless;
     h = h * 31 + st->paused;
+    h = h * 31 + st->title_alt;
     h = h * 31 + (unsigned long)(size_t)st->grad;
     for (i = 0; i < HQB_N; i++) h = h * 31 + st->btn[i].pressed * 7 + st->btn[i].r;
     return h;
 }
+
+#define AW_TITLE_TAIL 300
 
 static void text_shadowed(struct RFont *f, int x, int y, const char *s, int maxw, rgb_t c, int px)
 {
@@ -859,7 +862,23 @@ static void build_overlay(const struct HQState *st)
     if (fpx_artist != st->artist_px) { rf_close(f_artist); f_artist = rf_open(&font_book, st->artist_px); fpx_artist = st->artist_px; }
     if (fpx_status != st->status_px) { rf_close(f_status); f_status = rf_open(&font_book, st->status_px); fpx_status = st->status_px; }
 
-    if (f_title) text_shadowed(f_title, st->text_x, st->title_y + rf_ascent(f_title), st->title, st->text_maxw, WHITE, st->title_px);
+    if (f_title) {
+        /* a title too long for its space: now and then its end instead,
+           "...", then as much of the end as fits */
+        const char *t = st->title;
+        static char tail[AW_TITLE_TAIL];
+        if (st->title_alt && t && rf_width(f_title, t) > st->text_maxw) {
+            const char *p = t;
+            while (*p) {
+                strcpy(tail, "...");
+                strncat(tail, p, sizeof(tail) - 4);
+                if (rf_width(f_title, tail) <= st->text_maxw) break;
+                p += ((unsigned char)*p == AW_WIDE && p[1]) ? 2 : 1;    /* a Cyrillic letter is two bytes */
+            }
+            if (*p) t = tail;
+        }
+        text_shadowed(f_title, st->text_x, st->title_y + rf_ascent(f_title), t, st->text_maxw, WHITE, st->title_px);
+    }
     if (f_artist) text_shadowed(f_artist, st->text_x, st->artist_y + rf_ascent(f_artist), st->artist, st->artist_maxw,
                                 st->artist_is_error ? RGB(255, 170, 70) : WHITE, st->artist_px);
     if (f_status) status_text(st);

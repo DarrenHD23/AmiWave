@@ -1807,6 +1807,9 @@ static void render_hq(int ahead)
     build_texts(&title, &artist, status, 2);
     st.paused = disp_state == PS_PAUSED;
     st.title = title; st.artist = artist; st.status = status;
+    /* every 10 seconds, the end of a long title for 4 seconds (the drawing
+       only uses it when the title doesn't fit) */
+    st.title_alt = (tick_count / 25) % 10 >= 6;
     st.perf = perf;
     /* under the four buttons, right-aligned with them, above the visualiser */
     st.perf_px = lay.h * 56 / 1000;      /* it may reach down over the visualiser */

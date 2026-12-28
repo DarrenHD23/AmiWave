@@ -45,6 +45,7 @@ struct HQState {
     int artist_is_error;
     int text_x, title_y, artist_y, status_y, text_maxw, artist_maxw, status_maxw;
     int title_px, artist_px, status_px;
+    int title_alt;            /* a title too long to fit: 1 shows its end ("...rest") */
     /* the decoder figures, lines split by '\n', right-aligned at perf_x */
     const char *perf;
     int perf_x, perf_y, perf_px, perf_maxw;
