@@ -1211,6 +1211,12 @@ static void build_texts(const char **title, const char **artist, char *status, i
                 sprintf(q, "68k spectrum %d%%", app.ps.dec_pct);
                 perf_add(q);
             }
+            if (app.timings) {
+                /* with Show timings: what the driver holds and has given back */
+                char q[40];
+                sprintf(q, "Holds %u back %lu", (unsigned)app.ps.mhi_held, (unsigned long)app.ps.mhi_back);
+                perf_add(q);
+            }
             if (app.ps.mhi_dry) {
                 char q[40];
                 sprintf(q, "MHI ran dry %lu", (unsigned long)app.ps.mhi_dry);

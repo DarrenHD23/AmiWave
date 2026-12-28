@@ -69,6 +69,8 @@ struct PlayerShared {
     volatile ULONG ahi_dry;     /* times AHI played all it had before the next buffer came */
     volatile ULONG net_kb;      /* a radio stream: KB waiting in AmiWave's buffer */
     volatile ULONG mhi_dry;     /* times the MHI driver had no buffer left (this track) */
+    volatile ULONG mhi_back;    /* buffers the MHI driver has given back (this track) */
+    volatile UWORD mhi_held;    /* buffers it holds now */
     volatile int mhi_eq;        /* EQ_... preset for the MHI driver       */
     /* the graphic equaliser (68k libmad decoding and 10-band MHI drivers):
        -12..+12 dB per band (60 Hz .. 16 kHz), a preamp of the same range;

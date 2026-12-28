@@ -1052,6 +1052,8 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     ps->dec_pct = ps->synth_pct = 0;
     ps->dec_pm = 0;
     ps->mhi_dry = 0;
+    ps->mhi_back = 0;
+    ps->mhi_held = 0;
     ps->net_kb = 0;
     mhi_carry_n = 0;
     mhi_bufsize(ps->mhi_driver);
@@ -1277,7 +1279,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 for (i = 0; i < MHI_NBUF; i++) if (bufs[i] == e) upto = seq[i];
                 if (!upto) continue;                /* one from before a stop */
                 for (i = 0; i < MHI_NBUF; i++)
-                    if (seq[i] && seq[i] <= upto) { seq[i] = 0; queued--; done += sizes[i]; returned++; }
+                    if (seq[i] && seq[i] <= upto) { seq[i] = 0; queued--; done += sizes[i]; returned++; ps->mhi_back = returned; ps->mhi_held = (UWORD)queued; }
                 busy = 1;
             }
             /* every buffer back while playing: the driver has (nearly) run
@@ -1435,6 +1437,8 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                         lastsec = ms / 1000;
                         ObtainSemaphore(&ps->lock);
                         sprintf(ps->mhi_times, "%s  holds %d/%d back %lu", times0, queued, MHI_NBUF, (unsigned long)returned);
+                        ps->mhi_back = returned;
+                        ps->mhi_held = (UWORD)queued;
                         ReleaseSemaphore(&ps->lock);
                     }
                 }
