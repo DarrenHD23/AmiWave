@@ -2536,10 +2536,7 @@ static void set_hq(int on)
                sizeof(dsp_note));
     decoder_note = 75;
     sync_menus();
-    /* with a skin showing, this applies to AmiWave's own look, for when the
-       skin is set to None */
-    if (app.skin[0] && skin_loaded && screen_rtg())
-        aw_strlcpy(dsp_note, !on ? "Classic graphics: used without a skin" : "Smooth graphics: used without a skin", sizeof(dsp_note));
+    if (app.skin[0]) reopen_pending = TRUE;     /* the skin comes or goes with it */
 }
 
 static void set_theme(int t)
@@ -3162,9 +3159,7 @@ static BOOL screen_rtg(void)
 /* a skin should be shown: one is chosen and the screen can show it */
 static BOOL skin_wanted(void)
 {
-    /* a skin needs a true colour screen, but not the smooth graphics
-       setting: that is for AmiWave's own look */
-    return app.skin[0] && skin_loaded && screen_rtg();
+    return app.skin[0] && skin_loaded && app.hq && screen_rtg();
 }
 
 static int skin_h(void) { return skinwin_height(app.skin_eq, app.skin_pl); }
