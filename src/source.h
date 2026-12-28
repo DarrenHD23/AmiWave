@@ -36,6 +36,8 @@ struct Source {
     char  station[128];
     char  title[128];
     char  artist[128];
+    char  title_w[128];     /* the same, with Cyrillic kept (fontdata.h's AW_WIDE) */
+    char  artist_w[128];
     int   info_changed;
     ULONG bitrate;           /* from icy-br, 0 if unknown */
 

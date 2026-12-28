@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generates src/fontdata.c: DejaVu Sans Bold and DejaVu Sans as 64-pixel
-antialiased glyphs (Latin-1), 16 grey levels, run-length packed. AmiWave
+antialiased glyphs (Latin-1 and Cyrillic), 16 grey levels, run-length packed. AmiWave
 scales them to any size at run time for smooth text on RTG screens.
 
 DejaVu fonts: Bitstream Vera licence (free to embed and redistribute),
@@ -12,7 +12,9 @@ import sys
 SIZE = 64
 FONTS = [("bold", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
          ("book", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")]
-CHARS = list(range(32, 127)) + list(range(160, 256))
+# Latin-1, then Cyrillic (U+0400-045F, Ukrainian Ghe): rgbgfx.c's glyph
+# numbering follows this order
+CHARS = list(range(32, 127)) + list(range(160, 256)) + list(range(0x400, 0x460)) + [0x490, 0x491]
 
 def rle(px):
     out = bytearray(); i = 0

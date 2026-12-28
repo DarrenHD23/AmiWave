@@ -35,6 +35,7 @@
 #include "source.h"
 #include "tls.h"
 #include "translit.h"
+#include "fontdata.h"
 
 #ifdef __amigaos4__
 /* AmigaOS 4 replaced Seek() with 64-bit calls */
@@ -132,10 +133,20 @@ const char *src_display_name(const char *loc)
 
 /* a character past Latin-1: Cyrillic, Greek or accented Latin spelled in
    Latin letters, else '?' */
+static int src_wide;        /* 1: Cyrillic kept as AW_WIDE pairs (fontdata.h) */
+
 static LONG put_wide(char *dst, LONG o, LONG dsize, ULONG cp)
 {
     char t[5];
-    int k = aw_translit(cp, t), j;
+    int k, j;
+    if (src_wide && ((cp >= 0x400 && cp < 0x460) || cp == 0x490 || cp == 0x491)) {
+        if (o < dsize - 2) {
+            dst[o++] = (char)AW_WIDE;
+            dst[o++] = (char)(AW_WIDE_BASE + (cp >= 0x490 ? 96 + (cp - 0x490) : cp - 0x400));
+        }
+        return o;
+    }
+    k = aw_translit(cp, t);
     if (k < 0) return o;
     if (k == 0) { t[0] = '?'; k = 1; }
     for (j = 0; j < k && o < dsize - 1; j++) dst[o++] = t[j];
@@ -234,10 +245,17 @@ static void parse_id3v2(struct Source *s, const UBYTE *tag, LONG size, int ver)
             hdr = 10;
         }
         if (fsize <= 0 || pos + hdr + fsize > size) break;
-        if (!strcmp(id, "TIT2") || !strcmp(id, "TT2"))
+        if (!strcmp(id, "TIT2") || !strcmp(id, "TT2")) {
             id3_text(s->title, sizeof(s->title), f + hdr, fsize);
-        else if (!strcmp(id, "TPE1") || !strcmp(id, "TP1"))
+            src_wide = 1;
+            id3_text(s->title_w, sizeof(s->title_w), f + hdr, fsize);
+            src_wide = 0;
+        } else if (!strcmp(id, "TPE1") || !strcmp(id, "TP1")) {
             id3_text(s->artist, sizeof(s->artist), f + hdr, fsize);
+            src_wide = 1;
+            id3_text(s->artist_w, sizeof(s->artist_w), f + hdr, fsize);
+            src_wide = 0;
+        }
         pos += hdr + fsize;
     }
 }
@@ -724,7 +742,7 @@ static LONG ring_get(struct Source *s, UBYTE *d, LONG n)
 static void parse_meta(struct Source *s)
 {
     const char *p = strstr(s->metabuf, "StreamTitle='");
-    char text[256], *dash;
+    char text[256], textw[256], *dash;
     const char *end;
     if (!p) return;
     p += 13;
@@ -733,12 +751,29 @@ static void parse_meta(struct Source *s)
     if (end - p > 250) end = p + 250;
     if (looks_utf8((const UBYTE *)p, end - p)) {
         utf8_to_latin1(text, (const UBYTE *)p, end - p, sizeof(text));
+        /* and with Cyrillic kept, for the main window's own fonts */
+        src_wide = 1;
+        utf8_to_latin1(textw, (const UBYTE *)p, end - p, sizeof(textw));
+        src_wide = 0;
     } else {
         CopyMem((APTR)p, text, end - p);
         text[end - p] = 0;
+        strcpy(textw, text);
     }
     trim(text);
+    trim(textw);
     if (!text[0]) return;
+    dash = strstr(textw, " - ");
+    if (dash) {
+        *dash = 0;
+        aw_strlcpy(s->artist_w, textw, sizeof(s->artist_w));
+        aw_strlcpy(s->title_w, dash + 3, sizeof(s->title_w));
+        trim(s->artist_w);
+        trim(s->title_w);
+    } else {
+        aw_strlcpy(s->title_w, textw, sizeof(s->title_w));
+        aw_strlcpy(s->artist_w, s->station, sizeof(s->artist_w));
+    }
 
     dash = strstr(text, " - ");
     if (dash) {

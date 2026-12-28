@@ -84,6 +84,8 @@ struct PlayerShared {
     int   is_stream;
     char  title[AW_STR];
     char  artist[AW_STR];
+    char  title_w[AW_STR];  /* the same with Cyrillic kept, for the smooth fonts; "" = as above */
+    char  artist_w[AW_STR];
     char  message[AW_STR];
     ULONG samplerate;
     ULONG bitrate;              /* kbit/s                                 */

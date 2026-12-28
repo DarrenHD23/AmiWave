@@ -433,6 +433,8 @@ static void update_info(struct Player *pl)
     ObtainSemaphore(&ps->lock);
     if (pl->src.title[0]) aw_strlcpy(ps->title, pl->src.title, AW_STR);
     aw_strlcpy(ps->artist, pl->src.artist, AW_STR);
+    if (pl->src.title[0]) aw_strlcpy(ps->title_w, pl->src.title_w, AW_STR);
+    aw_strlcpy(ps->artist_w, pl->src.artist_w, AW_STR);
     if (pl->src.bitrate) ps->bitrate = pl->src.bitrate;
     ReleaseSemaphore(&ps->lock);
     notify(pl);

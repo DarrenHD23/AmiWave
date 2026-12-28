@@ -437,7 +437,7 @@ void rg_over_rect(struct RBuf *dst, const struct RBuf *src, const short *row_x0,
 
 /* ---- text ------------------------------------------------------------ */
 
-#define NGLYPHS 191
+#define NGLYPHS 289         /* Latin-1 (191), then Cyrillic (98) */
 
 struct RGlyph {
     unsigned char *a;    /* alpha, w*h; NULL until first use */
@@ -456,6 +456,23 @@ static int glyph_index(unsigned char c)
     if (c >= 32 && c < 127) return c - 32;
     if (c >= 160) return 95 + (c - 160);
     return '?' - 32;
+}
+
+/* the next character of s as a glyph number, moving s on. Text is Latin-1,
+   except that AW_WIDE followed by a byte is a Cyrillic letter (see
+   shared.h); a pair cut in half ends the text. */
+static int next_glyph(const char **s)
+{
+    unsigned char c = (unsigned char)**s;
+    if (c == AW_WIDE) {
+        unsigned char n = (unsigned char)(*s)[1];
+        if (!n) { (*s)++; return -1; }
+        *s += 2;
+        n -= AW_WIDE_BASE;
+        return n < NGLYPHS - 191 ? 191 + n : '?' - 32;
+    }
+    (*s)++;
+    return glyph_index(c);
 }
 
 /* The fonts are kept DEFLATE-packed in the program; each is inflated once,
@@ -631,7 +648,10 @@ static long advance16(struct RFont *f, int idx)
 int rf_width(struct RFont *f, const char *s)
 {
     long pen = 0;
-    for (; *s; s++) pen += advance16(f, glyph_index((unsigned char)*s));
+    while (*s) {
+        int idx = next_glyph(&s);
+        if (idx >= 0) pen += advance16(f, idx);
+    }
     return (int)((pen + 0x8000) >> 16);
 }
 
@@ -640,10 +660,12 @@ void rf_text(struct RBuf *b, struct RFont *f, int x, int y, const char *s, int m
     long pen = (long)x << 16, limit = (long)(x + maxw) << 16;
     long dots = advance16(f, glyph_index('.')) * 3;
     int full = rf_width(f, s) <= maxw;
-    for (; *s; s++) {
-        int idx = glyph_index((unsigned char)*s), gx, gy, i, j;
+    while (*s) {
+        int idx = next_glyph(&s), gx, gy, i, j;
         struct RGlyph *g;
-        long adv = advance16(f, idx);
+        long adv;
+        if (idx < 0) break;
+        adv = advance16(f, idx);
         if (!full && pen + adv + dots > limit) {
             /* truncate with "..." */
             int k;

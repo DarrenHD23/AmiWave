@@ -255,6 +255,7 @@ static BOOL timer_pending;
 
 /* what is shown (copied from the player under its lock) */
 static char disp_title[AW_STR], disp_artist[AW_STR], disp_msg[AW_STR];
+static char disp_title_w[AW_STR], disp_artist_w[AW_STR];   /* Cyrillic kept: the smooth picture's */
 static int  disp_state;
 static ULONG disp_duration;
 static BOOL disp_seekable;
@@ -1057,6 +1058,11 @@ static void build_texts(const char **title, const char **artist, char *status, i
     if (disp_state == PS_PLAYING) disp_elapsed = clock_now() / 1000;
     *title = disp_title[0] ? disp_title : "AmiWave";
     *artist = disp_artist;
+    /* the smooth picture draws Cyrillic with its own fonts */
+    if (hq == 2) {
+        if (disp_title[0] && disp_title_w[0]) *title = disp_title_w;
+        if (disp_artist_w[0]) *artist = disp_artist_w;
+    }
     if (disp_state == PS_ERROR || disp_msg[0]) *artist = disp_msg;
     else if (!disp_title[0] && !disp_artist[0]) *artist = "Press the note for your playlist";
 
@@ -1787,7 +1793,7 @@ static void render_hq(int ahead)
     st.force_full = hq_force_full;
     hq_force_full = 0;
 
-    build_texts(&title, &artist, status, 1);
+    build_texts(&title, &artist, status, 2);
     st.paused = disp_state == PS_PAUSED;
     st.title = title; st.artist = artist; st.status = status;
     st.perf = perf;
@@ -2109,6 +2115,7 @@ void app_play(LONG index)
     app.cur = index;
     aw_strlcpy(disp_title, it->name, AW_STR);
     disp_artist[0] = 0;
+    disp_title_w[0] = disp_artist_w[0] = 0;
     disp_msg[0] = 0;
     disp_elapsed = 0;
     disp_stream = strncmp(it->location, "http", 4) == 0;
@@ -2272,6 +2279,8 @@ static void status_changed(void)
     disp_state = ps->state;
     if (ps->title[0]) aw_strlcpy(disp_title, ps->title, AW_STR);
     aw_strlcpy(disp_artist, ps->artist, AW_STR);
+    if (ps->title[0]) aw_strlcpy(disp_title_w, ps->title_w, AW_STR);
+    aw_strlcpy(disp_artist_w, ps->artist_w, AW_STR);
     aw_strlcpy(disp_msg, ps->message, AW_STR);
     {   /* a new report, or playing / pausing: the clock starts from here */
         static ULONG last_ms = ~0UL;

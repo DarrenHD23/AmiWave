@@ -22,4 +22,10 @@ struct FontData {
 
 extern const struct FontData font_bold, font_book;
 
+/* In text for the smooth fonts, AW_WIDE followed by (AW_WIDE_BASE + n)
+   is the Cyrillic letter n: U+0400 + n for n < 96, then 96 = U+0490 and
+   97 = U+0491. Latin-1 never uses 0x81, so other text is unaffected. */
+#define AW_WIDE       0x81
+#define AW_WIDE_BASE  0x30
+
 #endif
