@@ -54,6 +54,7 @@ extern int src_rcvbuf_kb;          /* source.c: the TCP receive window, in KB */
 #include "viz.h"
 #include "skin.h"
 #include "skinwin.h"
+#include "paula2ahi.h"
 
 #ifdef __mc68000__
 long __oslibversion = 39;      /* auto-opened libraries: OS 3.0+ */
@@ -240,6 +241,7 @@ static ULONG gui_ms(void)
 /* a long title slides smoothly where the CPU has time for it: OS4, MorphOS,
    AROS, Emu68, and drawing on a PowerPC or the ZZ9000's ARM. A plain 68k
    shows its end now and then instead (every move redraws the text). */
+static int paula2ahi;            /* menu: dsp3210mpeg's Paula sound played through AHI */
 static int title_move = 1;      /* menu: long titles slide (or jump to their end) */
 
 static int title_slides(void)
@@ -2654,7 +2656,7 @@ enum {
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
-    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX, MI_TITLEMOVE, MI_FIG0, MI_FIG1, MI_FIG2, MI_FIG3, MI_FIG4, MI_FIG5, MI_FIG10,
+    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX, MI_TITLEMOVE, MI_PAULA2AHI, MI_FIG0, MI_FIG1, MI_FIG2, MI_FIG3, MI_FIG4, MI_FIG5, MI_FIG10,
     MI_EQ0, MI_EQ_LAST = MI_EQ0 + NEQ - 1,
     MI_SKIN0, MI_SKIN_LAST = MI_SKIN0 + MAX_SKINS, MI_SKINSZ1, MI_SKINSZ15, MI_SKINSZ2, MI_SKINSMOOTH
 };
@@ -2742,6 +2744,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Draw on the PowerPC",  0, CHECKIT | MENUTOGGLE | ONLY_PPC, 0, (APTR)MI_PPCGFX },
     {  NM_ITEM, (STRPTR)"Write straight to the screen", 0, CHECKIT | MENUTOGGLE | ONLY_68K, 0, (APTR)MI_DIRECT },
     {  NM_ITEM, (STRPTR)"Draw on the ZZ9000",   0, CHECKIT | MENUTOGGLE | ONLY_68K, 0, (APTR)MI_ARMGFX },
+    {  NM_ITEM, (STRPTR)"Paula sound to AHI (DSP3210mpeg)", 0, CHECKIT | MENUTOGGLE | ONLY_68K, 0, (APTR)MI_PAULA2AHI },
     {  NM_ITEM, (STRPTR)"Figures under the buttons", 0, 0, 0, 0 },
     {   NM_SUB, (STRPTR)"Off",                  0, CHECKIT, MX(7, 0), (APTR)MI_FIG0 },
     {   NM_SUB, (STRPTR)"Every second",         0, CHECKIT, MX(7, 1), (APTR)MI_FIG1 },
@@ -2796,6 +2799,7 @@ static void sync_menus(void)
     check_item(menustrip, MI_HQ_OFF, app.hq == 0);
     check_item(menustrip, MI_TIMINGS, app.timings != 0);
     check_item(menustrip, MI_TITLEMOVE, title_move != 0);
+    check_item(menustrip, MI_PAULA2AHI, paula2ahi != 0);
     for (i = 0; i < 7; i++) check_item(menustrip, MI_FIG0 + i, fig_every == fig_choices[i]);
     for (i = 0; i < 5; i++) check_item(menustrip, MI_NET8 + i, src_rcvbuf_kb == (8 << i));
     check_item(menustrip, MI_PPCGFX, app.ppcgfx != 0);
@@ -3051,6 +3055,21 @@ static void menu_pick(UWORD code)
             fig_every = fig_choices[(ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_FIG0];
             render();
             break;
+        case MI_PAULA2AHI: {
+            char err[64];
+            paula2ahi = (it->Flags & CHECKED) ? 1 : 0;
+            if (!p2a_enable(paula2ahi, err, sizeof(err))) {
+                paula2ahi = 0;
+                aw_strlcpy(dsp_note, "Paula to AHI: ", sizeof(dsp_note));
+                strncat(dsp_note, err, sizeof(dsp_note) - strlen(dsp_note) - 1);
+            } else
+                aw_strlcpy(dsp_note, paula2ahi ? "DSP3210mpeg's sound: through AHI (from the next track)"
+                                               : "DSP3210mpeg's sound: through Paula", sizeof(dsp_note));
+            decoder_note = 125;
+            sync_menus();
+            render();
+            break;
+        }
         case MI_TITLEMOVE: title_move = (it->Flags & CHECKED) ? 1 : 0; render(); break;
         case MI_TIMINGS: app.timings = (it->Flags & CHECKED) ? 1 : 0; render(); break;
         case MI_NET8: case MI_NET16: case MI_NET32: case MI_NET64: case MI_NET128:
@@ -3873,6 +3892,8 @@ static void load_prefs(void)
         } else if (strncmp(line, "figs=", 5) == 0) {
             int f = atoi(line + 5), k;
             for (k = 0; k < 7; k++) if (fig_choices[k] == f) fig_every = f;
+        } else if (strncmp(line, "paula2ahi=", 10) == 0) {
+            paula2ahi = atoi(line + 10) ? 1 : 0;
         } else if (strncmp(line, "titlemove=", 10) == 0) {
             title_move = atoi(line + 10) ? 1 : 0;
         } else if (strncmp(line, "netwin=", 7) == 0) {
@@ -3911,6 +3932,8 @@ static void save_prefs(void)
     sprintf(line, "skinsmooth=%d\n", skinwin_smooth);
     FPuts(fh, (STRPTR)line);
     sprintf(line, "figs=%d\n", fig_every);
+    FPuts(fh, (STRPTR)line);
+    sprintf(line, "paula2ahi=%d\n", paula2ahi);
     FPuts(fh, (STRPTR)line);
     sprintf(line, "titlemove=%d\n", title_move);
     FPuts(fh, (STRPTR)line);
@@ -4176,6 +4199,7 @@ int main(int argc, char **argv)
 
     dbg("main started");
     load_prefs();
+    if (paula2ahi && !p2a_enable(1, NULL, 0)) paula2ahi = 0;
     dbg("prefs read");
     norm_w = pref_w;
     norm_h = pref_h;
@@ -4345,6 +4369,7 @@ out:
     if (aw_layers) CloseLibrary(aw_layers);
 #endif
     if (app.ps.player_task) player_quit(&app.ps);
+    p2a_enable(0, NULL, 0);                 /* after the player: mhimdev is closed */
     plwin_close();
     plwin_cleanup();
     radiowin_cleanup();
