@@ -100,13 +100,15 @@ History
       About 25% smaller program (packed fonts, one Layer III decoder).
       Radio: steadier streams (the network read ~10 times a second, more
       sound queued), reconnects by itself after a stall, Network receive
-      window setting, "Buffer n KB" figure. Radio window: resizable, opens
-      beside the main window, Recent searches drop-down, Copy link.
+      window setting, "Stream buffer n KB" figure. Radio window:
+      resizable, opens beside the main window, Recent searches drop-down,
+      Copy link.
       The playlist window can be resized.
       Long titles slide along (fast machines) or show their end (68k);
       Settings > Move long titles turns it off.
       Settings > Figures under the buttons: Off, or every 1-10 seconds.
-      Winamp skins show with either Graphics setting.
+      Winamp skins show with either Graphics setting, smoothed at
+      1.5x and double size.
       Smoother window with the 68k decoders (decoding spread out, the
       visualiser timed by the clock) and steadier 68k load with MHI.
       Cyrillic titles and artists in the main window; Latin spelling for

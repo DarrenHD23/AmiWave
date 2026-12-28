@@ -162,8 +162,9 @@ History
       About 25% smaller program (packed fonts, one Layer III decoder).
       Radio: steadier streams (the network read ~10 times a second, more
       sound queued), reconnects by itself after a stall, Network receive
-      window setting, "Stream buffer n KB" figure. Radio window: resizable, opens
-      beside the main window, Recent searches drop-down, Copy link.
+      window setting, "Stream buffer n KB" figure. Radio window:
+      resizable, opens beside the main window, Recent searches drop-down,
+      Copy link.
       The playlist window can be resized.
       Long titles slide along (fast machines) or show their end (68k);
       Settings > Move long titles turns it off.
