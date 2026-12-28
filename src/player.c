@@ -2006,7 +2006,7 @@ static int reconnect_ok(struct Player *pl, int started)
 
 static int play(struct Player *pl)
 {
-    ULONG t_a = 0, t_b, t_c, t_win = pl_eclock(), acc_dec = 0, acc_syn = 0;
+    ULONG t_a = 0, t_b, t_c, t_s, t_win = pl_eclock(), acc_dec = 0, acc_syn = 0;
     struct PlayerShared *ps = pl->ps;
     struct Decoder *d = pl->dec;
     int r, result = PC_NONE, eof = 0, started = 0, finished = 0, mad_used = 0;
@@ -2286,6 +2286,7 @@ static int play(struct Player *pl)
             ahi_stop(pl);
             goto done_err;
         }
+        t_b = pl_eclock();      /* the decoding only: not the network or a rest below */
         /* radio: take in the network every few frames (~0.1 s), so data
            comes in a steady trickle rather than in bursts that keep the
            network card (and its driver) busy all at once */
@@ -2304,7 +2305,7 @@ static int play(struct Player *pl)
             started = 1;
         }
 
-        t_b = pl_eclock();
+        t_s = pl_eclock();
         if (df) {
             BOOL ok;
             /* to the DSP: room first (the oldest result out to AHI), then
@@ -2342,7 +2343,7 @@ static int play(struct Player *pl)
             mad_synth_frame(&d->synth, &d->frame);
         t_c = pl_eclock();
         acc_dec += t_b - t_a;
-        acc_syn += t_c - t_b;
+        acc_syn += t_c - t_s;
         if (t_c - t_win > pl_eclock_hz) {       /* once a second: the shares, for Show timings */
             ULONG span = t_c - t_win;
             ps->dec_pct = (UBYTE)((unsigned long long)acc_dec * 100 / span);
