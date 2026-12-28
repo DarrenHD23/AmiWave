@@ -22,6 +22,7 @@
 #include <exec/io.h>
 #include <exec/devices.h>
 #include <exec/execbase.h>
+#include <exec/errors.h>
 #include <dos/dos.h>
 #include <dos/dostags.h>
 #include <proto/exec.h>
@@ -380,7 +381,11 @@ int p2a_enable(int on, char *err, int errlen)
         }
         if (!audio_dev) {
             audio_dev = open_req->ioa_Request.io_Device;
-            for (c = 0; c < 4; c++) NewList(&chan[c]);
+            for (c = 0; c < 4; c++) {       /* (NewList is amiga.lib's) */
+                chan[c].lh_Head = (struct Node *)&chan[c].lh_Tail;
+                chan[c].lh_Tail = NULL;
+                chan[c].lh_TailPred = (struct Node *)&chan[c].lh_Head;
+            }
             Forbid();
             orig_begin = SetFunction((struct Library *)audio_dev, -30, (APTR)stub_begin);
             orig_abort = SetFunction((struct Library *)audio_dev, -36, (APTR)stub_abort);
