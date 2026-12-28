@@ -57,8 +57,21 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
   next station on.
 - **Under the buttons**, for radio: `Buffer n KB`, how much of the stream
   is waiting in AmiWave's own buffer (up to about 190 KB, some 12 s at
-  128 kbit/s); and with the 68k decoders, `MP3 errors n` if frames had to
-  be skipped.
+  128 kbit/s), with every decoder; and with the 68k decoders, `MP3 errors n`
+  if frames had to be skipped. Up to four lines fit there now.
+- **Smoother with the 68k decoders**: the player spreads each buffer's
+  decoding over the time the one before it plays, instead of doing it in
+  one go, so the window isn't held up; and the visualiser follows the music
+  by the clock, so it stays in step at whatever frame rate the window
+  manages. With MHI, the visualiser's spectrum is read at about twice the
+  speed the music plays, so the 68k load stays steady instead of jumping.
+- **Cyrillic**: song titles and artists in Cyrillic (from radio stations'
+  metadata or ID3 tags) show in Cyrillic letters in the main window's smooth
+  text; the fonts now have the Russian, Ukrainian, Belarusian, Serbian,
+  Macedonian and Bulgarian letters. Where the Amiga's own fonts are used
+  (title bar, playlist and radio windows, classic graphics, skins), and for
+  Greek, the letters are spelled out in Latin ones ("Kino", not "????"), and
+  accented Central European letters keep their base letter.
 - **The playlist window can be resized** too; the list takes the room.
 - **Radio stations window**: it can be resized (the list takes the room),
   opens beside the main window when the screen has space for it (right,
@@ -70,8 +83,8 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
   timings on one line.
 - **If AmiWave can't start**, it says why, in the Shell or in a requester.
   For a trace of the start, `setenv AmiWave/Debug 1` before running it.
-- **A smaller program**: the classic AmiWave is about 360 KB instead of
-  513 KB, with nothing taken out. The built-in fonts are stored compressed
+- **A smaller program**: the classic AmiWave is about 390 KB instead of
+  513 KB, with nothing taken out and Cyrillic added. The built-in fonts are stored compressed
   and unpacked when first needed, one Layer III decoder now serves both
   playing and the MHI visualiser, and the parts that aren't speed-critical
   are built for size on the 68k builds. The PowerPC and ARM modules are
@@ -514,9 +527,10 @@ dsp3210.device / dsp3210.resource / dsp3210.library 7+ (DSP3210 package 4.x).
 
 ## Fonts
 
-The smooth text uses DejaVu Sans, embedded by `tools/genfont.py`
-(Bitstream Vera licence) and compressed by `tools/packfont.py`; AmiWave
-unpacks each font the first time it is needed.
+The smooth text uses DejaVu Sans (Latin-1 and Cyrillic), embedded by
+`tools/genfont.py` (Bitstream Vera licence) and compressed by
+`tools/packfont.py`; AmiWave unpacks each font the first time it is needed.
+Text with other letters is spelled in Latin ones by `src/translit.h`.
 
 ## Credits
 
