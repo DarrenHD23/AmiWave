@@ -1189,16 +1189,22 @@ static void build_texts(const char **title, const char **artist, char *status, i
                 if (dsp_busy_pct >= 0) { sprintf(q, "DSP synth %d%%", dsp_busy_pct); perf_add(q); }
             }
         }
-        if (strncmp(disp_decoder, "MHI", 3) == 0 && app.ps.mhi_driver[0]) {
-            /* which driver is decoding */
-            /* "MHI z3660" for mhiz3660.library: no "mhi" twice, no ".library" */
-            const char *f = FilePart((STRPTR)app.ps.mhi_driver);
-            char nm[41], *e;
-            if ((f[0] | 32) == 'm' && (f[1] | 32) == 'h' && (f[2] | 32) == 'i' && f[3] && f[3] != '.') f += 3;
-            aw_strlcpy(nm, f, sizeof(nm));
-            e = strstr(nm, ".library");
-            if (e) *e = 0;
-            sprintf(q_mhi, "MHI %s", nm);
+        if ((strncmp(disp_decoder, "MHI", 3) == 0 && app.ps.mhi_driver[0]) ||
+            strcmp(disp_decoder, "DSP decoding") == 0) {
+            /* which driver is decoding: "DSP3210mpeg" for mhimdev (the DSP
+               decodes), "MHI z3660" for mhiz3660.library (no "mhi" twice,
+               no ".library") */
+            if (disp_decoder[0] == 'D')
+                aw_strlcpy(q_mhi, "DSP3210mpeg", sizeof(q_mhi));
+            else {
+                const char *f = FilePart((STRPTR)app.ps.mhi_driver);
+                char nm[41], *e;
+                if ((f[0] | 32) == 'm' && (f[1] | 32) == 'h' && (f[2] | 32) == 'i' && f[3] && f[3] != '.') f += 3;
+                aw_strlcpy(nm, f, sizeof(nm));
+                e = strstr(nm, ".library");
+                if (e) *e = 0;
+                sprintf(q_mhi, "MHI %s", nm);
+            }
             perf_add(q_mhi);
             if (app.ps.dec_pct) {
                 char q[40];

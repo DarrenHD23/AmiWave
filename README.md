@@ -91,6 +91,9 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
   smaller too.
 - Under the buttons, an MHI driver is named briefly: `MHI z3660` rather
   than `MHI mhiz3660.library`.
+- With dsp3210mpeg.device (through mhimdev) the same figures show under the
+  buttons: `DSP3210mpeg`, `68k spectrum n%`, and `Stream buffer` for radio.
+  The Z3660 needs firmware beta 21 or newer for dsp3210mpeg.device.
 - The LHA archives no longer hold directory entries (Amiga LhA made an empty
   file called AmiWave from them).
 - The settings AmiWave reads from environment variables are listed in
