@@ -88,6 +88,9 @@ struct SkinRect { short x, y, w, h; };
 /* the window height in skin pixels for these settings */
 int  skinwin_height(int show_eq, int show_pl);
 /* (re)sets up; 0 when out of memory */
+/* 1: at 1.5x and 2x the skin's pixel edges are rounded off and softened
+   (Scale2x with the new corner pixels blended), 0: plain bigger pixels */
+extern int skinwin_smooth;
 int  skinwin_setup(struct SkinWin *w, const struct Skin *skin, int half, int show_eq, int show_pl);
 void skinwin_free(struct SkinWin *w);
 /* the window's size for n skin pixels at this size (half: 2, 3 or 4) */

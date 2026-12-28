@@ -1214,7 +1214,7 @@ static void build_texts(const char **title, const char **artist, char *status, i
         /* radio: how much is waiting */
         if (disp_stream) {
             char q[40];
-            sprintf(q, "Buffer %lu KB", (unsigned long)fig_kb);
+            sprintf(q, "Stream buffer %lu KB", (unsigned long)fig_kb);
             perf_add(q);
         }
 
@@ -2644,7 +2644,7 @@ enum {
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
     MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX, MI_TITLEMOVE, MI_FIG0, MI_FIG1, MI_FIG2, MI_FIG3, MI_FIG4, MI_FIG5, MI_FIG10,
     MI_EQ0, MI_EQ_LAST = MI_EQ0 + NEQ - 1,
-    MI_SKIN0, MI_SKIN_LAST = MI_SKIN0 + MAX_SKINS, MI_SKINSZ1, MI_SKINSZ15, MI_SKINSZ2
+    MI_SKIN0, MI_SKIN_LAST = MI_SKIN0 + MAX_SKINS, MI_SKINSZ1, MI_SKINSZ15, MI_SKINSZ2, MI_SKINSMOOTH
 };
 
 #define MX(n, i) (~(1L << (i)) & ((1L << (n)) - 1))
@@ -2805,6 +2805,7 @@ static void sync_menus(void)
         check_item(menustrip, MI_SKINSZ1, app.skin_scale == 2);
         check_item(menustrip, MI_SKINSZ15, app.skin_scale == 3);
         check_item(menustrip, MI_SKINSZ2, app.skin_scale == 4);
+        check_item(menustrip, MI_SKINSMOOTH, skinwin_smooth != 0);
     }
     ResetMenuStrip(app.win, menustrip);
 }
@@ -2818,7 +2819,7 @@ static struct NewMenu *build_menu(void)
     int n = sizeof(newmenu) / sizeof(newmenu[0]), i, j, k = 0;
     struct NewMenu *m;
     skin_scan();                    /* new skins show up without a restart */
-    m = AllocVec(sizeof(struct NewMenu) * (n + nskins + 6), MEMF_ANY | MEMF_CLEAR);
+    m = AllocVec(sizeof(struct NewMenu) * (n + nskins + 7), MEMF_ANY | MEMF_CLEAR);
     if (!m) return NULL;
     for (i = 0; i < n; i++) {
         if (newmenu[i].nm_Type == NM_ITEM && newmenu[i].nm_Label != NM_BARLABEL &&
@@ -2844,6 +2845,8 @@ static struct NewMenu *build_menu(void)
                     m[k].nm_UserData = (APTR)(aw_uptr)(MI_SKINSZ1 + z); k++;
                 }
             }
+            m[k].nm_Type = NM_SUB; m[k].nm_Label = (STRPTR)"Smooth when bigger";
+            m[k].nm_Flags = CHECKIT | MENUTOGGLE; m[k].nm_UserData = (APTR)MI_SKINSMOOTH; k++;
         }
         m[k++] = newmenu[i];
     }
@@ -3020,6 +3023,10 @@ static void menu_pick(UWORD code)
             set_skin(k == 0 || k > nskins ? "" : skin_list[k - 1]);
             break;
         }
+        case MI_SKINSMOOTH:
+            skinwin_smooth = (it->Flags & CHECKED) ? 1 : 0;
+            if (skin_mode) { skw.full = 1; render(); }
+            break;
         case MI_SKINSZ1: case MI_SKINSZ15: case MI_SKINSZ2: {
             int h = 2 + (int)((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_SKINSZ1);
             if (h != app.skin_scale) {
@@ -3849,6 +3856,8 @@ static void load_prefs(void)
                 sk_remaining = rem ? 1 : 0;
                 sk_vis = vm >= 0 && vm < SKV_STYLE + VIZ_STYLES - 1 ? vm : 0;
             }
+        } else if (strncmp(line, "skinsmooth=", 11) == 0) {
+            skinwin_smooth = atoi(line + 11) ? 1 : 0;
         } else if (strncmp(line, "figs=", 5) == 0) {
             int f = atoi(line + 5), k;
             for (k = 0; k < 7; k++) if (fig_choices[k] == f) fig_every = f;
@@ -3886,6 +3895,8 @@ static void save_prefs(void)
     FPuts(fh, (STRPTR)app.skin);
     sprintf(line, "\nskinopt=%d %d %d %d %d %d %d\n", app.skin_scale * 50, app.skin_eq, app.skin_pl,
             app.shuffle, app.repeat, sk_remaining, sk_vis);
+    FPuts(fh, (STRPTR)line);
+    sprintf(line, "skinsmooth=%d\n", skinwin_smooth);
     FPuts(fh, (STRPTR)line);
     sprintf(line, "figs=%d\n", fig_every);
     FPuts(fh, (STRPTR)line);

@@ -537,12 +537,53 @@ void skinwin_free(struct SkinWin *w)
 #define SC(v)  ((v) * w->half / 2)
 #define SCE(v) (((v) * w->half + 1) / 2)
 
+int skinwin_smooth = 1;
+
+#define AVG2(a, b) ((((a) ^ (b)) & 0xfefefefeUL) >> 1) + ((a) & (b))
+
+/* one of the four pixels Scale2x makes of skin pixel (sx, sy): q 0 top left,
+   1 top right, 2 bottom left, 3 bottom right. Where two neighbours meet at a
+   corner Scale2x takes their colour; here it is half that, half the pixel's
+   own, so the stair-steps of letters and round shapes come out soft. */
+static uint32_t sub2x(const struct SkinWin *w, int sx, int sy, int q)
+{
+    const uint32_t *f = w->fb;
+    int xl = sx > 0 ? sx - 1 : sx, xr = sx < SKW_W - 1 ? sx + 1 : sx;
+    int yu = sy > 0 ? sy - 1 : sy, yd = sy < w->h1 - 1 ? sy + 1 : sy;
+    uint32_t E = f[sy * SKW_W + sx], B = f[yu * SKW_W + sx], H = f[yd * SKW_W + sx];
+    uint32_t D = f[sy * SKW_W + xl], F = f[sy * SKW_W + xr];
+    if (B == H || D == F) return E;
+    switch (q) {
+    case 0: return D == B ? AVG2(D, E) : E;
+    case 1: return B == F ? AVG2(F, E) : E;
+    case 2: return D == H ? AVG2(D, E) : E;
+    default: return H == F ? AVG2(F, E) : E;
+    }
+}
+
+/* a * wa + b * wb, weights adding up to 4 */
+static uint32_t mix4(uint32_t a, int wa, uint32_t b, int wb)
+{
+    uint32_t rb = (((a & 0xff00ffUL) * wa + (b & 0xff00ffUL) * wb) >> 2) & 0xff00ffUL;
+    uint32_t g = (((a & 0x00ff00UL) * wa + (b & 0x00ff00UL) * wb) >> 2) & 0x00ff00UL;
+    return rb | g;
+}
+
 static void scale_out(const struct SkinWin *w, uint32_t *dst, int dw, int dh, int x, int y, int pw, int ph)
 {
     int i, j;
     if (w->half == 2) {
         for (j = 0; j < ph && y + j < dh; j++)
             memcpy(dst + (y + j) * dw + x, w->fb + (y + j) * SKW_W + x, (size_t)pw * 4);
+    } else if (w->half == 4 && skinwin_smooth) {
+        for (j = 0; j < ph; j++) {
+            uint32_t *d0 = dst + (y + j) * 2 * dw + x * 2, *d1 = d0 + dw;
+            if ((y + j) * 2 + 1 >= dh) break;
+            for (i = 0; i < pw; i++) {
+                d0[2 * i] = sub2x(w, x + i, y + j, 0); d0[2 * i + 1] = sub2x(w, x + i, y + j, 1);
+                d1[2 * i] = sub2x(w, x + i, y + j, 2); d1[2 * i + 1] = sub2x(w, x + i, y + j, 3);
+            }
+        }
     } else if (w->half == 4) {
         for (j = 0; j < ph; j++) {
             const uint32_t *src = w->fb + (y + j) * SKW_W + x;
@@ -552,14 +593,39 @@ static void scale_out(const struct SkinWin *w, uint32_t *dst, int dw, int dh, in
             memcpy(d1, d0, (size_t)pw * 8);
         }
     } else {
-        /* 1.5x: every other skin pixel twice (nearest neighbour) */
         int dx0 = SC(x), dx1 = SCE(x + pw), dy0 = SC(y), dy1 = SCE(y + ph), dx, dy;
         if (dx1 > dw) dx1 = dw;
         if (dy1 > dh) dy1 = dh;
+        if (!skinwin_smooth) {
+            /* 1.5x: every other skin pixel twice (nearest neighbour) */
+            for (dy = dy0; dy < dy1; dy++) {
+                const uint32_t *src = w->fb + (dy * 2 / w->half) * SKW_W;
+                uint32_t *d = dst + dy * dw;
+                for (dx = dx0; dx < dx1; dx++) d[dx] = src[dx * 2 / w->half];
+            }
+            return;
+        }
+        /* 1.5x smooth: the 2x picture above shrunk by 3/4 - each 2x2 block of
+           skin pixels (4x4 at 2x) gives 3x3, every one a blend of at most
+           2x2 of the 2x pixels (weights 3:1, 2:2, 1:3) */
         for (dy = dy0; dy < dy1; dy++) {
-            const uint32_t *src = w->fb + (dy * 2 / w->half) * SKW_W;
+            int by = dy / 3, iy = dy % 3, ka = iy, wa = 3 - iy;   /* rows ka, ka+1 of the 4 */
             uint32_t *d = dst + dy * dw;
-            for (dx = dx0; dx < dx1; dx++) d[dx] = src[dx * 2 / w->half];
+            if (iy == 1) wa = 2;
+            for (dx = dx0; dx < dx1; dx++) {
+                int bx = dx / 3, ix = dx % 3, kb = ix, wb = ix == 1 ? 2 : 3 - ix;
+                uint32_t p[2][2];
+                int r, c;
+                for (r = 0; r < 2; r++)
+                    for (c = 0; c < 2; c++) {
+                        int gy = ka + r, gx = kb + c;          /* 0..3 in the block's 4x4 */
+                        int sx = bx * 2 + gx / 2, sy = by * 2 + gy / 2;
+                        if (sx >= SKW_W) sx = SKW_W - 1;
+                        if (sy >= w->h1) sy = w->h1 - 1;
+                        p[r][c] = sub2x(w, sx, sy, (gy & 1) * 2 + (gx & 1));
+                    }
+                d[dx] = mix4(mix4(p[0][0], wb, p[0][1], 4 - wb), wa, mix4(p[1][0], wb, p[1][1], 4 - wb), 4 - wa);
+            }
         }
     }
 }

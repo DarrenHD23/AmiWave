@@ -55,7 +55,7 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
 - **Settings ▸ Network receive window**: 32 KB (normal), 64 KB or 128 KB,
   how much a radio server may send ahead. Kept in the prefs; used from the
   next station on.
-- **Under the buttons**, for radio: `Buffer n KB`, how much of the stream
+- **Under the buttons**, for radio: `Stream buffer n KB`, how much of the stream
   is waiting in AmiWave's own buffer (up to about 190 KB, some 12 s at
   128 kbit/s), with every decoder; and with the 68k decoders, `MP3 errors n`
   if frames had to be skipped. Up to four lines fit there now.
@@ -226,7 +226,7 @@ directory:
   clipboard, to paste into a browser, an editor or another player.
 
 The window can be resized, and opens next to the main window when the screen
-has room. While a station plays, `Buffer n KB` under the main window's
+has room. While a station plays, `Stream buffer n KB` under the main window's
 buttons shows how much of the stream is waiting. If a station stalls or
 breaks off, AmiWave reconnects to it by itself.
 
@@ -329,6 +329,9 @@ On an RTG (true colour) screen, **Settings ▸ Winamp skin** turns the main
 window into a Winamp 2.x player. Pick *None (AmiWave look)* to go back.
 Settings ▸ Graphics doesn't matter to a skin: it is for AmiWave's own look,
 used when the skin is set to None.
+At 1.5x and double size, **Smooth when bigger** (in the same menu, on unless
+you turn it off) rounds off and softens the skin's pixel steps, and at 1.5x
+keeps every skin pixel the same width; off, the pixels are simply made bigger.
 
 - The skins are the files in the `skins` drawer next to AmiWave: `.wsz`
   archives (Winamp's own format, a ZIP file) or drawers of unpacked skins.
@@ -383,7 +386,7 @@ Hold the right mouse button over the AmiWave window:
   buttons (Off / every 1, 2, 3, 4, 5 or 10 seconds), Move long titles, Show
   timings, Network receive window (32 / 64 / 128 KB)
 
-The figures under the buttons (PPC decode, PPC draw, 68k decode, Buffer...)
+The figures under the buttons (PPC decode, PPC draw, 68k decode, Stream buffer...)
 change once a second unless **Settings ▸ Figures under the buttons** says
 less often, or Off. Each change is redrawn and sent to the screen, so on a
 slow machine a longer time saves a little CPU. They still show at once when
