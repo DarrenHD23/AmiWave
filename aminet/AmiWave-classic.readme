@@ -113,6 +113,8 @@ History
       window setting, "Buffer n KB" figure. Radio window: resizable, opens
       beside the main window, Recent searches drop-down, Copy link.
       The playlist window can be resized.
+      Long titles slide along (fast machines) or show their end (68k);
+      Settings > Move long titles turns it off.
       Smoother window with the 68k decoders (decoding spread out, the
       visualiser timed by the clock) and steadier 68k load with MHI.
       Cyrillic titles and artists in the main window; Latin spelling for

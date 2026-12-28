@@ -240,8 +240,11 @@ static ULONG gui_ms(void)
 /* a long title slides smoothly where the CPU has time for it: OS4, MorphOS,
    AROS, Emu68, and drawing on a PowerPC or the ZZ9000's ARM. A plain 68k
    shows its end now and then instead (every move redraws the text). */
+static int title_move = 1;      /* menu: long titles slide (or jump to their end) */
+
 static int title_slides(void)
 {
+    if (!title_move) return 0;
 #if defined(__amigaos4__) || defined(__MORPHOS__) || defined(__AROS__) || defined(AW_EMU68)
     return 1;
 #else
@@ -1836,7 +1839,7 @@ static void render_hq(int ahead)
     st.title = title; st.artist = artist; st.status = status;
     /* every 10 seconds, the end of a long title for 4 seconds (the drawing
        only uses it when the title doesn't fit) */
-    st.title_alt = (gui_ms() / 1000) % 10 >= 6;
+    st.title_alt = title_move && (gui_ms() / 1000) % 10 >= 6;
     /* where the CPU has time for it: the title slides along smoothly */
     st.title_scroll = title_slides();
     st.title_ms = gui_ms();
@@ -2612,7 +2615,7 @@ enum {
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
-    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX,
+    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX, MI_TITLEMOVE,
     MI_EQ0, MI_EQ_LAST = MI_EQ0 + NEQ - 1,
     MI_SKIN0, MI_SKIN_LAST = MI_SKIN0 + MAX_SKINS, MI_SKINSZ1, MI_SKINSZ15, MI_SKINSZ2
 };
@@ -2700,6 +2703,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Draw on the PowerPC",  0, CHECKIT | MENUTOGGLE | ONLY_PPC, 0, (APTR)MI_PPCGFX },
     {  NM_ITEM, (STRPTR)"Write straight to the screen", 0, CHECKIT | MENUTOGGLE | ONLY_68K, 0, (APTR)MI_DIRECT },
     {  NM_ITEM, (STRPTR)"Draw on the ZZ9000",   0, CHECKIT | MENUTOGGLE | ONLY_68K, 0, (APTR)MI_ARMGFX },
+    {  NM_ITEM, (STRPTR)"Move long titles",     0, CHECKIT | MENUTOGGLE, 0, (APTR)MI_TITLEMOVE },
     {  NM_ITEM, (STRPTR)"Show timings",         (STRPTR)"I", CHECKIT | MENUTOGGLE, 0, (APTR)MI_TIMINGS },
     {  NM_ITEM, (STRPTR)"Network receive window", 0, 0, 0, 0 },
     /* (8 and 16 KB gave recoverable alerts when an https stream started) */
@@ -2744,6 +2748,7 @@ static void sync_menus(void)
     check_item(menustrip, MI_FPS_12, app.slowfps != 0);
     check_item(menustrip, MI_HQ_OFF, app.hq == 0);
     check_item(menustrip, MI_TIMINGS, app.timings != 0);
+    check_item(menustrip, MI_TITLEMOVE, title_move != 0);
     for (i = 0; i < 5; i++) check_item(menustrip, MI_NET8 + i, src_rcvbuf_kb == (8 << i));
     check_item(menustrip, MI_PPCGFX, app.ppcgfx != 0);
     check_item(menustrip, MI_DIRECT, app.direct != 0);
@@ -2987,6 +2992,7 @@ static void menu_pick(UWORD code)
             }
             break;
         }
+        case MI_TITLEMOVE: title_move = (it->Flags & CHECKED) ? 1 : 0; render(); break;
         case MI_TIMINGS: app.timings = (it->Flags & CHECKED) ? 1 : 0; render(); break;
         case MI_NET8: case MI_NET16: case MI_NET32: case MI_NET64: case MI_NET128:
             /* used from the next connection on */
@@ -3801,6 +3807,8 @@ static void load_prefs(void)
                 sk_remaining = rem ? 1 : 0;
                 sk_vis = vm >= 0 && vm < SKV_STYLE + VIZ_STYLES - 1 ? vm : 0;
             }
+        } else if (strncmp(line, "titlemove=", 10) == 0) {
+            title_move = atoi(line + 10) ? 1 : 0;
         } else if (strncmp(line, "netwin=", 7) == 0) {
             int k = atoi(line + 7);
             if (k == 32 || k == 64 || k == 128) src_rcvbuf_kb = k;   /* 8, 16: back to 32 */
@@ -3833,6 +3841,8 @@ static void save_prefs(void)
     FPuts(fh, (STRPTR)app.skin);
     sprintf(line, "\nskinopt=%d %d %d %d %d %d %d\n", app.skin_scale * 50, app.skin_eq, app.skin_pl,
             app.shuffle, app.repeat, sk_remaining, sk_vis);
+    FPuts(fh, (STRPTR)line);
+    sprintf(line, "titlemove=%d\n", title_move);
     FPuts(fh, (STRPTR)line);
     sprintf(line, "netwin=%d\n", src_rcvbuf_kb);
     FPuts(fh, (STRPTR)line);

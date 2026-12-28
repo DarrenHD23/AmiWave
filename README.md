@@ -381,6 +381,13 @@ Hold the right mouse button over the AmiWave window:
   Write straight to the screen, Draw on the ZZ9000, Show timings, Network
   receive window (32 / 64 / 128 KB)
 
+A title too long for the window moves so it can be read whole (**Settings ▸
+Move long titles**, on unless you turn it off). On OS4, MorphOS, AROS, Emu68
+and when drawing on a PowerPC or the ZZ9000, it waits 10 seconds, slides
+along until its end shows, waits 2 seconds and slides back. On a plain 68k,
+where each move costs a redraw of the text, it shows its end ("...rest")
+for 4 seconds out of every 10 instead.
+
 ## Speed
 
 On an RTG screen AmiWave only redraws and sends the visualiser area each
