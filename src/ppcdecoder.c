@@ -288,7 +288,17 @@ struct PPCGfx {
     BOOL sonnet;
     ULONG *pic, *px;
     ULONG pic_bytes;
+    /* how busy drawing keeps the PowerPC, by its own clock */
+    ULONG tb_busy, tb_first, tb_last;
+    int tb_frames;
+    UWORD busy_pm;                  /* tenths of a percent, last second or so */
 };
+
+/* the PowerPC's share spent drawing, in tenths of a percent */
+int ppcgfx_busy_pm(struct PPCGfx *g)
+{
+    return g ? g->busy_pm : 0;
+}
 
 static void gfx_wait(struct PPCGfx *g)
 {
@@ -426,6 +436,19 @@ BOOL ppcgfx_finish(struct PPCGfx *g, struct HQState *st)
     struct HQState *s = &g->st->st;
     if (!g->busy) return FALSE;
     gfx_wait(g);
+    {
+        ULONG a = g->d.job->pad[4], b = g->d.job->pad[5];
+        if (!g->tb_frames) g->tb_first = a;
+        g->tb_busy += b - a;
+        g->tb_last = b;
+        if (++g->tb_frames >= 25) {
+            ULONG span = g->tb_last - g->tb_first;
+            ULONG pm = span ? (ULONG)((unsigned long long)g->tb_busy * 1000 / span) : 0;
+            g->busy_pm = (UWORD)(pm > 1000 ? 1000 : pm);
+            g->tb_busy = 0;
+            g->tb_frames = 0;
+        }
+    }
     st->dirty_x = s->dirty_x; st->dirty_y = s->dirty_y;
     st->dirty_w = s->dirty_w; st->dirty_h = s->dirty_h;
     st->dirty2_x = s->dirty2_x; st->dirty2_y = s->dirty2_y;
@@ -492,5 +515,6 @@ BOOL ppcgfx_render(struct PPCGfx *g, struct HQState *st, ULONG *px) { (void)g; (
 BOOL ppcgfx_start(struct PPCGfx *g, const struct HQState *st, ULONG *px) { (void)g; (void)st; (void)px; return FALSE; }
 BOOL ppcgfx_busy(struct PPCGfx *g) { (void)g; return FALSE; }
 BOOL ppcgfx_finish(struct PPCGfx *g, struct HQState *st) { (void)g; (void)st; return FALSE; }
+int ppcgfx_busy_pm(struct PPCGfx *g) { (void)g; return 0; }
 void ppcgfx_free(struct PPCGfx *g) { (void)g; }
 #endif
