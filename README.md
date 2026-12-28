@@ -325,9 +325,10 @@ and Opus streams are not supported.
 
 ## Winamp skins
 
-On an RTG screen with smooth graphics on, **Settings ▸ Winamp skin** turns
-the main window into a Winamp 2.x player. Pick *None (AmiWave look)* to go
-back.
+On an RTG (true colour) screen, **Settings ▸ Winamp skin** turns the main
+window into a Winamp 2.x player. Pick *None (AmiWave look)* to go back.
+Settings ▸ Graphics doesn't matter to a skin: it is for AmiWave's own look,
+used when the skin is set to None.
 
 - The skins are the files in the `skins` drawer next to AmiWave: `.wsz`
   archives (Winamp's own format, a ZIP file) or drawers of unpacked skins.

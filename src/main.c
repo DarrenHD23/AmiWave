@@ -2586,14 +2586,17 @@ static void set_hq(int on)
 {
     hq_force_full = 1;
     app.hq = on;
-    hq_active = on && hq_possible();
+    hq_active = (on || skin_mode) && hq_possible();
     if (!hq_active) { hq_free(); ppcgfx_free(ppc_gfx); }
     aw_strlcpy(dsp_note, !on ? "Graphics: classic (fewer colours)" :
                hq_active ? "Graphics: smooth true colour" : "Smooth graphics need a 15/16/24-bit RTG screen",
                sizeof(dsp_note));
     decoder_note = 75;
     sync_menus();
-    if (app.skin[0]) reopen_pending = TRUE;     /* the skin comes or goes with it */
+    /* a skin showing stays: the setting is for AmiWave's own look, used
+       when the skin is set to None */
+    if (skin_mode)
+        aw_strlcpy(dsp_note, !on ? "Classic graphics: used without a skin" : "Smooth graphics: used without a skin", sizeof(dsp_note));
 }
 
 static void set_theme(int t)
@@ -3215,7 +3218,7 @@ static void set_skin(const char *name)
     aw_strlcpy(app.skin, name, sizeof(app.skin));
     skin_apply();
     if (app.skin[0] && !skin_wanted()) {
-        aw_strlcpy(dsp_note, "Skins need a true colour (RTG) screen and smooth graphics", sizeof(dsp_note));
+        aw_strlcpy(dsp_note, "Skins need a true colour (RTG) screen", sizeof(dsp_note));
         decoder_note = 150;
     }
     reopen_pending = TRUE;
@@ -3232,7 +3235,9 @@ static BOOL screen_rtg(void)
 /* a skin should be shown: one is chosen and the screen can show it */
 static BOOL skin_wanted(void)
 {
-    return app.skin[0] && skin_loaded && app.hq && screen_rtg();
+    /* a skin needs a true colour screen, not the Graphics setting: that
+       one is for AmiWave's own look (the skin is drawn the smooth way) */
+    return app.skin[0] && skin_loaded && screen_rtg();
 }
 
 static int skin_h(void) { return skinwin_height(app.skin_eq, app.skin_pl); }
@@ -4018,7 +4023,7 @@ static BOOL open_main_window(WORD left, WORD top, WORD cw, WORD ch)
     }
     if (!app.win) return FALSE;
 
-    hq_active = app.hq && hq_possible();
+    hq_active = (app.hq || skin_mode) && hq_possible();
     if (skin_mode && !hq_active) skin_mode = 0;
     if (skin_mode && !skinwin_setup(&skw, &skin_cur, app.skin_scale, app.skin_eq, app.skin_pl)) skin_mode = 0;
     setup_menus();
