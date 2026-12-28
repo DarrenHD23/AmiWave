@@ -1295,15 +1295,48 @@ static void perf_text(struct RBuf *b, const struct HQState *st, int x, int y, co
 /* the figures, right-aligned under the buttons. Lines with a number are set
    in columns: the labels, the numbers lined up on their right edge, then
    their units ("%", "KB") */
+/* the columns' widths for these lines at the font's size now: labels,
+   numbers (room for "99.9" at least), units; returns the whole width,
+   0 when no line has a number */
+static int perf_cols(char lines[][64], int nl, int *wl, int *wn, int *wu, int *sp)
+{
+    int i;
+    *wl = *wn = *wu = 0;
+    for (i = 0; i < nl; i++) {
+        int le, n0, n1, w;
+        if (!perf_split(lines[i], &le, &n0, &n1)) continue;
+        w = sub_width(f_perf, lines[i], 0, le); if (w > *wl) *wl = w;
+        w = sub_width(f_perf, lines[i], n0, n1); if (w > *wn) *wn = w;
+        w = sub_width(f_perf, lines[i], n1, (int)strlen(lines[i])); if (w > *wu) *wu = w;
+    }
+    if (!*wl) return 0;
+    /* so the labels don't move when a figure gains or loses a digit */
+    i = rf_width(f_perf, "99.9");
+    if (i > *wn) *wn = i;
+    *sp = rf_width(f_perf, " ");
+    return *wl + *sp + *wn + *wu;
+}
+
+static void perf_font(int px)
+{
+    if (fpx_perf != px) { rf_close(f_perf); f_perf = rf_open(&font_book, px); fpx_perf = px; }
+}
+
+/* the figures, right-aligned under the buttons. Lines with a number are set
+   in columns: the labels, the numbers lined up on their right edge, then
+   their units ("%", "KB") ending at the right edge. Where the columns don't
+   fit (a narrow window, the standard window's frame), the text is made
+   smaller until they do. */
 static void draw_perf(struct RBuf *b, const struct HQState *st)
 {
+    static unsigned long fit_key;
+    static int fit_px;
     const char *s = st->perf;
     char lines[4][64];
-    int nl = 0, i, y, lh = st->perf_px * 110 / 100, bx0, by0, bx1, by1, o = st->perf_px / 14 + 1;
-    int wl = 0, wn = 0, wu = 0, sp, numx, labx;
+    int nl = 0, i, y, lh, bx0, by0, bx1, by1, o, px;
+    int wl = 0, wn = 0, wu = 0, sp = 0, numx, labx, tw;
+    unsigned long key;
     if (!s || !*s || !perf_box(st, &bx0, &by0, &bx1, &by1)) return;
-    if (fpx_perf != st->perf_px) { rf_close(f_perf); f_perf = rf_open(&font_book, st->perf_px); fpx_perf = st->perf_px; }
-    if (!f_perf) return;
     while (*s && nl < 4) {
         int k = 0;
         while (*s && *s != '\n' && k < 63) lines[nl][k++] = *s++;
@@ -1311,17 +1344,37 @@ static void draw_perf(struct RBuf *b, const struct HQState *st)
         if (*s == '\n') s++;
         nl++;
     }
+    /* the size, worked out again only when the space or the labels change */
+    key = (unsigned long)st->perf_maxw * 977 + st->perf_px;
     for (i = 0; i < nl; i++) {
-        int le, n0, n1, w;
-        if (!perf_split(lines[i], &le, &n0, &n1)) continue;
-        w = sub_width(f_perf, lines[i], 0, le); if (w > wl) wl = w;
-        w = sub_width(f_perf, lines[i], n0, n1); if (w > wn) wn = w;
-        w = sub_width(f_perf, lines[i], n1, (int)strlen(lines[i])); if (w > wu) wu = w;
+        int le, n0, n1;
+        if (perf_split(lines[i], &le, &n0, &n1)) { lines[i][le] = 0; key = hash_str(key, lines[i]); lines[i][le] = ' '; }
+        else key = hash_str(key, lines[i]);
     }
-    /* room for at least "99.9", so the labels don't move when a figure
-       gains or loses a digit */
-    if (wn && rf_width(f_perf, "99.9") > wn) wn = rf_width(f_perf, "99.9");
-    sp = rf_width(f_perf, " ");
+    if (key != fit_key || !fit_px) {
+        int min = st->perf_px * 65 / 100;
+        px = st->perf_px;
+        perf_font(px);
+        if (!f_perf) return;
+        tw = perf_cols(lines, nl, &wl, &wn, &wu, &sp);
+        if (tw > st->perf_maxw && px > min) {
+            px = px * st->perf_maxw / tw;
+            if (px < min) px = min;
+            for (;;) {
+                perf_font(px);
+                if (!f_perf) return;
+                if (perf_cols(lines, nl, &wl, &wn, &wu, &sp) <= st->perf_maxw || px <= min) break;
+                px--;
+            }
+        }
+        fit_key = key;
+        fit_px = px;
+    }
+    perf_font(fit_px);
+    if (!f_perf) return;
+    tw = perf_cols(lines, nl, &wl, &wn, &wu, &sp);
+    lh = fit_px * 110 / 100;
+    o = fit_px / 14 + 1;
     numx = st->perf_x - wu;                     /* the numbers' right edge */
     labx = numx - wn - sp - wl;                 /* the labels' left edge */
     y = st->perf_y + rf_ascent(f_perf);
@@ -1329,10 +1382,10 @@ static void draw_perf(struct RBuf *b, const struct HQState *st)
         const char *line = lines[i];
         int le, n0, n1;
         if (y + rf_height(f_perf) - rf_ascent(f_perf) > by1) break;
-        if (perf_split(line, &le, &n0, &n1)) {
+        if (tw && perf_split(line, &le, &n0, &n1)) {
             perf_text(b, st, labx, y, line, 0, le, o);
             perf_text(b, st, numx - sub_width(f_perf, line, n0, n1), y, line, n0, n1, o);
-            perf_text(b, st, st->perf_x - sub_width(f_perf, line, n1, (int)strlen(line)), y, line, n1, (int)strlen(line), o);   /* units end at the right edge */
+            perf_text(b, st, st->perf_x - sub_width(f_perf, line, n1, (int)strlen(line)), y, line, n1, (int)strlen(line), o);
         } else {
             int w = rf_width(f_perf, line);
             if (w > st->perf_maxw) w = st->perf_maxw;
