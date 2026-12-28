@@ -2367,7 +2367,10 @@ static void dsp_share(void);
    comes back to the same place */
 static void restart_current(void)
 {
-    if ((disp_state == PS_PLAYING || disp_state == PS_PAUSED) && app.pl.count > 0) {
+    /* also while a stream is still connecting or filling its buffer: the
+       player has picked its decoder by then, so the change would be lost */
+    if ((disp_state == PS_PLAYING || disp_state == PS_PAUSED ||
+         disp_state == PS_CONNECTING || disp_state == PS_BUFFERING) && app.pl.count > 0) {
         pending_seek_pm = (!disp_stream && disp_seekable && disp_duration)
                         ? (int)(disp_elapsed * 1000 / disp_duration) : -1;
         app_play(app.cur);
