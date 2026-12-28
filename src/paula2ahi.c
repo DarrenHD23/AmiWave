@@ -140,7 +140,9 @@ static void p2a_beginio(struct IORequest *io __asm("a1"), struct Device *dev __a
             AddTail(&chan[c], &io->io_Message.mn_Node);
             active_mask |= 1UL << c;
             Permit();
-            if (mixer) Signal(mixer, 1UL << mixer_sig);
+            /* the device writes its channels in a row: wake the mixer for
+               the last of them only */
+            if (mixer && !(active_mask >> (c + 1))) Signal(mixer, 1UL << mixer_sig);
             return;
         }
         if (cmd == CMD_FLUSH || cmd == CMD_RESET || cmd == P2A_ADCMD_FREE || cmd == P2A_ADCMD_FINISH) {
@@ -253,7 +255,26 @@ static void mixer_entry(void)
                     UBYTE *o = (UBYTE *)(buf[cur] + fill * 2);
                     const UBYTE *a0 = h[0]->ioa_Data + head_off[0], *a1 = h[1]->ioa_Data + head_off[1];
                     const UBYTE *a2 = h[2]->ioa_Data + head_off[2], *a3 = h[3]->ioa_Data + head_off[3];
-                    for (k = 0; k < n; k++) {
+                    k = 0;
+                    /* The device's buffers are in chip RAM, and every read of
+                       it from the CPU card is a slow trip over the A3000's
+                       bus: read four samples a time, a longword from each
+                       channel, and put the bytes in place with shifts */
+                    if (!(((ULONG)a0 | (ULONG)a1 | (ULONG)a2 | (ULONG)a3 | (ULONG)o) & 3)) {
+                        const ULONG *p0 = (const ULONG *)a0, *p1 = (const ULONG *)a1;
+                        const ULONG *p2 = (const ULONG *)a2, *p3 = (const ULONG *)a3;
+                        ULONG *q = (ULONG *)o;
+                        for (; k + 4 <= n; k += 4) {
+                            ULONG a = *p0++, b = *p2++, c = *p1++, d = *p3++;   /* left hi, left lo, right hi, right lo */
+                            q[0] = (a & 0xff000000UL) | ((b >> 8) & 0x00ff0000UL) | ((c >> 16) & 0xff00UL) | (d >> 24);
+                            q[1] = ((a << 8) & 0xff000000UL) | (b & 0x00ff0000UL) | ((c >> 8) & 0xff00UL) | ((d >> 16) & 0xffUL);
+                            q[2] = ((a << 16) & 0xff000000UL) | ((b << 8) & 0x00ff0000UL) | (c & 0xff00UL) | ((d >> 8) & 0xffUL);
+                            q[3] = (a << 24) | ((b << 16) & 0x00ff0000UL) | ((c << 8) & 0xff00UL) | (d & 0xffUL);
+                            q += 4;
+                        }
+                        o = (UBYTE *)q;
+                    }
+                    for (; k < n; k++) {
                         o[0] = a0[k]; o[1] = a2[k];
                         o[2] = a1[k]; o[3] = a3[k];
                         o += 4;
