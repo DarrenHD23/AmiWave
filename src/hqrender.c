@@ -851,7 +851,7 @@ static int status_only(const struct HQState *st)
 static int perf_box(const struct HQState *st, int *x0, int *y0, int *x1, int *y1);
 static void draw_perf(struct RBuf *b, const struct HQState *st);
 
-/* a long title sliding along (fast machines): held at its start for 3
+/* a long title sliding along (fast machines): held at its start for 10
    seconds, slides left until its end shows, held 2 seconds, slides back
    twice as fast. Returns how far it is moved, in pixels (0: it fits). */
 static int title_slide(const struct HQState *st)
@@ -864,10 +864,10 @@ static int title_slide(const struct HQState *st)
     if (v < 24) v = 24;
     mv = over * 1000 / v;
     back = mv / 2;
-    per = 3000 + mv + 2000 + back;
+    per = 10000 + mv + 2000 + back;
     t = (long)(st->title_ms % (unsigned long)per);
-    if (t < 3000) return 0;
-    t -= 3000;
+    if (t < 10000) return 0;
+    t -= 10000;
     if (t < mv) return (int)(over * t / mv);
     t -= mv;
     if (t < 2000) return (int)over;
