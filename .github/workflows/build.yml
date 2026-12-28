@@ -130,6 +130,7 @@ jobs:
           make -j2 TARGET=classic AMISSL=/tmp/amissl/AmiSSL/Developer AAR=/tmp/aar dist
           echo "== object sizes (text data bss dec)"
           m68k-amigaos-size build/classic/*.o | sort -n -k4 | tail -40
+          m68k-amigaos-gcc -O2 -fomit-frame-pointer -Isrc -m68020-60 -noixemul -S -o - src/paula2ahi.c | awk '/^_p2a_beginio:/,/^_p2a_abortio:/' | head -90 || true
           ls -l build/classic/AmiWave
           # The 68060 traps on 64-bit MULx.L / DIVx.L (register pair operands).
           # Show which multiply / divide forms each build of the renderer uses.
