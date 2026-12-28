@@ -1329,7 +1329,7 @@ static void draw_perf(struct RBuf *b, const struct HQState *st)
         if (perf_split(line, &le, &n0, &n1)) {
             perf_text(b, st, labx, y, line, 0, le, o);
             perf_text(b, st, numx - sub_width(f_perf, line, n0, n1), y, line, n0, n1, o);
-            perf_text(b, st, numx, y, line, n1, (int)strlen(line), o);
+            perf_text(b, st, st->perf_x - sub_width(f_perf, line, n1, (int)strlen(line)), y, line, n1, (int)strlen(line), o);   /* units end at the right edge */
         } else {
             int w = rf_width(f_perf, line);
             if (w > st->perf_maxw) w = st->perf_maxw;
