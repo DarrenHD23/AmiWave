@@ -94,6 +94,11 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
 - With dsp3210mpeg.device (through mhimdev) the same figures show under the
   buttons: `DSP3210mpeg`, `68k spectrum n%`, and `Stream buffer` for radio.
   The Z3660 needs firmware beta 21 or newer for dsp3210mpeg.device.
+  If the device doesn't get the DSP going (it then gives no buffer back for
+  6 seconds), AmiWave starts the decoder again by itself, up to twice
+  ("DSP didn't start - trying again"); a file carries on from where it was.
+  With Show timings, `Holds n back n` shows the buffers the driver holds
+  and has given back.
 - The LHA archives no longer hold directory entries (Amiga LhA made an empty
   file called AmiWave from them).
 - The settings AmiWave reads from environment variables are listed in

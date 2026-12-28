@@ -1036,6 +1036,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     char times0[100];                   /* ps->mhi_times without the live part */
     int mtail = 0;
     int fresh = 1;                      /* a new decoder (mhimdev: the DSP isn't started) */
+    int dsp_check = 0, dsp_retries = 0; /* mhimdev: watch a fresh start for a DSP that didn't wake */
     ULONG base_ms = 0;
     BYTE sig;
     APTR h = NULL;
@@ -1057,6 +1058,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     ps->net_kb = 0;
     mhi_carry_n = 0;
     mhi_bufsize(ps->mhi_driver);
+    dsp_check = !pl->mhi_keep;
     if (pl->mhi_keep) {
         fresh = 0;
         /* mhimdev's decoder from the last track: ready at once */
@@ -1227,6 +1229,47 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             if (c != PC_NONE && c != PC_RESUME) {
                 result = (c == PC_STOP) ? PC_NONE : c;
                 break;
+            }
+        }
+
+        /* dsp3210mpeg sometimes fails to wake the DSP when it starts (seen
+           on a Z3660): then it never gives a buffer back, where a working
+           one gives back about one a second. 6 s of playing with none back:
+           a new decoder (the DSP started again), and the file from where it
+           was (a stream carries on), at most twice */
+        if (mdev && dsp_check && started && !returned && ticks50() - play_t0 > 300) {
+            if (dsp_retries >= 2) dsp_check = 0;
+            else {
+                APTR nh;
+                dsp_retries++;
+                mhi_stop(b, h);
+                Delay(3);
+                mhi_free_decoder(b, h);
+                h = NULL;
+                set_state(pl, PS_BUFFERING, "DSP didn't start - trying again");
+                Delay(25);
+                for (i = 0; i < 6 && !(nh = mhi_alloc_decoder(b, FindTask(NULL), 1UL << sig)); i++) Delay(10);
+                if (!nh) { mhi_failed(pl, ": the DSP didn't start"); *failed = 1; break; }
+                h = nh;
+                SetSignal(0, 1UL << sig);
+                mhi_carry_n = 0;
+                spq_n = 0;
+                for (i = 0; i < MHI_NBUF; i++) seq[i] = 0;
+                queued = 0;
+                mtail = 0;
+                if (pl->src.seekable && pl->src.mi.duration_ms &&
+                    src_seek(&pl->src, (int)(base_ms * 1000ULL / pl->src.mi.duration_ms)) == 0) {
+                    eof = 0;
+                    done = 0;
+                    qbytes = 0;
+                } else
+                    base_ms += (ULONG)(ps->bitrate ? qbytes * 8 / ps->bitrate : 0);
+                started = 0;
+                fresh = 1;
+                last_vol = -1;
+                if (spec) mp3spec_reset(spec, 0);
+                clock_run = 0;
+                continue;
             }
         }
 
@@ -1541,6 +1584,12 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     }
 
 out:
+    if (!h) {                           /* the decoder couldn't be had again */
+        FreeSignal(sig);
+        mp3spec_free(spec);
+        for (i = 0; i < MHI_NBUF; i++) if (bufs[i]) FreeVec(bufs[i]);
+        return result;
+    }
     mhi_stop(b, h);
     /* a software interrupt the driver already caused may still run: give
        it a moment before the decoder's memory goes */
