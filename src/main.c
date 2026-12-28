@@ -3025,7 +3025,7 @@ static void menu_pick(UWORD code)
         }
         case MI_SKINSMOOTH:
             skinwin_smooth = (it->Flags & CHECKED) ? 1 : 0;
-            if (skin_mode) { skw.full = 1; render(); }
+            if (skin_mode) { hq_force_full = 1; render(); }
             break;
         case MI_SKINSZ1: case MI_SKINSZ15: case MI_SKINSZ2: {
             int h = 2 + (int)((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_SKINSZ1);
