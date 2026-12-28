@@ -870,8 +870,13 @@ static void build_overlay(const struct HQState *st)
         if (st->title_alt && t && rf_width(f_title, t) > st->text_maxw) {
             const char *p = t;
             while (*p) {
-                strcpy(tail, "...");
-                strncat(tail, p, sizeof(tail) - 4);
+                {   /* no strcpy/strncat in the PowerPC and ARM modules */
+                    int k = 3;
+                    const char *q = p;
+                    tail[0] = tail[1] = tail[2] = '.';
+                    while (*q && k < (int)sizeof(tail) - 1) tail[k++] = *q++;
+                    tail[k] = 0;
+                }
                 if (rf_width(f_title, tail) <= st->text_maxw) break;
                 p += ((unsigned char)*p == AW_WIDE && p[1]) ? 2 : 1;    /* a Cyrillic letter is two bytes */
             }
