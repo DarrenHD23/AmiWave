@@ -243,7 +243,22 @@ static void mixer_entry(void)
                 }
                 if (n > (ULONG)(BLOCK_FRAMES - fill)) n = BLOCK_FRAMES - fill;
                 if (!n) break;
-                {   /* Paula: 0 and 3 left, 1 and 2 right; each byte times its volume */
+                if (h[0] && h[1] && h[2] && h[3] &&
+                    h[0]->ioa_Volume == 64 && h[1]->ioa_Volume == 64 &&
+                    h[2]->ioa_Volume == 1 && h[3]->ioa_Volume == 1) {
+                    /* dsp3210mpeg's 14-bit split: the high bytes of the left
+                       and right samples on 0 and 1, their low bytes on 2 and
+                       3. Put straight back together, they are the decoder's
+                       own 16-bit samples - no mixing, nothing lost */
+                    UBYTE *o = (UBYTE *)(buf[cur] + fill * 2);
+                    const UBYTE *a0 = h[0]->ioa_Data + head_off[0], *a1 = h[1]->ioa_Data + head_off[1];
+                    const UBYTE *a2 = h[2]->ioa_Data + head_off[2], *a3 = h[3]->ioa_Data + head_off[3];
+                    for (k = 0; k < n; k++) {
+                        o[0] = a0[k]; o[1] = a2[k];
+                        o[2] = a1[k]; o[3] = a3[k];
+                        o += 4;
+                    }
+                } else {   /* anything else: as Paula would, 0 and 3 left, 1 and 2 right */
                     WORD *o = buf[cur] + fill * 2;
                     for (k = 0; k < n; k++) {
                         LONG l = 0, r = 0;
@@ -321,13 +336,12 @@ static void mixer_entry(void)
 
         if (!moved) {
             ULONG w = (1UL << mixer_sig) | SIGBREAKF_CTRL_C | (1UL << port->mp_SigBit);
-            if (busy[0] || busy[1] || ahi_open) {
-                /* AHI replies on the port; poll as well, at most 1/50 s late */
-                ULONG got = SetSignal(0, 0) & w;
-                if (!got) Delay(1);
+            if (ahi_open && !busy[0] && !busy[1]) {
+                /* idle with AHI open: look again now and then, to let it go */
+                if (!(SetSignal(0, 0) & w)) Delay(2);
                 SetSignal(0, w);
             } else
-                Wait(w);
+                Wait(w);            /* AHI replies on the port, the device signals */
         }
     }
 
