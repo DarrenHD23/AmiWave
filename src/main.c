@@ -1145,7 +1145,17 @@ static void build_texts(const char **title, const char **artist, char *status, i
         }
         if (disp_state == PS_PAUSED && !hq) strcat(status, "   PAUSED");
     }
-    /* the figures under the buttons, whatever Show timings says */
+    /* the figures under the buttons, whatever Show timings says. The PPC
+       drawing share and the buffer are read once a second: each change
+       redraws the figures and sends them to the screen */
+    static ULONG fig_ms;
+    static int fig_dp = -1;
+    static ULONG fig_kb;
+    if (fig_dp < 0 || (ULONG)(gui_ms() - fig_ms) >= 1000) {
+        fig_ms = gui_ms();
+        fig_dp = ppc_gfx ? ppcgfx_busy_pm(ppc_gfx) : 0;
+        fig_kb = app.ps.net_kb;
+    }
     if (disp_state == PS_PLAYING || disp_state == PS_PAUSED) {
         /* gaps and skipped frames first: only four lines fit there */
         if (app.ps.mp3_err) {
@@ -1170,7 +1180,7 @@ static void build_texts(const char **title, const char **artist, char *status, i
             /* drawing on the PowerPC too (WarpOS): its share, and the two
                together - what IdleWOS shows, near enough */
             if (ppc_gfx && app.ppcgfx && hq_active) {
-                int dp = ppcgfx_busy_pm(ppc_gfx), tp = dp;
+                int dp = fig_dp, tp = dp;
                 if (strcmp(disp_decoder, "PPC") == 0) {
                     tp += app.ps.dec_pm;
                     sprintf(q, "PPC total %d.%d%%", tp / 10, tp % 10);
@@ -1208,7 +1218,7 @@ static void build_texts(const char **title, const char **artist, char *status, i
         /* radio: how much is waiting */
         if (disp_stream) {
             char q[40];
-            sprintf(q, "Buffer %lu KB", (unsigned long)app.ps.net_kb);
+            sprintf(q, "Buffer %lu KB", (unsigned long)fig_kb);
             perf_add(q);
         }
 
