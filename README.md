@@ -382,7 +382,7 @@ Hold the right mouse button over the AmiWave window:
   buttons (Off / every 1, 2, 3, 4, 5 or 10 seconds), Move long titles, Show
   timings, Network receive window (32 / 64 / 128 KB)
 
-The figures under the buttons (PPC decode, PPC total, 68k decode, Buffer...)
+The figures under the buttons (PPC decode, PPC draw, 68k decode, Buffer...)
 change once a second unless **Settings ▸ Figures under the buttons** says
 less often, or Off. Each change is redrawn and sent to the screen, so on a
 slow machine a longer time saves a little CPU. They still show at once when
@@ -410,7 +410,9 @@ change. If it still takes too much CPU:
   the screen. The PPC draws each frame in the background while the 68k waits
   for the next tick, and the 68k copies it out a tick later, so drawing costs
   the 68k nothing. The timing readout then shows `PPC wait`: how long the 68k
-  had to wait for a frame (ideally close to 0).
+  had to wait for a frame (ideally close to 0). Under the buttons, `PPC draw
+  n.n%` is the PowerPC's time spent drawing, next to `PPC decode` when it
+  decodes too: the two added up are near what IdleWOS shows.
 - **LED walls redraw only the cells that changed**, and only those are sent
   to the screen, so a frame usually costs a fraction of the whole area.
 - **Settings ▸ Write straight to the screen** (68k builds, on by default):

@@ -1179,15 +1179,9 @@ static void build_texts(const char **title, const char **artist, char *status, i
                    often under 1% */
                 sprintf(q, "PPC decode %d.%d%%", app.ps.dec_pm / 10, app.ps.dec_pm % 10); perf_add(q);
             }
-            /* drawing on the PowerPC too (WarpOS): its share, and the two
-               together - what IdleWOS shows, near enough */
+            /* drawing on the PowerPC too (WarpOS): its own share */
             if (ppc_gfx && app.ppcgfx && hq_active) {
-                int dp = fig_dp, tp = dp;
-                if (strcmp(disp_decoder, "PPC") == 0) {
-                    tp += app.ps.dec_pm;
-                    sprintf(q, "PPC total %d.%d%%", tp / 10, tp % 10);
-                } else
-                    sprintf(q, "PPC draw %d.%d%%", dp / 10, dp % 10);
+                sprintf(q, "PPC draw %d.%d%%", fig_dp / 10, fig_dp % 10);
                 perf_add(q);
             }
             if (strncmp(disp_decoder, "68k+DSP", 7) == 0 && app.ps.dec_pct) {
