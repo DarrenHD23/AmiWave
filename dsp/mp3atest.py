@@ -72,6 +72,8 @@ else:
 SIM_HOLE = 0x110430
 XRB = 16 + 4 * 576
 xslots = [k for k in range(NF + 1) if not SXR + k * XRB * 4 <= SIM_HOLE < SXR + (k + 1) * XRB * 4][:NF]
+SINS = sym["sim_ins"]
+islots = [SINS + k * 2304 * 4 for k in range(NF + 1) if not SINS + k * 2304 * 4 <= SIM_HOLE < SINS + (k + 1) * 2304 * 4][:NF]
 for lab, n in (("sim_in", 2 * 36 * 32), ("sim_out", 8 * 36 * 32), ("sim_ov", 2 * 32 * 18), ("sim_hist", 2 * 544)):
     assert not sym[lab] <= SIM_HOLE < sym[lab] + 4 * n, "the simulator's odd word is in " + lab
 
@@ -142,9 +144,9 @@ for f, (nch, ngr, recs) in enumerate(frames):
         for i, v in enumerate((bl, bh, al, sl)): setm(xb + k * 16 + 4 * i, v)
         for i in range(sl * 18):
             if x[i]: setm(xb + 64 + (k * 576 + i) * 4, x[i])
-    desc += [nch, 18 * ngr, SIN, outs[f], 18 * ngr, 0, xb, SOV]
+    desc += [nch, 18 * ngr, islots[f], outs[f], 18 * ngr, 0, xb, SOV]
 for i, v in enumerate([NF, 0, sym["sim_hist"]] + desc): setm(JOB + 4 * i, v)
-cmds.append("step 6000000")
+cmds.append("step %d" % int(os.environ.get("AW_STEP", "6000000")))
 cmds += ["mem[0x%x]" % (JOB + 4 * k) for k in range(2)] + ["mem[0x%x]" % DO]
 where = []
 base = 0
@@ -154,7 +156,7 @@ for f in range(NF):
     base += 18 * frames[f][1] * 32
 cmds += ["mem[0x%x]" % a for _, a in where]
 if os.environ.get("AW_DUMP_IN"):
-    cmds += ["mem[0x%x]" % (SIN + 4 * q) for q in range(2 * 36 * 32)]
+    cmds += ["mem[0x%x]" % (islots[NF - 1] + 4 * q) for q in range(2 * 36 * 32)]
     cmds += ["mem[0x%x]" % (SXR + xslots[0] * XRB * 4 + 64 + 4 * q) for q in range(576)]
 cmds.append("quit")
 r = subprocess.run(V + ["dsp:bin/d32sim", "-r", "mp3sim.x"], input="\n".join(cmds) + "\n",
@@ -170,7 +172,7 @@ def dspf(v):
     f = (m & 0x7fffff) / 2.0 ** 23
     return ((-2.0 + f) if m & 0x800000 else (1.0 + f)) * 2.0 ** (ex - 128)
 if os.environ.get("AW_DUMP_IN"):
-    gin = np.array([dspf(dd.get(SIN + 4 * q, 0)) for q in range(2 * 36 * 32)]).reshape(2, 36, 32)
+    gin = np.array([dspf(dd.get(islots[NF - 1] + 4 * q, 0)) for q in range(2 * 36 * 32)]).reshape(2, 36, 32)
     dm = np.abs(gin - SB[NF - 1])
     print("last frame's subband samples: max |dsp - model| %.3g (peak %.3g)" % (dm.max(), np.abs(SB[NF - 1]).max()))
     gx = np.array([dd.get(SXR + xslots[0] * XRB * 4 + 64 + 4 * q, 0) for q in range(576)])

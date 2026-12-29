@@ -60,7 +60,7 @@ static float *hist;
 static WORD *pcm[DSPMP3_QUEUE];
 static ULONG *xrb[DSPMP3_XRBUFS];
 static float *ovl;
-static BYTE xr_off = -1;
+static BYTE xr_off = -1, xr_slow;
 static ULONG queued, collected;
 static UBYTE job_nslots[DSPMP3_QUEUE], job_direct[DSPMP3_QUEUE];
 
@@ -238,7 +238,7 @@ BOOL dspmp3_open(char *err)
         xr_off = GetVar((STRPTR)"AmiWave/DSPIMDCT", (STRPTR)v, sizeof(v), 0) > 0 &&
                  (v[0] == 'o' || v[0] == 'O') && (v[1] == 'f' || v[1] == 'F');
     }
-    if (!xr_off) {
+    if (!xr_off && !xr_slow) {
         ovl = dspmp3_alloc(OV_BYTES);
         for (i = 0; ovl && i < DSPMP3_XRBUFS; i++) xrb[i] = dspmp3_alloc(XR_BYTES);
         if (!xrb[DSPMP3_XRBUFS - 1]) {          /* short of memory: the synthesis only */
@@ -316,7 +316,30 @@ int dspmp3_pending(void)
 
 ULONG *dspmp3_xr(int i)
 {
-    return running && ovl && i >= 0 && i < DSPMP3_XRBUFS ? xrb[i] : NULL;
+    return running && ovl && !xr_slow && i >= 0 && i < DSPMP3_XRBUFS ? xrb[i] : NULL;
+}
+
+/* a DSP3210 float (24-bit two's complement mantissa s.f in bits 31-8,
+   exponent bias 128 in bits 7-0) to libmad's fixed point (1.0 = 2^28) */
+static LONG dsp_to_fixed(ULONG v)
+{
+    LONG m = (LONG)v >> 8, sh = (LONG)(v & 0xff) - 123;
+    if (!v) return 0;
+    m += m < 0 ? -0x800000L : 0x800000L;        /* the hidden 1 */
+    if (sh >= 0) {
+        if (sh > 6) sh = 6;                     /* +-2^30 at most */
+        return m << sh;
+    }
+    return sh <= -31 ? 0 : m >> -sh;
+}
+
+void dspmp3_xr_stop(LONG *overlap)
+{
+    int i;
+    xr_slow = 1;
+    if (!ovl || !overlap) return;
+    CacheClearE(ovl, OV_BYTES, CACRF_ClearD);
+    for (i = 0; i < 2 * 32 * 18; i++) overlap[i] = dsp_to_fixed(((ULONG *)ovl)[i]);
 }
 
 BOOL dspmp3_submit(const void *sbsample, int nch, int nslots, WORD *direct, int ndirect,
@@ -408,6 +431,7 @@ BOOL dspmp3_reachable(const void *p, ULONG size) { (void)p; (void)size; return F
 int dspmp3_pending(void) { return 0; }
 BOOL dspmp3_submit(const void *sb, int nch, int nslots, WORD *direct, int ndirect, const void *xr) { (void)sb; (void)nch; (void)nslots; (void)direct; (void)ndirect; (void)xr; return FALSE; }
 ULONG *dspmp3_xr(int i) { (void)i; return NULL; }
+void dspmp3_xr_stop(LONG *overlap) { (void)overlap; }
 const WORD *dspmp3_result(int wait, int *nslots, int *ndirect) { (void)wait; (void)nslots; (void)ndirect; return NULL; }
 void dspmp3_release(void) {}
 void dspmp3_reset(void) {}

@@ -42,6 +42,12 @@ BOOL dspmp3_submit(const void *sbsample, int nch, int nslots, WORD *direct, int 
    the DSP makes sbsample from it (as floats) first */
 ULONG *dspmp3_xr(int i);
 
+/* the DSP can't keep up with the IMDCT as well (gaps in the sound): no
+   more xr blocks from now on (until AmiWave is restarted), the DSP's
+   overlap handed over to libmad's (*overlap)[2][32][18]. The queue must be
+   empty */
+void dspmp3_xr_stop(LONG *overlap);
+
 /* the oldest job, once the DSP has finished it, else NULL; with wait, waits
    for it (NULL only if the DSP died). Returns the frames that did not go to
    direct ((nslots - ndirect) * 32 of them, interleaved) */

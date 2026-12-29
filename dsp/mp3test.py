@@ -55,7 +55,7 @@ for i, v in enumerate([3, 0, SH] + sum(jobs, [])): setm(JOB + 4 * i, v)
 for ch in range(NCH):
     for t in range(NS):
         for k in range(32): setm(SIN + ((ch * 36 + t) * 32 + k) * 4, S[ch, t, k])
-cmds.append("step 1500000")
+cmds.append("step %d" % int(os.environ.get("AW_STEP", "1500000")))
 cmds += ["mem[0x%x]" % (JOB + 4 * k) for k in range(2)] + ["mem[0x%x]" % DO]
 # (frame index t*32.., address) for every output frame
 where = []

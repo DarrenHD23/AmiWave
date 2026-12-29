@@ -320,6 +320,14 @@ static void ahi_wait(struct Player *pl, int idx)
     }
 }
 
+/* gaps in the sound while the DSP does the IMDCT too, with data at hand:
+   3 within 10 s and it goes back to the synthesis only */
+static UBYTE xr_gaps;
+static ULONG xr_gap_t;
+extern int (*volatile aw_l3_xr_out)(unsigned int gr, unsigned int ch, mad_fixed_t const xr[576],
+                                    unsigned int bt_lo, unsigned int bt_hi,
+                                    unsigned int alias, unsigned int sblimit);
+
 static void ahi_send(struct Player *pl)
 {
     int c = pl->cur, o = (c + pl->nb - 1) % pl->nb, k;   /* o: the one queued before */
@@ -341,7 +349,14 @@ static void ahi_send(struct Player *pl)
     r->ahir_Position = 0x8000;
     r->ahir_Link = pl->pending[o] ? pl->req[o] : NULL;
     /* the one before already finished: the sound had a gap */
-    if (pl->pending[o] && CheckIO((struct IORequest *)pl->req[o])) pl->ps->ahi_dry++;
+    if (pl->pending[o] && CheckIO((struct IORequest *)pl->req[o])) {
+        pl->ps->ahi_dry++;
+        if (aw_l3_xr_out && (!pl->src.is_net || src_buffered(&pl->src) >= 32768)) {
+            ULONG now = pl_eclock();
+            if (now - xr_gap_t > 10 * pl_eclock_hz) { xr_gaps = 0; xr_gap_t = now; }
+            if (xr_gaps < 255) xr_gaps++;
+        }
+    }
     SendIO((struct IORequest *)r);
     pl->pending[c] = 1;
     pl->frames_in[c] = pl->fill;
@@ -1770,12 +1785,13 @@ static void dsp_share_overlap(struct DspFrames *df, int k)
 
 /* libmad stops after the stereo processing and hands the granule here
    (libmad/layer3.c): into the frame's xr block for the DSP */
-extern int (*volatile aw_l3_xr_out)(unsigned int gr, unsigned int ch, mad_fixed_t const xr[576],
-                                    unsigned int bt_lo, unsigned int bt_hi,
-                                    unsigned int alias, unsigned int sblimit);
 static struct Task *xr_task;
 static ULONG *volatile xr_cur;
 static UBYTE xr_used;
+
+static int dsp_xr_hook(unsigned int gr, unsigned int ch, mad_fixed_t const xr[576],
+                       unsigned int bt_lo, unsigned int bt_hi,
+                       unsigned int alias, unsigned int sblimit);
 
 static int dsp_xr_hook(unsigned int gr, unsigned int ch, mad_fixed_t const xr[576],
                        unsigned int bt_lo, unsigned int bt_hi,
@@ -1827,6 +1843,20 @@ static int dsp_output(struct Player *pl, int wait)
     dspmp3_release();
     return 1;
 }
+
+/* back to the synthesis only, with the overlap handed to libmad */
+static void dsp_xr_stop(struct Player *pl, struct DspFrames *df)
+{
+    while (dspmp3_pending())
+        if (!dsp_output(pl, 1)) break;
+    aw_l3_xr_out = NULL;
+    dspmp3_xr_stop((LONG *)df->fr[0].overlap);
+    xr_gaps = 0;
+    ObtainSemaphore(&pl->ps->lock);
+    aw_strlcpy(pl->ps->message, "DSP too slow for the IMDCT as well: it does the synthesis only", AW_STR);
+    ReleaseSemaphore(&pl->ps->lock);
+}
+
 
 /* ---- mpega.library: Stephane Tavenard's MPEG audio decoder (68k) ------- */
 #ifdef __mc68000__
@@ -2291,6 +2321,8 @@ static int play(struct Player *pl)
             dsp_frames_init(df);
             dspmp3_reset();
             xr_cur = NULL;
+            xr_gaps = 0;
+            xr_gap_t = pl_eclock();
             if (dspmp3_xr(0)) {
                 xr_task = FindTask(NULL);
                 aw_l3_xr_out = dsp_xr_hook;
@@ -2377,6 +2409,7 @@ static int play(struct Player *pl)
         }
 
         t_a = pl_eclock();
+        if (df && aw_l3_xr_out && xr_gaps >= 3) dsp_xr_stop(pl, df);
         if (df) {
             fp = &df->fr[dsub % DSP_NFR];
             xr_used = 0;
