@@ -46,6 +46,8 @@ static const char version[] __attribute__((used)) = AW_VERSTAG(VERNAME) " part o
 #define HIST 640                /* seconds kept: as wide as the window can show */
 static UBYTE hist[HIST];
 static char label[32];           /* who is using it, top left beside the figure */
+static int source;               /* what the figures are of: the graph starts again when it changes */
+static int scale = 100;          /* the graph's top, in %: fitted to what it shows */
 static int hpos;
 
 static ULONG now_ms(void)
@@ -79,18 +81,21 @@ static int measure(char *text)
 
     dt = ms - last_ms;
     label[0] = 0;
+    source = 0;
     if (!dev) { strcpy(text, "No DSP3210 driver"); pct = 0; }
     else if (active) {
         ULONG f = frames - last_frames;
         if (dt && us) pct = (int)((unsigned long long)f * us / 10UL / dt);
         if (pct > 100) pct = 100;
         strcpy(label, "AmiWave");
+        source = 1;
         if (!f) strcpy(text, "DSP visualiser: idle");      /* loaded, but nothing to show (visualiser off, paused) */
         else if (us) sprintf(text, "DSP visualiser (%lu us/frame)", (unsigned long)us);
         else strcpy(text, "DSP visualiser: measuring...");
     } else if (dec >= 0) {
         pct = dec > 100 ? 100 : (int)dec;
         strcpy(label, "AmiWave");
+        source = 2 + (int)mode;
         sprintf(text, "DSP MP3 %s%s", mode & AW_DEC_IMDCT ? "Decoding" : "Synthesis",
                 mode & AW_DEC_HALF ? " (half quality)" : "");
     } else if (mpeg) { strcpy(label, "dsp3210mpeg"); strcpy(text, "Decoding MP3 (dsp3210mpeg)"); pct = -1; }
@@ -194,6 +199,8 @@ static void bevel(struct RastPort *rp, UWORD *pens, int x0, int y0, int x1, int 
 static void ramp_pen(struct RastPort *rp, UWORD *pens, int level, int n)
 {
     int k = n > 1 ? level * (NRAMP - 1) / (n - 1) : 0;
+    if (k > NRAMP - 1) k = NRAMP - 1;
+    if (k < 0) k = 0;
     SetAPen(rp, have_ramp ? (ULONG)ramp[k] : pens[FILLPEN]);
 }
 
@@ -279,9 +286,11 @@ static BOOL graph_rtg(struct RastPort *rp, int x0, int y0, int w, int h)
     }
     n = w > HIST ? HIST : w;
     for (x = 0; x < n; x++) {
-        int k = (hpos - n + x + HIST * 4) % HIST, top = (h - 1) * hist[k] / 100, i, cx = w - n + x;
+        int k = (hpos - n + x + HIST * 4) % HIST, v = hist[k] > scale ? scale : hist[k];
+        int top = (h - 1) * v / scale, i, cx = w - n + x;
         for (i = 0; i <= top && hist[k]; i++) {
-            ULONG c = ramp_rgb(i * 4096 / (h > 1 ? h - 1 : 1));
+            /* the colour is the load itself (green is low whatever the scale) */
+            ULONG c = ramp_rgb(i * scale * 41 / (h > 1 ? h - 1 : 1));
             pix[(h - 1 - i) * w + cx] = i == top ? lighter(c) : c;
         }
     }
@@ -290,6 +299,27 @@ static BOOL graph_rtg(struct RastPort *rp, int x0, int y0, int w, int h)
 }
 
 static int full_redraw = 1;
+
+/* a column's height for a load v in a graph gh high, at the scale */
+static int col_h(int v, int gh)
+{
+    return (gh - 1) * (v > scale ? scale : v) / scale;
+}
+
+/* the scale: the smallest of 5, 10, 20, 25, 50, 100 % that holds the
+   highest column showing (n columns) */
+static void fit_scale(int n)
+{
+    static const UBYTE steps[] = { 5, 10, 20, 25, 50, 100 };
+    int i, top = 0;
+    if (n > HIST) n = HIST;
+    for (i = 0; i < n; i++) {
+        int v = hist[(hpos - n + i + HIST * 4) % HIST];
+        if (v > top) top = v;
+    }
+    for (i = 0; i < 5 && steps[i] < top; i++) ;
+    scale = steps[i];
+}
 
 /* everything is drawn through a clip region of the window's inside, so
    nothing can reach the borders whatever the size */
@@ -333,6 +363,7 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
     /* the top line: who, at the left; the figure in the middle. Words are
        drawn with their background (JAM2) and only the gaps filled */
     if (pct < 0) strcpy(num, "?"); else sprintf(num, "%d%%", pct);
+    fit_scale(x1 - x0 - 1);
     {
         int nx = x0 + (x1 - x0 - TextLength(rp, (STRPTR)num, strlen(num))) / 2, lx = x0;
         int ne = nx + TextLength(rp, (STRPTR)num, strlen(num));
@@ -350,12 +381,26 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
         Text(rp, (STRPTR)num, strlen(num));
         SetAPen(rp, pens[BACKGROUNDPEN]);
         if (nx > lx) RectFill(rp, lx, ty0, nx - 1, ty0 + rp->TxHeight - 1);
-        if (x1 >= ne) RectFill(rp, ne, ty0, x1, ty0 + rp->TxHeight - 1);
+        {   /* the graph's scale, at the right, when it isn't the whole 100 % */
+            char sc[16];
+            int sw, sx;
+            if (scale < 100) sprintf(sc, "scale %d%%", scale); else sc[0] = 0;
+            sw = sc[0] ? TextLength(rp, (STRPTR)sc, strlen(sc)) : 0;
+            sx = x1 + 1 - sw;
+            if (!sc[0] || sx < ne + 8) sx = x1 + 1;
+            else {
+                SetAPen(rp, pens[TEXTPEN]);
+                Move(rp, sx, ty0 + rp->TxBaseline);
+                Text(rp, (STRPTR)sc, strlen(sc));
+                SetAPen(rp, pens[BACKGROUNDPEN]);
+            }
+            if (sx > ne) RectFill(rp, ne, ty0, sx - 1, ty0 + rp->TxHeight - 1);
+        }
         RectFill(rp, x0, ty0 + rp->TxHeight, x1, gy0 - 1);
         SetDrMd(rp, JAM1);
     }
 
-    /* the last minutes: one column a second, blue when low to red at the top */
+    /* the last minutes: one column a second, green when low to red when busy */
     if (gy1 > gy0 + 6) {
         int gh = gy1 - gy0 - 1, n = x1 - x0 - 1, q;
         bevel(rp, pens, x0, gy0, x1, gy1, 1);
@@ -365,7 +410,7 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
             SetAPen(rp, bg);
             for (i = 0; i < x1 - x0 - 1; i++) {
                 int x = x0 + 1 + i, c = i - (x1 - x0 - 1 - n), top = 0;
-                if (c >= 0) top = (gh - 1) * hist[(hpos - n + c + HIST * 4) % HIST] / 100 + (hist[(hpos - n + c + HIST * 4) % HIST] ? 1 : 0);
+                if (c >= 0) top = col_h(hist[(hpos - n + c + HIST * 4) % HIST], gh) + (hist[(hpos - n + c + HIST * 4) % HIST] ? 1 : 0);
                 if (gy1 - 1 - top >= gy0 + 1) { Move(rp, x, gy0 + 1); Draw(rp, x, gy1 - 1 - top); }
             }
             if (grid >= 0 && have_ramp) {
@@ -374,7 +419,7 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
                     int y = gy1 - 1 - (gh - 1) * q / 4;
                     for (i = 0; i < x1 - x0 - 1; i++) {
                         int c = i - (x1 - x0 - 1 - n), top = 0;
-                        if (c >= 0) top = (gh - 1) * hist[(hpos - n + c + HIST * 4) % HIST] / 100;
+                        if (c >= 0) top = col_h(hist[(hpos - n + c + HIST * 4) % HIST], gh);
                         if (gy1 - 1 - y > top || (c >= 0 && !hist[(hpos - n + c + HIST * 4) % HIST]) || c < 0)
                             WritePixel(rp, x0 + 1 + i, y);
                     }
@@ -383,11 +428,12 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
             /* band by band, so each pen is set once */
             for (q = 0; q < NRAMP; q++) {
                 int lo = (gh - 1) * q / NRAMP, hi = (gh - 1) * (q + 1) / NRAMP;
-                ramp_pen(rp, pens, q, NRAMP);
+                /* the band's colour by the load it stands for */
+                ramp_pen(rp, pens, (lo + hi) / 2 * scale / (gh > 1 ? gh - 1 : 1) * (NRAMP - 1) / 100, NRAMP);
                 for (i = 0; i < n; i++) {
                     int k = (hpos - n + i + HIST * 4) % HIST, v = hist[k], top, x = x1 - n + i;
                     if (!v) continue;
-                    top = (gh - 1) * v / 100;
+                    top = col_h(v, gh);
                     if (lo >= top) continue;
                     Move(rp, x, gy1 - 1 - lo); Draw(rp, x, gy1 - 1 - (hi > top ? top : hi));
                 }
@@ -464,7 +510,14 @@ int main(void)
         if (SetSignal(0, 0) & SIGBREAKF_CTRL_C) quit = 1;
         if (quit) break;
         if (tick++ % 4 == 0) {          /* once a second */
-            pct = measure(text);
+            {
+                int was = source;
+                pct = measure(text);
+                if (source != was) {        /* something else on the DSP: a new graph */
+                    memset(hist, 0, sizeof(hist));
+                    hpos = 0;
+                }
+            }
             last_pct = pct;
             hist[hpos] = pct < 0 ? 100 : (UBYTE)pct;
             hpos = (hpos + 1) % HIST;
