@@ -149,6 +149,10 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
   MP3 frame up to the subband samples and the DSP3210 does the polyphase
   synthesis, writing the sound straight into AHI's buffers. Needs
   `AmiWaveMP3.dsp` next to AmiWave.
+  Settings ▸ MP3 decoder ▸ DSP3210 half quality (22 kHz) plays at half the
+  sample rate from the lower 16 subbands (sound up to about 11 kHz), with the
+  alias reduction and IMDCT on the DSP as well, so the 68k does little more
+  than read the bitstream. Needs `AmiWaveMP3h.dsp`.
 - **mpega.library decoder** (68k builds), for local files: Stéphane
   Tavenard's assembly MPEG decoder, if it is installed in `LIBS:`. Radio
   streams still use libmad; if the library is missing or refuses a file,

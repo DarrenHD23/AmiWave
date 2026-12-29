@@ -30,6 +30,8 @@ BUILDS = {
             "- AmiWave.dsp: the spectrum analyser on the AA3000+'s DSP3210.",
             "- AmiWaveMP3.dsp: MP3 decoding shared between the 68k and the",
             "  AA3000+'s DSP3210 (the DSP does the synthesis).",
+            "- AmiWaveMP3h.dsp: the same at half the sample rate, with the",
+            "  IMDCT on the DSP too (Settings: DSP3210 half quality).",
             "- AmiWave.arm: drawing on the ZZ9000's ARM (firmware 3).",
             "- DSP Monitor and ARM Monitor: load meters for the DSP and the",
             "  ZZ9000's ARM.",

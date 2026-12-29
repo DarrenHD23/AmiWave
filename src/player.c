@@ -97,6 +97,7 @@ struct Player {
     ULONG                fill;
     ULONG                dsp_ahead;  /* frames the DSP has queued, past fill */
     BOOL                 dsp_direct; /* the DSP writes into buf[] itself */
+    int                  dsp_sps;    /* pcm frames per slot from the DSP: 32, or 16 at half the rate */
     ULONG                rate;
     ULONG                played;     /* frames played in this track */
     ULONG                played_rate;
@@ -1789,7 +1790,7 @@ static void dsp_share_overlap(struct DspFrames *df, int k)
    (libmad/layer3.c): into the frame's xr block for the DSP */
 static struct Task *xr_task;
 static ULONG *volatile xr_cur;
-static UBYTE xr_used;
+static UBYTE xr_used, xr_half;
 
 static int dsp_xr_hook(unsigned int gr, unsigned int ch, mad_fixed_t const xr[576],
                        unsigned int bt_lo, unsigned int bt_hi,
@@ -1802,6 +1803,10 @@ static int dsp_xr_hook(unsigned int gr, unsigned int ch, mad_fixed_t const xr[57
     ULONG *b = xr_cur, *h;
     if (!b || gr > 1 || ch > 1 || FindTask(NULL) != xr_task) return 0;  /* the spectrum's decoder */
     h = b + (gr * 2 + ch) * 4;
+    if (xr_half) {                  /* half the rate: subbands 0-15 only */
+        if (sblimit > 16) sblimit = 16;
+        if (alias > 16) alias = 16;
+    }
     h[0] = bt_lo; h[1] = bt_hi; h[2] = alias; h[3] = sblimit;
     CopyMemQuick((APTR)xr, b + 16 + (gr * 2 + ch) * 576, 576 * 4);
     xr_used = 1;
@@ -1828,12 +1833,12 @@ static int dsp_output(struct Player *pl, int wait)
     ULONG n;
     const WORD *p = dspmp3_result(wait, &nslots, &ndirect);
     if (!p) return 0;
-    pl->dsp_ahead -= nslots * 32;
+    pl->dsp_ahead -= nslots * pl->dsp_sps;
     if (ndirect) {                              /* already in place */
-        pl->fill += ndirect * 32;
+        pl->fill += ndirect * pl->dsp_sps;
         if (pl->fill >= pl->afr) ahi_send(pl);
     }
-    for (n = (nslots - ndirect) * 32; n; ) {    /* the rest: copied */
+    for (n = (nslots - ndirect) * pl->dsp_sps; n; ) {    /* the rest: copied */
         ULONG k = pl->afr - pl->fill;
         if (k > n) k = n;
         CopyMemQuick((APTR)p, pl->buf[pl->cur] + pl->fill * 2, k * 4);
@@ -2319,7 +2324,9 @@ static int play(struct Player *pl)
         char err[128];
         err[0] = 0;
         df = dspmp3_alloc(sizeof(struct DspFrames));
-        if (df && dspmp3_open(err)) {
+        if (df && dspmp3_open(err, ps->dsp_half)) {
+            pl->dsp_sps = dspmp3_slot_frames();
+            xr_half = pl->dsp_sps == 16;
             dsp_frames_init(df);
             dspmp3_reset();
             xr_cur = NULL;
@@ -2350,7 +2357,8 @@ static int play(struct Player *pl)
         }
     }
     ObtainSemaphore(&ps->lock);
-    aw_strlcpy(ps->decoder, df ? (pl->dsp_direct ? "68k+DSP" : "68k+DSP (copy)") : AW_CPU, sizeof(ps->decoder));
+    aw_strlcpy(ps->decoder, !df ? AW_CPU : pl->dsp_sps == 16 ? (pl->dsp_direct ? "68k+DSP half" : "68k+DSP half (copy)")
+                            : (pl->dsp_direct ? "68k+DSP" : "68k+DSP (copy)"), sizeof(ps->decoder));
     ReleaseSemaphore(&ps->lock);
     mad_stream_init(&d->stream);
     mad_frame_init(&d->frame);
@@ -2436,10 +2444,10 @@ static int play(struct Player *pl)
         if (pl->src.is_net && (++net_tick & 3) == 0) src_pump(&pl->src);
         ahi_pace(pl);
 
-        if (!started || fp->header.samplerate != pl->rate) {
+        if (!started || (fp->header.samplerate >> (df && pl->dsp_sps == 16)) != pl->rate) {
             if (df) while (dsp_output(pl, 1)) ;     /* what's queued is at the old rate */
             if (pl->fill) ahi_send(pl);
-            pl->rate = fp->header.samplerate;
+            pl->rate = fp->header.samplerate >> (df && pl->dsp_sps == 16);
             ObtainSemaphore(&ps->lock);
             ps->samplerate = pl->rate;
             if (!pl->src.bitrate) ps->bitrate = fp->header.bitrate / 1000;
@@ -2466,15 +2474,20 @@ static int play(struct Player *pl)
                     while (pl->fill + pl->dsp_ahead >= pl->afr)
                         if (!dsp_output(pl, 1)) break;
                     w = pl->fill + pl->dsp_ahead;
-                    if (w < pl->afr && !(w & 31)) {
+                    if (w < pl->afr && !(w % pl->dsp_sps)) {
                         dst = pl->buf[pl->cur] + w * 2;
-                        nd = (int)((pl->afr - w) / 32);
+                        nd = (int)((pl->afr - w) / pl->dsp_sps);
                         if (nd > ns) nd = ns;
                     }
                 }
+                if (xr_half && !xr_used) {         /* libmad's subband samples: 0-15 only */
+                    int c, t;
+                    for (c = 0; c < MAD_NCHANNELS(&fp->header); c++)
+                        for (t = 0; t < ns; t++) memset(&fp->sbsample[c][t][16], 0, 16 * sizeof(mad_fixed_t));
+                }
                 ok = dspmp3_submit(fp->sbsample, MAD_NCHANNELS(&fp->header), ns, dst, nd,
                                    xr_used ? dspmp3_xr(dsub % DSP_NFR) : NULL);
-                if (ok) pl->dsp_ahead += ns * 32;
+                if (ok) pl->dsp_ahead += ns * pl->dsp_sps;
             }
             if (!ok) {
                 set_state(pl, PS_ERROR, "The DSP3210 stopped");

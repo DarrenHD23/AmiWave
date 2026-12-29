@@ -2672,7 +2672,7 @@ enum {
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
-    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX, MI_TITLEMOVE, MI_PAULA2AHI, MI_FIG0, MI_FIG1, MI_FIG2, MI_FIG3, MI_FIG4, MI_FIG5, MI_FIG10,
+    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX, MI_TITLEMOVE, MI_PAULA2AHI, MI_DSPHALF, MI_FIG0, MI_FIG1, MI_FIG2, MI_FIG3, MI_FIG4, MI_FIG5, MI_FIG10,
     MI_EQ0, MI_EQ_LAST = MI_EQ0 + NEQ - 1,
     MI_SKIN0, MI_SKIN_LAST = MI_SKIN0 + MAX_SKINS, MI_SKINSZ1, MI_SKINSZ15, MI_SKINSZ2, MI_SKINSMOOTH
 };
@@ -2710,6 +2710,7 @@ static struct NewMenu newmenu[] = {
     {   NM_SUB, (STRPTR)"68k + DSP3210 (MP3)",  0, CHECKIT | ONLY_DSP, MX(7, 5), (APTR)MI_DEC_DSP },
     {   NM_SUB, (STRPTR)"mpega.library (files)", 0, CHECKIT | ONLY_68K, MX(7, 6), (APTR)MI_DEC_MPEGA },
     {  NM_ITEM, (STRPTR)"MHI driver...",        0, ONLY_68K, 0, (APTR)MI_MHI_DRIVER },
+    {  NM_ITEM, (STRPTR)"DSP3210 half quality (22 kHz)", 0, CHECKIT | MENUTOGGLE | ONLY_DSP, 0, (APTR)MI_DSPHALF },
     {  NM_ITEM, (STRPTR)"Equaliser",            0, 0, 0, 0 },
     {   NM_SUB, (STRPTR)"Flat",                 0, CHECKIT, MX(6, 0), (APTR)(MI_EQ0 + 0) },
     {   NM_SUB, (STRPTR)"Bass boost",           0, CHECKIT, MX(6, 1), (APTR)(MI_EQ0 + 1) },
@@ -2816,6 +2817,7 @@ static void sync_menus(void)
     check_item(menustrip, MI_TIMINGS, app.timings != 0);
     check_item(menustrip, MI_TITLEMOVE, title_move != 0);
     check_item(menustrip, MI_PAULA2AHI, paula2ahi != 0);
+    check_item(menustrip, MI_DSPHALF, app.ps.dsp_half != 0);
     for (i = 0; i < 7; i++) check_item(menustrip, MI_FIG0 + i, fig_every == fig_choices[i]);
     for (i = 0; i < 5; i++) check_item(menustrip, MI_NET8 + i, src_rcvbuf_kb == (8 << i));
     check_item(menustrip, MI_PPCGFX, app.ppcgfx != 0);
@@ -3086,6 +3088,13 @@ static void menu_pick(UWORD code)
             render();
             break;
         }
+        case MI_DSPHALF:
+            app.ps.dsp_half = (it->Flags & CHECKED) ? 1 : 0;
+            aw_strlcpy(dsp_note, app.ps.dsp_half ? "68k + DSP3210: half quality, 22 kHz (from the next track)"
+                                                 : "68k + DSP3210: full quality (from the next track)", sizeof(dsp_note));
+            decoder_note = 125;
+            render();
+            break;
         case MI_TITLEMOVE: title_move = (it->Flags & CHECKED) ? 1 : 0; render(); break;
         case MI_TIMINGS: app.timings = (it->Flags & CHECKED) ? 1 : 0; render(); break;
         case MI_NET8: case MI_NET16: case MI_NET32: case MI_NET64: case MI_NET128:
@@ -3908,6 +3917,8 @@ static void load_prefs(void)
         } else if (strncmp(line, "figs=", 5) == 0) {
             int f = atoi(line + 5), k;
             for (k = 0; k < 7; k++) if (fig_choices[k] == f) fig_every = f;
+        } else if (strncmp(line, "dsphalf=", 8) == 0) {
+            app.ps.dsp_half = atoi(line + 8) ? 1 : 0;
         } else if (strncmp(line, "paula2ahi=", 10) == 0) {
             paula2ahi = atoi(line + 10) ? 1 : 0;
         } else if (strncmp(line, "titlemove=", 10) == 0) {
@@ -3948,6 +3959,8 @@ static void save_prefs(void)
     sprintf(line, "skinsmooth=%d\n", skinwin_smooth);
     FPuts(fh, (STRPTR)line);
     sprintf(line, "figs=%d\n", fig_every);
+    FPuts(fh, (STRPTR)line);
+    sprintf(line, "dsphalf=%d\n", app.ps.dsp_half);
     FPuts(fh, (STRPTR)line);
     sprintf(line, "paula2ahi=%d\n", paula2ahi);
     FPuts(fh, (STRPTR)line);

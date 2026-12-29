@@ -48,6 +48,8 @@ import math, sys, os
 HOST = "\npeek_xr:        // r5 = jobs done: r4 = that job's xr block (0: none)\n        r2 = r5\n        r2 = r2 & %(jm)d\n        r2 = r2 << 5\n        r3 = jobs + 24\n        r2 = r2 + r3\n        nop\n        r4 = *r2\n        goto r18\n        nop\n\nget_job_to:     // r5 = jobs done, r3 = where: that job's descriptor\n        r2 = r5\n        r2 = r2 & %(jm)d\n        r2 = r2 << 5\n        r4 = jobs\n        r2 = r2 + r4\n        nop\n        do 0,7\n                a0 = (*r3++ = *r2++) * a0\n        nop\n        goto r18\n        nop\n\ncopy_stride:    // r2 = source, r3 = destination (a long every 128 bytes), r4 = count - 1\n        r15 = 128\n        nop\n        do 0,r4\n                a0 = (*r3++r15 = *r2++) * a0\n        nop\n        goto r18\n        nop\n\nrun_phase_a:    // r5 = jobs done: phase A for that job and the queued ones after it\n                // with xr blocks (one copy of the code for them all), then the\n                // synthesis code back\n        r3 = a_upto                      // done already in an earlier batch?\n        nop\n        r2 = *r3\n        nop\n        r5 - r2\n        if(lt) pcgoto ra_out\n        nop\n        r3 = save_r18\n        *r3 = r18\n        r3 = save_r5\n        *r3 = r5\n        r3 = save_r5o\n        *r3 = r5\n        r2 = AddressPR(a_hist_tab)       // its matrices into RAM1\n        r3 = 0x%(h)08x\n        r4 = %(hn)d\n        r1 = copy_longs\n        call r1 (r18)\n        nop\n        r2 = AddressPR(a_start)          // its code into RAM0\n        r3 = 0x%(code)08x\n        r4 = AddressPR(a_end)\n        r4 = r4 - r2\n        r4 = r4 >> 2\n        r4 = r4 - 1\n        r1 = copy_longs\n        call r1 (r18)\n        nop\nra_next:\n        r3 = save_r5\n        nop\n        r5 = *r3\n        r1 = get_queued\n        call r1 (r18)\n        nop\n        nop\n        r4 - r5\n        if(eq) pcgoto ra_end\n        nop\n        r1 = peek_xr\n        call r1 (r18)\n        nop\n        nop\n        r4 - r0\n        if(eq) pcgoto ra_end\n        nop\n        r1 = 0x%(code)08x\n        call r1 (r18)\n        nop\n        r3 = save_r5\n        nop\n        r5 = *r3\n        nop\n        r5 = r5 + 1\n        *r3 = r5\n        r3 = a_upto\n        *r3 = r5\n        pcgoto ra_next\n        nop\nra_end:\n        r2 = AddressPR(code_start)       // the synthesis code back\n        r3 = 0x%(code)08x\n        r4 = AddressPR(code_end)\n        r4 = r4 - r2\n        r4 = r4 >> 2\n        r4 = r4 - 1\n        r1 = copy_longs\n        call r1 (r18)\n        nop\n        r3 = save_r5o\n        nop\n        r5 = *r3\n        r3 = save_r18\n        nop\n        r18 = *r3\n        nop\nra_out:\n        goto r18\n        nop\nsave_r18:   long 0\nsave_r5:    long 0\nsave_r5o:   long 0\na_upto:     long 0      // jobs up to here have been through phase A\n"
 
 SIM = "--sim" in sys.argv
+HALF = "--half" in sys.argv    # half the sample rate: the even outputs only (AmiWaveMP3h.dsp)
+SPS = 16 if HALF else 32       # pcm frames per slot
 OC = 0x0000E000 if SIM else 0x5003E000
 HL = 17                 # cells per X index: 16 slots and a spare
 H = OC                  # history: 32 X indexes x HL cells
@@ -825,10 +827,28 @@ e("        r8 = 13")
 e("        nop")
 e("        r1 = *r9++                      // hist[idx even s(j)][off]")
 e("        r3 = *r9++                      // hist[idx odd s(j)][off + 1]")
-e("        r5 = *r9++")
-e("        r6 = *r9++")
-e("        2*nop")
+if HALF:
+    e("        r9 = r9 + 8                     // half: no odd outputs")
+    e("        2*nop")
+else:
+    e("        r5 = *r9++")
+    e("        r6 = *r9++")
+    e("        2*nop")
 def pair():
+    if HALF:
+        e("        a0 = *r1++r15 * *r2++")
+        e("        a0 = a0 + *r3++r15 * *r2++")
+        for _ in range(6):
+            e("        a0 = a0 + *r1++r15 * *r2++")
+            e("        a0 = a0 + *r3++r15 * *r2++")
+        e("        a0 = a0 + *r1++r15 * *r2++")
+        e("        *r4++ = a0 = a0 + *r3++r15 * *r2++")
+        e("        r1 = *r9++")
+        e("        r3 = *r9++")
+        e("        r9 = r9 + 8")
+        e("        r2 = r2 + 64                    // past the odd output's window row")
+        e("        nop")
+        return
     for acc, pa, pb in (("a0", "r1", "r3"), ("a1", "r5", "r6")):
         e("        %s = *%s++r15 * *r2++" % (acc, pa))
         e("        %s = %s + *%s++r15 * *r2++" % (acc, acc, pb))
@@ -853,7 +873,7 @@ e("        r1 = " + oc("b_acc"))
 e("        r3 = r20")
 e("        r15 = 4")
 e("        nop")
-e("        do 0,31")
+e("        do 0,%d" % (SPS - 1))
 e("                *r3++r15 = a0 = int16(*r1++)")
 e("        3*nop")
 e("        r1 = " + oc("v_nch"))
@@ -867,14 +887,14 @@ e("        r1 = " + oc("b_acc"))
 e("        r3 = r20")
 e("        r3 = r3 + 2")
 e("        nop")
-e("        do 0,31")
+e("        do 0,%d" % (SPS - 1))
 e("                *r3++r15 = a0 = int16(*r1++)")
 e("        3*nop")
 e("stored:")
 e("        r21 = r21 + 4                   // off: 1 cell in even slots, 0 in odd ones")
 e("        r21 = r21 & 4")
 e("        r19 = r19 + 128")
-e("        r20 = r20 + 128")
+e("        r20 = r20 + %d" % (SPS * 4))
 e("        if(r7-- >= 0) pcgoto inbuf")
 e("        nop")
 e("        r1 = " + oc("v_out2") + "          // the rest of the frame goes to out2")

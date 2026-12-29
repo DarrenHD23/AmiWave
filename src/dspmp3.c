@@ -23,7 +23,8 @@
 #include <clib/alib_protos.h>
 #include <string.h>
 
-#define MODULE_FILE "PROGDIR:AmiWaveMP3.dsp"
+#define MODULE_FULL "PROGDIR:AmiWaveMP3.dsp"
+#define MODULE_HALF "PROGDIR:AmiWaveMP3h.dsp"
 #define ST_DEAD     0x80000000UL
 #define PCM_BYTES   (2 * 36 * 32 * 2)
 #define HIST_BYTES  (2 * 544 * 4)
@@ -60,7 +61,8 @@ static float *hist;
 static WORD *pcm[DSPMP3_QUEUE];
 static ULONG *xrb[DSPMP3_XRBUFS];
 static float *ovl;
-static BYTE xr_off = -1, xr_slow;
+static BYTE xr_env = -2, xr_off, xr_slow, half;
+static const char *module_file = MODULE_FULL;
 static ULONG queued, collected;
 static UBYTE job_nslots[DSPMP3_QUEUE], job_direct[DSPMP3_QUEUE];
 
@@ -220,25 +222,32 @@ void dspmp3_close(void)
     DSP3210Base = NULL; module = NULL; jb = NULL; status = NULL;
 }
 
-BOOL dspmp3_open(char *err)
+int dspmp3_slot_frames(void) { return half ? 16 : 32; }
+
+BOOL dspmp3_open(char *err, int want_half)
 {
     ULONG entry;
     BPTR lock;
     int i;
 
     if (running) return TRUE;
-    lock = Lock((STRPTR)MODULE_FILE, ACCESS_READ);
-    if (!lock) { aw_strlcpy(err, "AmiWaveMP3.dsp is missing", 128); return FALSE; }
+    half = want_half != 0;
+    module_file = half ? MODULE_HALF : MODULE_FULL;
+    lock = Lock((STRPTR)module_file, ACCESS_READ);
+    if (!lock) { aw_strlcpy(err, half ? "AmiWaveMP3h.dsp is missing" : "AmiWaveMP3.dsp is missing", 128); return FALSE; }
     UnLock(lock);
 
     hist = dspmp3_alloc(HIST_BYTES);
     for (i = 0; i < DSPMP3_QUEUE; i++) pcm[i] = dspmp3_alloc(PCM_BYTES);
-    if (xr_off < 0) {
+    if (xr_env == -2) {                 /* ENV:AmiWave/DSPIMDCT: on, off, or not set (-1) */
         char v[16];
-        /* off unless asked for: on the AA3000+ the DSP can't keep up with it yet */
-        xr_off = !(GetVar((STRPTR)"AmiWave/DSPIMDCT", (STRPTR)v, sizeof(v), 0) > 0 &&
-                   (v[0] == 'o' || v[0] == 'O') && (v[1] == 'n' || v[1] == 'N'));
+        xr_env = -1;
+        if (GetVar((STRPTR)"AmiWave/DSPIMDCT", (STRPTR)v, sizeof(v), 0) > 0 && (v[0] == 'o' || v[0] == 'O'))
+            xr_env = (v[1] == 'n' || v[1] == 'N');
     }
+    /* by default only at half the rate: at the full rate the AA3000+'s DSP
+       can't keep up with the IMDCT as well */
+    xr_off = xr_env < 0 ? !half : !xr_env;
     if (!xr_off && !xr_slow) {
         ovl = dspmp3_alloc(OV_BYTES);
         for (i = 0; ovl && i < DSPMP3_XRBUFS; i++) xrb[i] = dspmp3_alloc(XR_BYTES);
@@ -273,7 +282,7 @@ BOOL dspmp3_open(char *err)
     memset(&symtab, 0, sizeof(symtab));
     symtab.d32_GSID = DSP3210_GSYMTABLEID;
     NewList((struct List *)&symtab.d32_Symbols);
-    module = DSPLoadModChip(MODULE_FILE, &symtab, req->io_Unit);
+    module = DSPLoadModChip(module_file, &symtab, req->io_Unit);
     if ((ULONG)module & 1) {
         module = NULL;
         aw_strlcpy(err, "Can't load AmiWaveMP3.dsp", 128);
@@ -395,7 +404,7 @@ const WORD *dspmp3_result(int wait, int *nslots, int *ndirect)
     *nslots = job_nslots[k];
     *ndirect = job_direct[k];
     if (job_nslots[k] > job_direct[k])
-        CacheClearE(pcm[k], (ULONG)(job_nslots[k] - job_direct[k]) * 32 * 4, CACRF_ClearD);
+        CacheClearE(pcm[k], (ULONG)(job_nslots[k] - job_direct[k]) * dspmp3_slot_frames() * 4, CACRF_ClearD);
     return pcm[k];
 }
 
@@ -424,7 +433,8 @@ void dspmp3_reset(void)
 
 #else  /* AW_NO_DSP */
 
-BOOL dspmp3_open(char *err) { aw_strlcpy(err, "no DSP3210 support in this build", 128); return FALSE; }
+int dspmp3_slot_frames(void) { return 32; }
+BOOL dspmp3_open(char *err, int half) { (void)half; aw_strlcpy(err, "no DSP3210 support in this build", 128); return FALSE; }
 void dspmp3_close(void) {}
 APTR dspmp3_alloc(ULONG size) { (void)size; return NULL; }
 void dspmp3_free(APTR mem) { (void)mem; }

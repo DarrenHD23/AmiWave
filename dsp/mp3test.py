@@ -11,7 +11,10 @@ import numpy as np
 os.chdir(sys.argv[1])
 V = sys.argv[2].split()
 ROOT = sys.argv[3]
-nm = subprocess.run(V + ["dsp:bin/d32nm", "mp3sim.x"], capture_output=True, text=True).stdout
+HALF = os.environ.get("AW_HALF") == "1"     # AmiWaveMP3h.dsp: the even outputs only
+SPS = 16 if HALF else 32
+SIMX = "mp3simh.x" if HALF else "mp3sim.x"
+nm = subprocess.run(V + ["dsp:bin/d32nm", SIMX], capture_output=True, text=True).stdout
 sym = {m.group(1): int(m.group(2), 16) for m in re.finditer(r"^(\w+)\s*\|0x([0-9a-f]+)\|", nm, re.M)}
 JOB, DO, SIN, SOUT, SH = sym["job"], sym["status"], sym["sim_in"], sym["sim_out"], sym["sim_hist"]
 
@@ -45,6 +48,7 @@ for ch in range(NCH):
                 if m is not None: acc += W[j, s] * X[t - s][m]
             ref[ch, t * 32 + j] = acc * 32768
 ref = np.clip(np.round(ref), -32768, 32767)
+if HALF: ref = ref[:, ::2]
 
 cmds = []
 def setm(a, v): cmds.append("mem[0x%x] = 0x%x" % (a, int(v) & 0xffffffff))
@@ -59,29 +63,30 @@ cmds.append("step %d" % int(os.environ.get("AW_STEP", "1500000")))
 cmds += ["mem[0x%x]" % (JOB + 4 * k) for k in range(2)] + ["mem[0x%x]" % DO]
 # (frame index t*32.., address) for every output frame
 where = []
-for f in range(NS * 32): where.append((f, (O1 + 4 * f) if f < N1 * 32 else (O1B + 4 * (f - N1 * 32)), False))
-for f in range(NS2 * 32): where.append((NS * 32 + f, O2 + 4 * f, False))
-for f in range(NS2 * 32): where.append((NT * 32 + f, O3 + 4 * f, True))
+for f in range(NS * SPS): where.append((f, (O1 + 4 * f) if f < N1 * SPS else (O1B + 4 * (f - N1 * SPS)), False))
+for f in range(NS2 * SPS): where.append((NS * SPS + f, O2 + 4 * f, False))
+for f in range(NS2 * SPS): where.append((NT * SPS + f, O3 + 4 * f, True))
 cmds += ["mem[0x%x]" % a for _, a, _ in where]
 cmds.append("quit")
-r = subprocess.run(V + ["dsp:bin/d32sim", "-r", "mp3sim.x"], input="\n".join(cmds) + "\n",
+r = subprocess.run(V + ["dsp:bin/d32sim", "-r", SIMX], input="\n".join(cmds) + "\n",
                    capture_output=True, text=True, timeout=3000)
 d = {int(m.group(1), 16): int(m.group(2), 16) for m in re.finditer(r"mem\[0x([0-9a-f]+) ?\] = 0x([0-9a-f]+)", r.stdout)}
 sx = lambda v: v - 65536 if v & 0x8000 else v
-got = np.zeros((NCH, NT0 * 32)); gotr = np.zeros(NT0 * 32); mono = []
+got = np.zeros((NCH, NT0 * SPS)); mono = []
 for f, a, m in where:
     w = d.get(a, 0)
     got[0, f] = sx(w >> 16)
     if m: mono.append(sx(w & 0xffff) == sx(w >> 16))
     else: got[1, f] = sx(w & 0xffff)
-ref[1, NT * 32:] = 0
+ref[1, NT * SPS:] = 0
 diff = np.abs(got - ref)
 dd = np.argwhere(diff > 1); print("bad", len(dd), dd[:5].tolist(), dd[-3:].tolist())
 print("mono L == R: %s" % all(mono))
 print("jobs done %s, status %#x" % (d.get(JOB + 4), d.get(DO, 0)))
 print("max |dsp - model| %d, mean %.4f, clipped samples %d, peak %d" %
       (diff.max(), diff.mean(), int((np.abs(ref) >= 32767).sum()), int(np.abs(ref).max())))
-print("nonzero samples %d of %d; ch1 slot 20:" % (int((got != 0).sum()), got.size), got[1, 640:646].astype(int), ref[1, 640:646].astype(int))
-print("second job, ch0 slot 40:", got[0, 1280:1286].astype(int), ref[0, 1280:1286].astype(int))
+q = 20 * SPS; q2 = 40 * SPS
+print("%snonzero samples %d of %d; ch1 slot 20:" % ("half: " if HALF else "", int((got != 0).sum()), got.size), got[1, q:q + 6].astype(int), ref[1, q:q + 6].astype(int))
+print("second job, ch0 slot 40:", got[0, q2:q2 + 6].astype(int), ref[0, q2:q2 + 6].astype(int))
 ok = all(mono) and d.get(JOB + 4) == 3 and d.get(DO) != 0x80000000 and diff.max() <= 1
 sys.exit(0 if ok else 1)

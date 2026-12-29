@@ -14,7 +14,10 @@
 #define DSPMP3_XRBUFS (DSPMP3_QUEUE + 1)   /* one per frame in flight */
 
 /* opens the DSP (exclusively) and loads the module; err gets the reason */
-BOOL dspmp3_open(char *err);
+/* half: AmiWaveMP3h.dsp, half the sample rate (16 pcm frames a slot, from
+   subbands 0-15; the IMDCT on the DSP too unless ENV:AmiWave/DSPIMDCT = off) */
+BOOL dspmp3_open(char *err, int half);
+int  dspmp3_slot_frames(void);      /* 32, or 16 at half the rate */
 void dspmp3_close(void);
 
 /* memory the DSP can read and write (Chip RAM, or the A3000's and the

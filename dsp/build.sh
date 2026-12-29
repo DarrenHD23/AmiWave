@@ -16,6 +16,8 @@ python3 "$ROOT/tools/gendspvis.py" > "$W/vis.s"
 python3 "$ROOT/tools/gendspvis.py" --sim > "$W/vissim.s"
 python3 "$ROOT/tools/gendspmp3.py" > "$W/mp3.s"
 python3 "$ROOT/tools/gendspmp3.py" --sim > "$W/mp3sim.s"
+python3 "$ROOT/tools/gendspmp3.py" --half > "$W/mp3h.s"
+python3 "$ROOT/tools/gendspmp3.py" --half --sim > "$W/mp3simh.s"
 cp "$ROOT/dsp/simstub.s" "$ROOT/dsp/sim.ifile" "$ROOT/dsp/probe.s" "$W/"
 cd "$W"
 $V dsp:bin/d32as -a32 vis.s -o vis.o
@@ -29,13 +31,19 @@ sed 's/vismain/mp3main/' simstub.s > mp3stub.s
 $V dsp:bin/d32as -a32 mp3stub.s -o mp3stub.o
 $V dsp:bin/d32as -a32 mp3sim.s -o mp3sim.o
 $V dsp:bin/d32ld mp3stub.o mp3sim.o sim.ifile -o mp3sim.x
+$V dsp:bin/d32as -a32 mp3h.s -o mp3h.o
+$V dsp:bin/d32ld -r mp3h.o -o AmiWaveMP3h.dsp
+$V dsp:bin/d32as -a32 mp3simh.s -o mp3simh.o
+$V dsp:bin/d32ld mp3stub.o mp3simh.o sim.ifile -o mp3simh.x
 $V dsp:bin/d32as -a32 probe.s -o probe.o
 $V dsp:bin/d32ld -r probe.o -o MemSpeed.dsp
-test -s AmiWave.dsp && test -s vissim.x && test -s MemSpeed.dsp && test -s AmiWaveMP3.dsp
+test -s AmiWave.dsp && test -s vissim.x && test -s MemSpeed.dsp && test -s AmiWaveMP3.dsp && test -s AmiWaveMP3h.dsp
 python3 "$ROOT/dsp/simtest.py" "$W" "$V"
 python3 "$ROOT/dsp/mp3test.py" "$W" "$V" "$ROOT"
+AW_HALF=1 python3 "$ROOT/dsp/mp3test.py" "$W" "$V" "$ROOT"
 python3 "$ROOT/dsp/mp3atest.py" "$W" "$V" "$ROOT"
 cp AmiWave.dsp "$ROOT/AmiWave.dsp"
 cp MemSpeed.dsp "$ROOT/MemSpeed.dsp"
 cp AmiWaveMP3.dsp "$ROOT/AmiWaveMP3.dsp"
+cp AmiWaveMP3h.dsp "$ROOT/AmiWaveMP3h.dsp"
 echo "AmiWave.dsp: $(wc -c < AmiWave.dsp) bytes"

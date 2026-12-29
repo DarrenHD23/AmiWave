@@ -214,6 +214,7 @@ dist: $(EXE)
 	  cp AmiWave.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.dsp not built (dsp/build.sh)"; \
 	  cp MemSpeed.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: MemSpeed.dsp not built (dsp/build.sh)"; \
 	  cp AmiWaveMP3.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWaveMP3.dsp not built (dsp/build.sh)"; \
+	  cp AmiWaveMP3h.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWaveMP3h.dsp not built (dsp/build.sh)"; \
 	  cp AmiWave.arm $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.arm not built (arm/Makefile)"; \
 	fi
 	mkdir -p $(DIST)/AmiWave/skins && cp skins/*.wsz $(DIST)/AmiWave/skins/
