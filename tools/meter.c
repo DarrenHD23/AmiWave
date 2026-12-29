@@ -294,8 +294,9 @@ static BOOL graph_rtg(struct RastPort *rp, int x0, int y0, int w, int h)
         int k = (hpos - n + x + HIST * 4) % HIST, v = hist[k] > scale ? scale : hist[k];
         int top = (h - 1) * v / scale, i, cx = w - n + x;
         for (i = 0; i <= top && hist[k]; i++) {
-            /* the colour is the load itself (green is low whatever the scale) */
-            ULONG c = ramp_rgb(i * scale * 41 / (h > 1 ? h - 1 : 1));
+            /* the colour by height: the whole ramp over the scale, so a light
+               load still shows green to red */
+            ULONG c = ramp_rgb(i * 4096 / (h > 1 ? h - 1 : 1));
             pix[(h - 1 - i) * w + cx] = i == top ? lighter(c) : c;
         }
     }
@@ -433,8 +434,7 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
             /* band by band, so each pen is set once */
             for (q = 0; q < NRAMP; q++) {
                 int lo = (gh - 1) * q / NRAMP, hi = (gh - 1) * (q + 1) / NRAMP;
-                /* the band's colour by the load it stands for */
-                ramp_pen(rp, pens, (lo + hi) / 2 * scale / (gh > 1 ? gh - 1 : 1) * (NRAMP - 1) / 100, NRAMP);
+                ramp_pen(rp, pens, q, NRAMP);   /* by height: the whole ramp over the scale */
                 for (i = 0; i < n; i++) {
                     int k = (hpos - n + i + HIST * 4) % HIST, v = hist[k], top, x = x1 - n + i;
                     if (!v) continue;
