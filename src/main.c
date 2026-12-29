@@ -305,6 +305,8 @@ static WORD drag_mx, drag_my, drag_wx, drag_wy, drag_ww, drag_wh;
 static BOOL quit;
 static int decoder_note;     /* frames left to show the decoder choice */
 static char dsp_note[80];    /* shown with decoder_note */
+static WORD snap_x = -1, snap_y, snap_w, snap_h;    /* Snapshot windows: where it opens, for good */
+static void snapshot_windows(void);
 static int dsp_results, dsp_rate;   /* DSP answers counted / last second */
 static ULONG dsp_second;
 
@@ -3977,7 +3979,6 @@ static void handle_window(void)
 /* ------------------------------------------------------------------ */
 
 static WORD pref_x = -1, pref_y = -1, pref_w = 480, pref_h = 250;
-static WORD snap_x = -1, snap_y, snap_w, snap_h;    /* Snapshot windows: where it opens, for good */
 
 static void load_prefs(void)
 {
