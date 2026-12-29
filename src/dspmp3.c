@@ -61,7 +61,7 @@ static float *hist;
 static WORD *pcm[DSPMP3_QUEUE];
 static ULONG *xrb[DSPMP3_XRBUFS];
 static float *ovl;
-static BYTE xr_env = -2, xr_off, xr_slow, half;
+static BYTE xr_env = -2, xr_off, xr_slow, half, abandon;
 static const char *module_file = MODULE_FULL;
 static ULONG queued, collected;
 static UBYTE job_nslots[DSPMP3_QUEUE], job_direct[DSPMP3_QUEUE];
@@ -205,7 +205,7 @@ void dspmp3_close(void)
     /* let the DSP finish what it was given before it is halted and its
        buffers are freed: it must never write into memory we gave back */
     if (running && jb) {
-        for (i = 0; i < 25 && (LONG)(done_count() - queued) < 0 && !dspmp3_dead(); i++) {
+        for (i = 0; i < 25 && !abandon && (LONG)(done_count() - queued) < 0 && !dspmp3_dead(); i++) {
             if (i == 5) dev_cmd(DSP_TRIGGERINT1, NULL);     /* a lost wake-up */
             Delay(1);
         }
@@ -225,6 +225,7 @@ void dspmp3_close(void)
     ovl = NULL;
     hist = NULL; port = NULL; req = NULL; dev_open = running = FALSE;
     DSP3210Base = NULL; module = NULL; jb = NULL; status = NULL;
+    abandon = 0;
 }
 
 int dspmp3_slot_frames(void) { return half ? 16 : 32; }
@@ -350,6 +351,19 @@ static LONG dsp_to_fixed(ULONG v)
     return sh <= -31 ? 0 : m >> -sh;
 }
 
+void dspmp3_overlap_out(LONG *overlap)
+{
+    int i;
+    if (!ovl || !overlap) return;
+    CacheClearE(ovl, OV_BYTES, CACRF_ClearD);
+    for (i = 0; i < 2 * 32 * 18; i++) overlap[i] = dsp_to_fixed(((ULONG *)ovl)[i]);
+}
+
+void dspmp3_abandon(void)
+{
+    abandon = 1;            /* dspmp3_close: halt it at once, don't wait for it */
+}
+
 void dspmp3_xr_stop(LONG *overlap)
 {
     int i;
@@ -406,7 +420,7 @@ const WORD *dspmp3_result(int wait, int *nslots, int *ndirect)
             dev_cmd(DSP_TRIGGERINT1, NULL);
         }
         before = now;
-        if (++tries > 100) return NULL;         /* 2 s: the DSP is stuck */
+        if (++tries > 25) return NULL;          /* half a second (a job takes ~26 ms): the DSP is stuck */
     }
     *nslots = job_nslots[k];
     *ndirect = job_direct[k];
@@ -450,6 +464,8 @@ int dspmp3_pending(void) { return 0; }
 BOOL dspmp3_submit(const void *sb, int nch, int nslots, WORD *direct, int ndirect, const void *xr) { (void)sb; (void)nch; (void)nslots; (void)direct; (void)ndirect; (void)xr; return FALSE; }
 ULONG *dspmp3_xr(int i) { (void)i; return NULL; }
 void dspmp3_xr_stop(LONG *overlap) { (void)overlap; }
+void dspmp3_overlap_out(LONG *overlap) { (void)overlap; }
+void dspmp3_abandon(void) {}
 const WORD *dspmp3_result(int wait, int *nslots, int *ndirect) { (void)wait; (void)nslots; (void)ndirect; return NULL; }
 void dspmp3_release(void) {}
 void dspmp3_reset(void) {}

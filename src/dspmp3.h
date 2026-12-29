@@ -51,6 +51,11 @@ ULONG *dspmp3_xr(int i);
    empty */
 void dspmp3_xr_stop(LONG *overlap);
 
+/* the DSP has stalled: the overlap it kept (IMDCT on the DSP) handed to
+   libmad's, and dspmp3_close() halting it without waiting for its jobs */
+void dspmp3_overlap_out(LONG *overlap);
+void dspmp3_abandon(void);
+
 /* the oldest job, once the DSP has finished it, else NULL; with wait, waits
    for it (NULL only if the DSP died). Returns the frames that did not go to
    direct ((nslots - ndirect) * 32 of them, interleaved) */

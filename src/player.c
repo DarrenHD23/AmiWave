@@ -98,6 +98,7 @@ struct Player {
     ULONG                dsp_ahead;  /* frames the DSP has queued, past fill */
     BOOL                 dsp_direct; /* the DSP writes into buf[] itself */
     int                  dsp_sps;    /* pcm frames per slot from the DSP: 32, or 16 at half the rate */
+    BOOL                 dsp_stalled;/* a result didn't come: the DSP stopped answering */
     ULONG                rate;
     ULONG                played;     /* frames played in this track */
     ULONG                played_rate;
@@ -323,6 +324,7 @@ static void ahi_wait(struct Player *pl, int idx)
 
 /* gaps in the sound while the DSP does the IMDCT too, with data at hand:
    4 within 10 s (after the first 3 s) and it goes back to the synthesis only */
+static int mhi_fail;             /* run_mhi gave up: 1 at the start, 2 mid-track (the DSP kept stopping) */
 static UBYTE xr_gaps;
 static ULONG xr_gap_t, xr_calm_t;     /* gaps don't count until xr_calm_t */
 extern int (*volatile aw_l3_xr_out)(unsigned int gr, unsigned int ch, mad_fixed_t const xr[576],
@@ -1057,6 +1059,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     int dsp_check = 0, dsp_retries = 0; /* mhimdev: watch a fresh start for a DSP that didn't wake */
     ULONG last_ret = 0, ret_t = 0;      /* mhimdev: when a buffer last came back (1/50 s) */
     int stalls = 0;                     /* mhimdev: restarts after it stopped mid-track */
+    ULONG stall_t = 250;                /* ticks with no buffer back that count as stopped */
     ULONG base_ms = 0;
     BYTE sig;
     APTR h = NULL;
@@ -1262,8 +1265,27 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
            none back for 5 s: started again the same way, from where it was
            playing, up to 5 times a track */
         if (mdev && started && returned != last_ret) { last_ret = returned; ret_t = ticks50(); }
+        /* how long without a buffer back counts as stopped: 2.5 s, or a
+           buffer's playing time and a half when buffers are longer than that */
+        {
+            ULONG kbps = ps->bitrate ? ps->bitrate : 128;
+            stall_t = (ULONG)MHI_BUFSZ * 8 * 50 / (kbps * 1000) * 3 / 2 + 25;
+            if (stall_t < 125) stall_t = 125;
+        }
+        /* stopped again after 5 restarts: give up on the DSP for this track
+           and decode on the 68k from where it was (the caller goes on) */
+        if (mdev && started && returned && !eof && queued >= 2 && stalls >= 5 &&
+            ticks50() - ret_t > stall_t && ticks50() - play_t0 > stall_t) {
+            ULONG at = ps->elapsed_ms;
+            if (pl->src.seekable && pl->src.mi.duration_ms &&
+                src_seek(&pl->src, (int)(at * 1000ULL / pl->src.mi.duration_ms)) == 0)
+                seek_done(pl, at);
+            mhi_failed(pl, ": the DSP keeps stopping");
+            *failed = 2;
+            break;
+        }
         if (mdev && started && returned && !eof && queued >= 2 && stalls < 5 &&
-            ticks50() - ret_t > 250 && ticks50() - play_t0 > 250) {
+            ticks50() - ret_t > stall_t && ticks50() - play_t0 > stall_t) {
             ULONG at = ps->elapsed_ms;
             stalls++;
             dsp_check = 1;
@@ -1631,8 +1653,9 @@ out:
     /* a software interrupt the driver already caused may still run: give
        it a moment before the decoder's memory goes */
     Delay(3);
-    if (mdev && MHI_NBUF <= 8) {
-        /* keep it, with its buffers and signal, for the next track */
+    if (mdev && MHI_NBUF <= 8 && !*failed) {
+        /* keep it, with its buffers and signal, for the next track (not
+           one that stopped answering: the next track gets a new one) */
         mhi_drain(b, h);
         pl->mhi_keep = h;
         pl->mhi_keep_sig = sig;
@@ -1832,7 +1855,10 @@ static int dsp_output(struct Player *pl, int wait)
     int nslots, ndirect;
     ULONG n;
     const WORD *p = dspmp3_result(wait, &nslots, &ndirect);
-    if (!p) return 0;
+    if (!p) {
+        if (wait && dspmp3_pending()) pl->dsp_stalled = TRUE;
+        return 0;
+    }
     pl->dsp_ahead -= nslots * pl->dsp_sps;
     if (ndirect) {                              /* already in place */
         pl->fill += ndirect * pl->dsp_sps;
@@ -1863,6 +1889,38 @@ static void dsp_xr_stop(struct Player *pl, struct DspFrames *df)
     ObtainSemaphore(&pl->ps->lock);
     aw_strlcpy(pl->ps->message, "DSP too slow for the IMDCT as well: it does the synthesis only", AW_STR);
     ReleaseSemaphore(&pl->ps->lock);
+}
+
+/* the DSP stopped answering (or died) in the middle of a track: no more
+   waiting on it. Halt it, hand its overlap to libmad and go on decoding on
+   the 68k from the next frame, at the file's own rate; the frames it held
+   (a tenth of a second or so) are lost */
+static void dsp_giveup(struct Player *pl, struct DspFrames **pdf, struct Decoder *d)
+{
+    struct DspFrames *df = *pdf;
+    int phase_a = aw_l3_xr_out != NULL;
+    while (dsp_output(pl, 0)) ;                 /* whatever did finish */
+    aw_l3_xr_out = NULL;
+    pl->ps->dsp_imdct = 0;
+    xr_cur = NULL;
+    if (!d->frame.overlap) d->frame.overlap = aw_mad_calloc(1, sizeof(*d->frame.overlap));   /* freed by libmad */
+    if (d->frame.overlap) {
+        if (phase_a) dspmp3_overlap_out((LONG *)d->frame.overlap);
+        else if (df->fr[0].overlap) memcpy(d->frame.overlap, df->fr[0].overlap, sizeof(*d->frame.overlap));
+    }
+    dspmp3_abandon();
+    dspmp3_close();
+    pl->dsp_direct = FALSE;
+    pl->dsp_ahead = 0;
+    pl->dsp_stalled = FALSE;
+    dsp_frames_finish(df);
+    dspmp3_free(df);
+    *pdf = NULL;
+    ObtainSemaphore(&pl->ps->lock);
+    aw_strlcpy(pl->ps->decoder, AW_CPU, sizeof(pl->ps->decoder));
+    aw_strlcpy(pl->ps->message, "The DSP3210 stopped answering: 68k decoding from here", AW_STR);
+    ReleaseSemaphore(&pl->ps->lock);
+    notify(pl);
 }
 
 
@@ -2243,12 +2301,14 @@ static int play(struct Player *pl)
     if (ps->decoder_pref == DEC_MHI) {
         if (want_mhi(pl)) {
             int failed = 0;
+            mhi_fail = 0;
             /* Let go of AHI first: a card's MHI driver and its AHI driver
                share the same audio hardware and interrupt (the Z3660 does),
                and both at once give static or lock up. */
             ahi_stop(pl);
             ahi_close(pl);
             result = run_mhi(pl, &finished, &failed);
+            mhi_fail = failed;
             if (!failed) {
                 ObtainSemaphore(&ps->lock);
                 ps->state = PS_STOPPED;
@@ -2267,7 +2327,7 @@ static int play(struct Player *pl)
             return PC_NONE;
         }
         ObtainSemaphore(&ps->lock);
-        aw_strlcpy(ps->message, "MHI driver didn't open", AW_STR);
+        aw_strlcpy(ps->message, mhi_fail == 2 ? "The DSP kept stopping: 68k decoding from here" : "MHI driver didn't open", AW_STR);
         ReleaseSemaphore(&ps->lock);
     }
 
@@ -2340,6 +2400,7 @@ static int play(struct Player *pl)
                 ps->dsp_imdct = 1;
             }
             pl->dsp_ahead = 0;
+            pl->dsp_stalled = FALSE;
             {
                 int i;
                 pl->dsp_direct = 1;
@@ -2424,6 +2485,8 @@ static int play(struct Player *pl)
 
         t_a = pl_eclock();
         if (df && aw_l3_xr_out && xr_gaps >= 4) dsp_xr_stop(pl, df);
+        if (df && (pl->dsp_stalled || dspmp3_dead())) dsp_giveup(pl, &df, d);
+        if (!df) fp = &d->frame;
         if (df) {
             fp = &df->fr[dsub % DSP_NFR];
             xr_used = 0;
@@ -2466,6 +2529,7 @@ static int play(struct Player *pl)
             dsp_share_overlap(df, dsub % DSP_NFR);
             while (dspmp3_pending() >= DSPMP3_QUEUE)
                 if (!dsp_output(pl, 1)) break;
+            if (pl->dsp_stalled) { dsp_giveup(pl, &df, d); continue; }     /* this frame is lost */
             {
                 int ns = MAD_NSBSAMPLES(&fp->header), nd = 0;
                 WORD *dst = NULL;
@@ -2486,11 +2550,7 @@ static int play(struct Player *pl)
                                    xr_used ? dspmp3_xr(dsub % DSP_NFR) : NULL);
                 if (ok) pl->dsp_ahead += ns * pl->dsp_sps;
             }
-            if (!ok) {
-                set_state(pl, PS_ERROR, "The DSP3210 stopped");
-                ahi_stop(pl);
-                goto done_err;
-            }
+            if (!ok) { dsp_giveup(pl, &df, d); continue; }
             dsub++;
             while (dsp_output(pl, 0)) ;
         } else
