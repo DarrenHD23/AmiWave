@@ -3658,8 +3658,16 @@ static void skin_down(WORD x, WORD y, ULONG secs, ULONG micros, UWORD qual)
         /* analyser, scope, AmiWave's 18 styles, off; with Shift backwards */
         static const char *const own[3] = { "Visualiser: analyser", "Visualiser: scope", "Visualiser: off" };
         int last = SKV_STYLE + VIZ_STYLES - 2, back = (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) != 0;
-        if (!back) sk_vis = sk_vis == 1 ? SKV_STYLE : sk_vis == last ? 2 : sk_vis == 2 ? 0 : sk_vis + 1;
-        else sk_vis = sk_vis == SKV_STYLE ? 1 : sk_vis == 0 ? 2 : sk_vis == 2 ? last : sk_vis - 1;
+        /* the menu's "off" is the skin's off too: a click from there turns
+           the visualiser on and goes round them all, back to off */
+        int cur = app.visoff ? 2 : sk_vis;
+        if (!back) sk_vis = cur == 1 ? SKV_STYLE : cur == last ? 2 : cur == 2 ? 0 : cur + 1;
+        else sk_vis = cur == SKV_STYLE ? 1 : cur == 0 ? 2 : cur == 2 ? last : cur - 1;
+        if ((sk_vis == 2) != (app.visoff != 0)) {
+            app.visoff = sk_vis == 2;
+            hq_force_full = 1;
+            sync_menus();
+        }
         if (sk_vis >= SKV_STYLE) {
             char t[64];
             strcpy(t, "Visualiser: ");
