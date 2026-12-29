@@ -60,8 +60,8 @@ void dspmp3_release(void);          /* done with that result */
 /* drops queued work and clears the filter history (new stream, seek) */
 void dspmp3_reset(void);
 
-/* the DSP's busy meter: call 10 times a second;
-   returns the share of the last second the DSP was working, 0..100,
+/* the DSP's busy meter: call 25 times a second;
+   returns the share of the last 2 seconds the DSP was working, 0..100,
    or -1 when it isn't decoding */
 int dspmp3_busy(void);
 

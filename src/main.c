@@ -4346,7 +4346,7 @@ int main(int argc, char **argv)
                 app.ps.spec_off = app.visoff;    /* MHI: no spectra while nothing shows them */
                 timing_roll();
                 if (dsp_share_due && !--dsp_share_due) dsp_share();
-                if (tick_count % 5 == 0) dsp_busy_pct = dspmp3_busy();    /* 10 times a second */
+                if (tick_count % 2 == 0) dsp_busy_pct = dspmp3_busy();    /* 25 times a second */
                 {   /* a long gap between ticks: the GUI (or the whole Amiga) was stuck */
                     static ULONG last, since;
                     struct DateStamp ds;

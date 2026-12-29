@@ -170,20 +170,25 @@ static ULONG done_count(void)
     return jb->done;
 }
 
-static UWORD busy_n, busy_on;
+/* the busy meter: the last 50 looks (2 s at 25 a second), so it moves in
+   steps of 2 % and not 10 */
+#define BUSY_N 50
+static UBYTE busy_ring[BUSY_N], busy_pos, busy_fill, busy_on;
 static int busy_pct = -1;
 
 int dspmp3_busy(void)
 {
     volatile ULONG *st = status;
-    if (!running || !st) { busy_n = busy_on = 0; return busy_pct = -1; }
+    UBYTE on;
+    if (!running || !st) { busy_pos = busy_fill = busy_on = 0; return busy_pct = -1; }
     CacheClearE((APTR)st, 4, CACRF_ClearD);
-    busy_n++;
-    if (*st == 2) busy_on++;
-    if (busy_n >= 10) {
-        busy_pct = busy_on * 100 / busy_n;
-        busy_n = busy_on = 0;
-    }
+    on = *st == 2;
+    if (busy_fill == BUSY_N) busy_on -= busy_ring[busy_pos];
+    else busy_fill++;
+    busy_ring[busy_pos] = on;
+    busy_on += on;
+    busy_pos = (busy_pos + 1) % BUSY_N;
+    if (busy_fill >= 10) busy_pct = busy_on * 100 / busy_fill;
     return busy_pct;
 }
 
