@@ -81,12 +81,6 @@ static BYTE mixer_sig = -1;
 static volatile unsigned long played;
 static volatile unsigned long n_in, n_sent, n_back, n_lost;    /* for Show timings */
 
-static ULONG ticks(void)                /* 1/50 s, from the DOS clock */
-{
-    struct DateStamp ds;
-    DateStamp(&ds);
-    return (ULONG)ds.ds_Days * 4320000UL + (ULONG)ds.ds_Minute * 3000 + (ULONG)ds.ds_Tick;
-}
 
 static void call_begin(struct IORequest *io, struct Device *dev)
 {
@@ -204,10 +198,6 @@ static void mixer_entry(void)
     struct P2AAHIRequest *req[NBLK] = { 0 }, *open = NULL;
     WORD *buf[NBLK] = { 0 };
     int busy[NBLK] = { 0 }, cur = 0, ahi_open = 0, fill = 0, i;
-    ULONG due[NBLK] = { 0 };           /* 1/50 s: by when each should be back */
-    struct MsgPort *tport = CreateMsgPort();
-    struct timerequest *tr = tport ? (struct timerequest *)CreateIORequest(tport, sizeof(struct timerequest)) : NULL;
-    int topen = tr && OpenDevice((STRPTR)TIMERNAME, UNIT_VBLANK, (struct IORequest *)tr, 0) == 0;
     ULONG rate = 0, clock = SysBase->ex_EClockFrequency * 5;   /* the Paula clock */
     ULONG idle = 0, last_mask = 0, stale = 0;
     int quiet = 1;                  /* silence was the last thing sent */
@@ -223,18 +213,10 @@ static void mixer_entry(void)
     while (!mixer_quit && mixer_sig >= 0 && open && buf[0] && buf[1]) {
         int moved = 0;
 
-        /* AHI buffers that have played. One that is long overdue (AHI can
-           lose a request linked to another): taken back, so the sound
-           carries on instead of everything waiting for it */
+        /* AHI buffers that have played */
         for (i = 0; i < NBLK; i++)
             if (busy[i]) {
                 if (CheckIO((struct IORequest *)req[i])) { WaitIO((struct IORequest *)req[i]); busy[i] = 0; n_back++; }
-                else if ((LONG)(ticks() - due[i]) > 0) {
-                    AbortIO((struct IORequest *)req[i]);
-                    WaitIO((struct IORequest *)req[i]);
-                    busy[i] = 0;
-                    n_lost++;
-                }
             }
 
         /* mix while every channel the device uses has something waiting
@@ -384,9 +366,6 @@ static void mixer_entry(void)
                 SendIO((struct IORequest *)r);
                 busy[cur] = 1;
                 n_sent++;
-                /* its own length, after the one before it, and 2 s to spare */
-                due[cur] = (busy[cur ^ 1] ? due[cur ^ 1] : ticks()) +
-                           (ULONG)fill * 50 / (rate ? rate : 44100) + 100;
             }
             fill = 0;
             cur ^= 1;
@@ -415,16 +394,6 @@ static void mixer_entry(void)
                 if (!(SetSignal(0, 0) & w)) Delay(2);
                 SetSignal(0, w);
                 stale++;
-            } else if ((busy[0] || busy[1]) && topen) {
-                /* AHI replies on the port, the device signals; and a
-                   second's timer, for a reply that never comes */
-                tr->tr_node.io_Command = TR_ADDREQUEST;
-                tr->tr_time.tv_secs = 1;
-                tr->tr_time.tv_micro = 0;
-                SendIO((struct IORequest *)tr);
-                Wait(w | (1UL << tport->mp_SigBit));
-                if (!CheckIO((struct IORequest *)tr)) AbortIO((struct IORequest *)tr);
-                WaitIO((struct IORequest *)tr);
             } else
                 Wait(w);            /* AHI replies on the port, the device signals */
         }
@@ -433,9 +402,6 @@ static void mixer_entry(void)
     for (i = 0; i < NBLK; i++)
         if (busy[i]) { AbortIO((struct IORequest *)req[i]); WaitIO((struct IORequest *)req[i]); }
     if (ahi_open) CloseDevice((struct IORequest *)open);
-    if (topen) CloseDevice((struct IORequest *)tr);
-    if (tr) DeleteIORequest((struct IORequest *)tr);
-    if (tport) DeleteMsgPort(tport);
     for (i = 0; i < NBLK; i++) { if (req[i]) FreeVec(req[i]); if (buf[i]) FreeVec(buf[i]); }
     if (open) DeleteIORequest((struct IORequest *)open);
     if (port) DeleteMsgPort(port);
