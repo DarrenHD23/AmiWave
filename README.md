@@ -109,6 +109,9 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
 - With an MHI driver or dsp3210mpeg, the visualiser's spectrum is worked out
   from the first channel of every other MP3 frame: about a quarter of the
   68k time it took (`68k spectrum` under the buttons).
+- In the classic and Vampire builds, the visualiser's FFT runs every other
+  picture at 25 a second (the bars carry on from the last one between):
+  half the `fft` time.
 - The LHA archives no longer hold directory entries (Amiga LhA made an empty
   file called AmiWave from them).
 - The settings AmiWave reads from environment variables are listed in

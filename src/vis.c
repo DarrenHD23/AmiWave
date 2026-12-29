@@ -103,10 +103,20 @@ static void apply(struct VisState *v, int b, long target)
     }
 }
 
+int vis_half_fft;
+
 void vis_update_spectrum(struct VisState *v, const short *samples)
 {
+    static long last_rows[VIS_MAX_BARS];
     int i, b;
     v->frame++;
+
+    /* every other picture: the bars move on from the last spectrum (they
+       still rise and fall smoothly), and the FFT's time is halved */
+    if (vis_half_fft && (v->frame & 1)) {
+        for (b = 0; b < v->nbars; b++) apply(v, b, last_rows[b]);
+        return;
+    }
 
     for (i = 0; i < N; i++) {
         /* window and scale to 14 bits */
@@ -129,6 +139,7 @@ void vis_update_spectrum(struct VisState *v, const short *samples)
         /* about 60 dB of range, tilted up towards the treble */
         lg = ilog2_8(best) + (b * 14) / v->nbars;
         rows = ((long)(lg - 10) * v->nrows << 8) / 78;
+        last_rows[b] = rows;
         apply(v, b, rows);
     }
 }

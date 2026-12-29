@@ -22,6 +22,8 @@ void vis_setup(struct VisState *v, int nbars, int nrows);
 
 /* Feed VIS_SAMPLES signed 16-bit mono samples */
 void vis_update_spectrum(struct VisState *v, const short *samples);
+/* nonzero: the FFT only every other picture (set by main.c) */
+extern int vis_half_fft;
 
 /* Band levels computed elsewhere (the DSP): log2(magnitude) * 8, on the
    same scale vis_update_spectrum uses internally */

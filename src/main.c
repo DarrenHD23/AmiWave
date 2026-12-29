@@ -2141,8 +2141,14 @@ static void update_vis_levels(void)
                     decoder_note = 100;
                     vis_update_spectrum(&vis, vis_window);
                 }
-            } else
+            } else {
+#if defined(__mc68000__) && !defined(AW_EMU68) && !defined(__AROS__)
+                /* 68k and Vampire (and the PowerPC cards, whose window is the
+                   68k's): the FFT every other picture at 25 a second */
+                vis_half_fft = !app.slowfps;
+#endif
                 vis_update_spectrum(&vis, vis_window);
+            }
         } else
             vis_update_fall(&vis);
     } else if (disp_state == PS_PAUSED || disp_state == PS_BUFFERING || disp_state == PS_CONNECTING) {
