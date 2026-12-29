@@ -1193,7 +1193,7 @@ static void build_texts(const char **title, const char **artist, char *status, i
             }
             if (strncmp(disp_decoder, "68k+DSP", 7) == 0 && app.ps.dec_pct) {
                 sprintf(q, "68k decode %d%%", app.ps.dec_pct); perf_add(q);
-                if (dsp_busy_pct >= 0) { sprintf(q, "DSP synth %d%%", dsp_busy_pct); perf_add(q); }
+                if (dsp_busy_pct >= 0) { sprintf(q, app.ps.dsp_imdct ? "DSP decode %d%%" : "DSP synth %d%%", dsp_busy_pct); perf_add(q); }
             }
         }
         if ((strncmp(disp_decoder, "MHI", 3) == 0 && app.ps.mhi_driver[0]) ||

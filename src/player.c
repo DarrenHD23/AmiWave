@@ -1857,6 +1857,7 @@ static void dsp_xr_stop(struct Player *pl, struct DspFrames *df)
     while (dspmp3_pending())
         if (!dsp_output(pl, 1)) break;
     aw_l3_xr_out = NULL;
+    pl->ps->dsp_imdct = 0;
     dspmp3_xr_stop((LONG *)df->fr[0].overlap);
     xr_gaps = 0;
     ObtainSemaphore(&pl->ps->lock);
@@ -2336,6 +2337,7 @@ static int play(struct Player *pl)
             if (dspmp3_xr(0)) {
                 xr_task = FindTask(NULL);
                 aw_l3_xr_out = dsp_xr_hook;
+                ps->dsp_imdct = 1;
             }
             pl->dsp_ahead = 0;
             {
@@ -2357,7 +2359,7 @@ static int play(struct Player *pl)
         }
     }
     ObtainSemaphore(&ps->lock);
-    aw_strlcpy(ps->decoder, !df ? AW_CPU : pl->dsp_sps == 16 ? (pl->dsp_direct ? "68k+DSP half" : "68k+DSP half (copy)")
+    aw_strlcpy(ps->decoder, !df ? AW_CPU : pl->dsp_sps == 16 ? (pl->dsp_direct ? "68k+DSP half quality" : "68k+DSP half quality (copy)")
                             : (pl->dsp_direct ? "68k+DSP" : "68k+DSP (copy)"), sizeof(ps->decoder));
     ReleaseSemaphore(&ps->lock);
     mad_stream_init(&d->stream);
@@ -2547,6 +2549,7 @@ done_err:
     }
     if (df) {
         aw_l3_xr_out = NULL;
+        ps->dsp_imdct = 0;
         xr_cur = NULL;
         dspmp3_close();
         pl->dsp_direct = FALSE;
