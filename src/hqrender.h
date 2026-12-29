@@ -9,7 +9,7 @@
 #include <stdint.h>
 #include "viz.h"
 
-enum { HQB_CLOSE, HQB_PREV, HQB_PLAY, HQB_NEXT, HQB_STAR, HQB_MODE, HQB_THEME, HQB_LIST, HQB_N };
+enum { HQB_CLOSE, HQB_PREV, HQB_PLAY, HQB_NEXT, HQB_STAR, HQB_MODE, HQB_THEME, HQB_LIST, HQB_SHUF, HQB_REP, HQB_N };
 enum { HQI_PLAY, HQI_PAUSE, HQI_STOP };
 
 struct HQState {
@@ -57,6 +57,7 @@ struct HQState {
     int play_icon;
     int fav;
     int mode_icon;
+    int shuffle, repeat;            /* lit when on */
 
     /* out: more redrawn rectangles (the LED cells that changed) */
 #define HQ_MAX_RECTS 40

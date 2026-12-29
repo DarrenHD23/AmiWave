@@ -779,6 +779,7 @@ static unsigned long overlay_key(const struct HQState *st)
     h = hash_str(h, st->artist);
     h = h * 31 + st->w; h = h * 31 + st->h;
     h = h * 31 + st->play_icon; h = h * 31 + st->fav; h = h * 31 + st->mode_icon;
+    h = h * 31 + st->shuffle * 2 + st->repeat;
     h = h * 31 + st->artist_is_error; h = h * 31 + st->borderless;
     h = h * 31 + st->paused;
     h = h * 31 + (st->title_scroll ? 2 : st->title_alt);
@@ -1006,6 +1007,55 @@ static void build_overlay(const struct HQState *st)
                 }
             }
             (void)s; (void)t;
+        }
+    }
+
+    /* shuffle and repeat, at the left of the transport: icons without
+       circles, bright when on and faint when off; shadow first */
+    for (i = HQB_SHUF; i <= HQB_REP; i++) {
+        int pass, k;
+        if (st->btn[i].r <= 0) continue;
+        if (st->btn[i].pressed)
+            rg_disc(&ov, TOFX(st->btn[i].cx), TOFX(st->btn[i].cy), TOFX(st->btn[i].r) * 12 / 10, WHITE, 45);
+        for (pass = 0; pass < 2; pass++) {
+            int on = i == HQB_SHUF ? st->shuffle : st->repeat;
+            int dy = pass ? 0 : TOFX(st->h) / 180 + FX / 2, sh = !pass;
+            rgb_t c = sh ? BLACK : WHITE;
+            int al = sh ? (on ? 110 : 50) : (on ? 255 : 90);
+            int bs = TOFX(st->btn[i].r) * 25 / 10, cx = TOFX(st->btn[i].cx), cy = TOFX(st->btn[i].cy) + dy;
+            int t = bs * 6 / 100, a = bs * 9 / 100, p[8];
+            if (t < FX) t = FX;
+            if (i == HQB_REP) {
+                /* top: up the left side, then right to an arrowhead */
+                rg_rrect(&ov, cx - bs * 30 / 100, cy - bs * 14 / 100, cx - bs * 30 / 100 + t, cy + bs * 4 / 100, t / 2, c, al);
+                rg_rrect(&ov, cx - bs * 30 / 100, cy - bs * 14 / 100, cx + bs * 18 / 100, cy - bs * 14 / 100 + t, t / 2, c, al);
+                p[0] = cx + bs * 16 / 100; p[1] = cy - bs * 14 / 100 + t / 2 - a;
+                p[2] = cx + bs * 30 / 100; p[3] = cy - bs * 14 / 100 + t / 2;
+                p[4] = cx + bs * 16 / 100; p[5] = cy - bs * 14 / 100 + t / 2 + a;
+                rg_poly(&ov, p, 3, c, al);
+                /* bottom: down the right side, then left to an arrowhead */
+                rg_rrect(&ov, cx + bs * 30 / 100 - t, cy - bs * 4 / 100, cx + bs * 30 / 100, cy + bs * 14 / 100, t / 2, c, al);
+                rg_rrect(&ov, cx - bs * 18 / 100, cy + bs * 14 / 100 - t, cx + bs * 30 / 100, cy + bs * 14 / 100, t / 2, c, al);
+                p[0] = cx - bs * 16 / 100; p[1] = cy + bs * 14 / 100 - t / 2 - a;
+                p[2] = cx - bs * 30 / 100; p[3] = cy + bs * 14 / 100 - t / 2;
+                p[4] = cx - bs * 16 / 100; p[5] = cy + bs * 14 / 100 - t / 2 + a;
+                rg_poly(&ov, p, 3, c, al);
+            } else {
+                /* two paths crossing, each ending in an arrowhead at the right */
+                for (k = -1; k <= 1; k += 2) {
+                    int ya = cy + k * bs * 14 / 100, yb = cy - k * bs * 14 / 100;
+                    int xa = cx - bs * 30 / 100, xb = cx + bs * 16 / 100;
+                    p[0] = xa; p[1] = ya - t / 2;
+                    p[2] = xb; p[3] = yb - t / 2;
+                    p[4] = xb; p[5] = yb + t / 2;
+                    p[6] = xa; p[7] = ya + t / 2;
+                    rg_poly(&ov, p, 4, c, al);
+                    p[0] = xb - FX; p[1] = yb - a;
+                    p[2] = cx + bs * 30 / 100; p[3] = yb;
+                    p[4] = xb - FX; p[5] = yb + a;
+                    rg_poly(&ov, p, 3, c, al);
+                }
+            }
         }
     }
 

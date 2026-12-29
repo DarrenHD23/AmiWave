@@ -115,7 +115,7 @@ static int npal;
 /* window and rendering state                                           */
 /* ------------------------------------------------------------------ */
 
-enum { B_CLOSE, B_PREV, B_PLAY, B_NEXT, B_STAR, B_MODE, B_THEME, B_LIST, NBUTTONS };
+enum { B_CLOSE, B_PREV, B_PLAY, B_NEXT, B_STAR, B_MODE, B_THEME, B_LIST, B_SHUF, B_REP, NBUTTONS };
 enum { MODE_SPECTRUM, MODE_MIRROR, MODE_SCOPE, MODE_BB, NMODES = MODE_BB + VIZ_STYLES - 1 };
 #define IS_BB(m)  ((m) >= MODE_BB)
 #define BB_STYLE(m) ((m) - MODE_BB + 1)      /* viz.c style 1..18 */
@@ -537,6 +537,10 @@ static void do_layout(void)
     lay.btn[B_PLAY].cx = w / 2;                lay.btn[B_PLAY].cy = cy; lay.btn[B_PLAY].r = r;
     lay.btn[B_PREV].cx = w / 2 - r * 23 / 10;  lay.btn[B_PREV].cy = cy; lay.btn[B_PREV].r = r;
     lay.btn[B_NEXT].cx = w / 2 + r * 23 / 10;  lay.btn[B_NEXT].cy = cy; lay.btn[B_NEXT].r = r;
+    /* shuffle and repeat: at the left, on the same line */
+    lay.btn[B_SHUF].r = lay.btn[B_REP].r = r * 8 / 10;
+    lay.btn[B_SHUF].cx = m + r * 8 / 10;       lay.btn[B_SHUF].cy = cy;
+    lay.btn[B_REP].cx = m + r * 8 / 10 * 3 + r / 3; lay.btn[B_REP].cy = cy;
     (void)bx;
     lay.status_x = m;
     lay.status_px = h * 6 / 100;
@@ -957,6 +961,47 @@ static void draw_transport(void)
                     tri[4] = cx - u * 8 / 10 + o;  tri[5] = cy + u * 14 / 10 + o;
                     poly(pn, tri, 3);
                 }
+            }
+        }
+    }
+}
+
+/* shuffle and repeat, drawn with pens (the classic picture) */
+static void draw_shufrep(void)
+{
+    int i, k;
+    for (i = B_SHUF; i <= B_REP; i++) {
+        struct Btn *b = &lay.btn[i];
+        WORD bs = b->r * 25 / 10, cx = b->cx, cy = b->cy, t = bs * 6 / 100 < 1 ? 1 : bs * 6 / 100, a = bs * 9 / 100 + 1, p[8];
+        LONG pen = (i == B_SHUF ? app.shuffle : app.repeat) ? pen_white : pen_ring;
+        if (b->r <= 0) continue;
+        if (pressed == i && hover_press == i) disc(pen_dim, cx, cy, b->r);
+        if (i == B_REP) {
+            box(pen, cx - bs * 30 / 100, cy - bs * 14 / 100, cx - bs * 30 / 100 + t, cy + bs * 4 / 100);
+            box(pen, cx - bs * 30 / 100, cy - bs * 14 / 100, cx + bs * 18 / 100, cy - bs * 14 / 100 + t);
+            p[0] = cx + bs * 16 / 100; p[1] = cy - bs * 14 / 100 + t / 2 - a;
+            p[2] = cx + bs * 30 / 100; p[3] = cy - bs * 14 / 100 + t / 2;
+            p[4] = cx + bs * 16 / 100; p[5] = cy - bs * 14 / 100 + t / 2 + a;
+            poly(pen, p, 3);
+            box(pen, cx + bs * 30 / 100 - t, cy - bs * 4 / 100, cx + bs * 30 / 100, cy + bs * 14 / 100);
+            box(pen, cx - bs * 18 / 100, cy + bs * 14 / 100 - t, cx + bs * 30 / 100, cy + bs * 14 / 100);
+            p[0] = cx - bs * 16 / 100; p[1] = cy + bs * 14 / 100 - t / 2 - a;
+            p[2] = cx - bs * 30 / 100; p[3] = cy + bs * 14 / 100 - t / 2;
+            p[4] = cx - bs * 16 / 100; p[5] = cy + bs * 14 / 100 - t / 2 + a;
+            poly(pen, p, 3);
+        } else {
+            for (k = -1; k <= 1; k += 2) {
+                WORD ya = cy + k * bs * 14 / 100, yb = cy - k * bs * 14 / 100;
+                WORD xa = cx - bs * 30 / 100, xb = cx + bs * 16 / 100;
+                p[0] = xa; p[1] = ya - t / 2;
+                p[2] = xb; p[3] = yb - t / 2;
+                p[4] = xb; p[5] = yb + t / 2 + 1;
+                p[6] = xa; p[7] = ya + t / 2 + 1;
+                poly(pen, p, 4);
+                p[0] = xb - 1; p[1] = yb - a;
+                p[2] = cx + bs * 30 / 100; p[3] = yb;
+                p[4] = xb - 1; p[5] = yb + a;
+                poly(pen, p, 3);
             }
         }
     }
@@ -1921,6 +1966,8 @@ static void render_hq(int ahead)
     else st.play_icon = HQI_PLAY;
     st.fav = current_is_fav();
     st.mode_icon = mode_icon();
+    st.shuffle = app.shuffle != 0;
+    st.repeat = app.repeat != 0;
 
     /* the ZZ9000's ARM, when the window is on that card's screen */
     if (app.armgfx && !arm_gfx && !arm_failed) {
@@ -2007,6 +2054,7 @@ static void render_frame(int ahead)
     draw_volume_pens();
     draw_text();
     draw_transport();
+    draw_shufrep();
     draw_side();
     WaitBlit();
     t1 = eclock();
@@ -3127,6 +3175,18 @@ static void press(int b)
     case B_LIST:
         if (app.plwin) plwin_close();
         else plwin_open();
+        break;
+    case B_SHUF:
+        app.shuffle = !app.shuffle;
+        aw_strlcpy(dsp_note, app.shuffle ? "Shuffle on" : "Shuffle off", sizeof(dsp_note));
+        decoder_note = 75;
+        render();
+        break;
+    case B_REP:
+        app.repeat = !app.repeat;
+        aw_strlcpy(dsp_note, app.repeat ? "Repeat on: the playlist starts again at its end" : "Repeat off: playing stops at the end of the playlist", sizeof(dsp_note));
+        decoder_note = 75;
+        render();
         break;
     }
 }

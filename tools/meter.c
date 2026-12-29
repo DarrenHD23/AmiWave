@@ -43,6 +43,7 @@ static const char version[] __attribute__((used)) = AW_VERSTAG(VERNAME) " part o
 
 #define HIST 640                /* seconds kept: as wide as the window can show */
 static UBYTE hist[HIST];
+static char label[32];           /* who is using it, top left beside the figure */
 static int hpos;
 
 static ULONG now_ms(void)
@@ -75,18 +76,21 @@ static int measure(char *text)
     Permit();
 
     dt = ms - last_ms;
+    label[0] = 0;
     if (!dev) { strcpy(text, "No DSP3210 driver"); pct = 0; }
     else if (active) {
         ULONG f = frames - last_frames;
         if (dt && us) pct = (int)((unsigned long long)f * us / 10UL / dt);
         if (pct > 100) pct = 100;
-        if (us) sprintf(text, "AmiWave %d%%  (%lu us/frame)", pct, (unsigned long)us);
-        else sprintf(text, "AmiWave: measuring...");
+        strcpy(label, "AmiWave");
+        if (us) sprintf(text, "DSP visualiser (%lu us/frame)", (unsigned long)us);
+        else strcpy(text, "DSP visualiser: measuring...");
     } else if (dec >= 0) {
         pct = dec > 100 ? 100 : (int)dec;
-        sprintf(text, "AmiWave: %s%s", mode & AW_DEC_IMDCT ? "MP3 decoding" : "MP3 synthesis",
+        strcpy(label, "AmiWave");
+        sprintf(text, "DSP MP3 %s%s", mode & AW_DEC_IMDCT ? "Decoding" : "Synthesis",
                 mode & AW_DEC_HALF ? " (half quality)" : "");
-    } else if (mpeg) { strcpy(text, "Decoding MP3 (dsp3210mpeg)"); pct = -1; }
+    } else if (mpeg) { strcpy(label, "dsp3210mpeg"); strcpy(text, "Decoding MP3 (dsp3210mpeg)"); pct = -1; }
     else if (opens) { strcpy(text, "In use by another program"); pct = -1; }
     else strcpy(text, "Idle");
     last_frames = frames;
@@ -105,6 +109,7 @@ static int measure(char *text)
     char top[24] = "";
     int pct = 0;
 
+    label[0] = 0;
     if (!ext || !ext->list) { strcpy(text, "No ZZ9000 app runtime"); return 0; }
     for (;;) {
         memset(&info, 0, sizeof(info));
@@ -190,74 +195,149 @@ static void ramp_pen(struct RastPort *rp, UWORD *pens, int level, int n)
     SetAPen(rp, have_ramp ? (ULONG)ramp[k] : pens[FILLPEN]);
 }
 
+/* ---- RTG screens of 15 bits or more: the graph drawn as true-colour
+   pixels, a smooth ramp, with one WritePixelArray ---- */
+struct Library *CyberGfxBase;
+#define CYBRMATTR_DEPTH      0x80000003UL
+#define CYBRMATTR_ISCYBERGFX 0x80000007UL
+#define RECTFMT_ARGB         2
+static ULONG *pix;
+static int pix_w, pix_h, rtg;
+
+static ULONG cgx_attr(struct BitMap *bm, ULONG attr)
+{
+    register ULONG d0 __asm("d0") = attr;
+    register struct BitMap *a0 __asm("a0") = bm;
+    register struct Library *a6 __asm("a6") = CyberGfxBase;
+    __asm volatile ("jsr a6@(-96:W)" : "+r"(d0), "+r"(a0) : "r"(a6) : "d1", "a1", "cc", "memory");
+    return d0;
+}
+
+static void cgx_write(APTR src, UWORD mod, struct RastPort *rp, UWORD dx, UWORD dy, UWORD w, UWORD h)
+{
+    register ULONG d0 __asm("d0") = 0;
+    register ULONG d1 __asm("d1") = 0;
+    register ULONG d2 __asm("d2") = mod;
+    register ULONG d3 __asm("d3") = dx;
+    register ULONG d4 __asm("d4") = dy;
+    register ULONG d5 __asm("d5") = w;
+    register ULONG d6 __asm("d6") = h;
+    register ULONG d7 __asm("d7") = RECTFMT_ARGB;
+    register APTR a0 __asm("a0") = src;
+    register struct RastPort *a1 __asm("a1") = rp;
+    register struct Library *a6 __asm("a6") = CyberGfxBase;
+    __asm volatile ("jsr a6@(-126:W)"
+                    : "+r"(d0), "+r"(d1), "+r"(a0), "+r"(a1)
+                    : "r"(d2), "r"(d3), "r"(d4), "r"(d5), "r"(d6), "r"(d7), "r"(a6)
+                    : "cc", "memory");
+}
+
+static void check_rtg(struct Screen *scr)
+{
+    CyberGfxBase = OpenLibrary((STRPTR)"cybergraphics.library", 40);
+    if (CyberGfxBase && cgx_attr(scr->RastPort.BitMap, CYBRMATTR_ISCYBERGFX) &&
+        cgx_attr(scr->RastPort.BitMap, CYBRMATTR_DEPTH) >= 15) rtg = 1;
+}
+
+/* 0xAARRGGBB on the ramp, t = 0..4096: blue, cyan, green, yellow, red */
+static ULONG ramp_rgb(int t)
+{
+    static const UBYTE key[5][3] = {
+        { 0x20, 0x40, 0xff }, { 0x00, 0xc0, 0xff }, { 0x30, 0xe0, 0x60 },
+        { 0xff, 0xd0, 0x20 }, { 0xff, 0x30, 0x20 } };
+    int seg = t >> 10, f;
+    if (seg > 3) seg = 3;
+    f = t - (seg << 10);
+    return (ULONG)(key[seg][0] + (key[seg + 1][0] - key[seg][0]) * f / 1024) << 16 |
+           (ULONG)(key[seg][1] + (key[seg + 1][1] - key[seg][1]) * f / 1024) << 8 |
+           (ULONG)(key[seg][2] + (key[seg + 1][2] - key[seg][2]) * f / 1024);
+}
+
+static ULONG lighter(ULONG c)
+{
+    ULONG r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+    r += (255 - r) / 2; g += (255 - g) / 2; b += (255 - b) / 2;
+    return r << 16 | g << 8 | b;
+}
+
+/* the graph inside its bevel, as pixels: returns FALSE if there is no memory */
+static BOOL graph_rtg(struct RastPort *rp, int x0, int y0, int w, int h)
+{
+    int x, y, n;
+    if (w <= 0 || h <= 0) return TRUE;
+    if (!pix || w != pix_w || h != pix_h) {
+        if (pix) FreeVec(pix);
+        pix = AllocVec((ULONG)w * h * 4, MEMF_ANY);
+        pix_w = w; pix_h = h;
+        if (!pix) return FALSE;
+    }
+    for (y = 0; y < h; y++) {               /* the ground: dark navy, a little lighter at the bottom */
+        ULONG c = 0x0c1020 + (ULONG)(y * 0x0c / h) * 0x010101, *p = pix + y * w;
+        if (y == h / 4 || y == h / 2 || y == h * 3 / 4) c = 0x283458;
+        for (x = 0; x < w; x++) p[x] = c;
+    }
+    n = w > HIST ? HIST : w;
+    for (x = 0; x < n; x++) {
+        int k = (hpos - n + x + HIST * 4) % HIST, top = (h - 1) * hist[k] / 100, i, cx = w - n + x;
+        for (i = 0; i <= top && hist[k]; i++) {
+            ULONG c = ramp_rgb(i * 4096 / (h > 1 ? h - 1 : 1));
+            pix[(h - 1 - i) * w + cx] = i == top ? lighter(c) : c;
+        }
+    }
+    cgx_write(pix, w * 4, rp, x0, y0, w, h);
+    return TRUE;
+}
+
 static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
 {
     struct RastPort *rp = w->RPort;
     int x0 = w->BorderLeft + 4, y0 = w->BorderTop + 3;
     int x1 = w->Width - w->BorderRight - 5, y1 = w->Height - w->BorderBottom - 4;
-    int fh = rp->TxHeight, by0 = y0, by1 = y0 + fh + 5, gy0 = by1 + 4, gy1 = y1 - fh - 4;
-    int bw = x1 - x0 - 1, i;
+    int fh = rp->TxHeight, ty0 = y0, gy0 = y0 + fh + 4, gy1 = y1 - fh - 4, i;
     ULONG bg = ground >= 0 && have_ramp ? (ULONG)ground : pens[BACKGROUNDPEN];
     char num[8];
 
     if (x1 <= x0 + 8 || y1 <= y0 + 8) return;
     SetAPen(rp, pens[BACKGROUNDPEN]);
     RectFill(rp, x0, y0, x1, y1);
-
-    /* the bar: the ramp up to the level, from the left */
-    bevel(rp, pens, x0, by0, x1, by1, 1);
-    SetAPen(rp, bg);
-    RectFill(rp, x0 + 1, by0 + 1, x1 - 1, by1 - 1);
-    if (pct < 0) {                     /* busy, but how much is unknown */
-        static UWORD pat[2] = { 0xAAAA, 0x5555 };
-        SetAfPt(rp, pat, 1);
-        ramp_pen(rp, pens, NRAMP / 2, NRAMP);
-        RectFill(rp, x0 + 1, by0 + 1, x1 - 1, by1 - 1);
-        SetAfPt(rp, NULL, 0);
-        strcpy(num, "?");
-    } else {
-        int fw = bw * pct / 100, seg = bw / NRAMP + 1;
-        for (i = 0; i < fw; i += seg) {
-            int e = i + seg > fw ? fw : i + seg;
-            ramp_pen(rp, pens, i * NRAMP / (bw > 0 ? bw : 1), NRAMP);
-            RectFill(rp, x0 + 1 + i, by0 + 1, x0 + e, by1 - 1);
-        }
-        sprintf(num, "%d%%", pct);
-    }
     SetDrMd(rp, JAM1);
-    {
-        int tx = x0 + (x1 - x0 - TextLength(rp, (STRPTR)num, strlen(num))) / 2, ty = by0 + 3 + rp->TxBaseline;
-        SetAPen(rp, pens[SHADOWPEN]);           /* a shadow, so it reads on any colour */
-        Move(rp, tx + 1, ty + 1); Text(rp, (STRPTR)num, strlen(num));
-        SetAPen(rp, pens[SHINEPEN]);
-        Move(rp, tx, ty); Text(rp, (STRPTR)num, strlen(num));
+
+    /* the top line: who, at the left; the figure in the middle */
+    if (pct < 0) strcpy(num, "?"); else sprintf(num, "%d%%", pct);
+    SetAPen(rp, pens[TEXTPEN]);
+    if (label[0]) {
+        Move(rp, x0, ty0 + rp->TxBaseline);
+        Text(rp, (STRPTR)label, strlen(label));
     }
+    Move(rp, x0 + (x1 - x0 - TextLength(rp, (STRPTR)num, strlen(num))) / 2, ty0 + rp->TxBaseline);
+    Text(rp, (STRPTR)num, strlen(num));
 
     /* the last minutes: one column a second, blue when low to red at the top */
     if (gy1 > gy0 + 6) {
         int gh = gy1 - gy0 - 1, n = x1 - x0 - 1, q;
         bevel(rp, pens, x0, gy0, x1, gy1, 1);
-        SetAPen(rp, bg);
-        RectFill(rp, x0 + 1, gy0 + 1, x1 - 1, gy1 - 1);
-        if (grid >= 0 && have_ramp) {           /* 25, 50 and 75 % */
-            SetAPen(rp, grid);
-            for (q = 1; q < 4; q++) {
-                int y = gy1 - 1 - (gh - 1) * q / 4;
-                Move(rp, x0 + 1, y); Draw(rp, x1 - 1, y);
+        if (!rtg || !graph_rtg(rp, x0 + 1, gy0 + 1, x1 - x0 - 1, gy1 - gy0 - 1)) {
+            SetAPen(rp, bg);
+            RectFill(rp, x0 + 1, gy0 + 1, x1 - 1, gy1 - 1);
+            if (grid >= 0 && have_ramp) {       /* 25, 50 and 75 % */
+                SetAPen(rp, grid);
+                for (q = 1; q < 4; q++) {
+                    int y = gy1 - 1 - (gh - 1) * q / 4;
+                    Move(rp, x0 + 1, y); Draw(rp, x1 - 1, y);
+                }
             }
-        }
-        if (n > HIST) n = HIST;
-        for (i = 0; i < n; i++) {
-            int k = (hpos - n + i + HIST * 4) % HIST, v = hist[k], top, b, x = x1 - n + i;
-            if (!v) continue;
-            top = (gh - 1) * v / 100;
-            /* in bands of the ramp, from the bottom */
-            for (b = 0; b < NRAMP; b++) {
-                int lo = (gh - 1) * b / NRAMP, hi = (gh - 1) * (b + 1) / NRAMP;
-                if (lo >= top) break;
-                if (hi > top) hi = top;
-                ramp_pen(rp, pens, b, NRAMP);
-                Move(rp, x, gy1 - 1 - lo); Draw(rp, x, gy1 - 1 - hi);
+            if (n > HIST) n = HIST;
+            /* band by band, so each pen is set once */
+            for (q = 0; q < NRAMP; q++) {
+                int lo = (gh - 1) * q / NRAMP, hi = (gh - 1) * (q + 1) / NRAMP;
+                ramp_pen(rp, pens, q, NRAMP);
+                for (i = 0; i < n; i++) {
+                    int k = (hpos - n + i + HIST * 4) % HIST, v = hist[k], top, x = x1 - n + i;
+                    if (!v) continue;
+                    top = (gh - 1) * v / 100;
+                    if (lo >= top) continue;
+                    Move(rp, x, gy1 - 1 - lo); Draw(rp, x, gy1 - 1 - (hi > top ? top : hi));
+                }
             }
         }
     }
@@ -288,11 +368,12 @@ int main(void)
     if (!scr) return 20;
     dri = GetScreenDrawInfo(scr);
     get_pens(scr);
+    check_rtg(scr);
     w = OpenWindowTags(NULL,
         WA_Title, (ULONG)TITLE,
         WA_PubScreen, (ULONG)scr,
         WA_InnerWidth, 300,
-        WA_InnerHeight, scr->RastPort.TxHeight * 2 + 56,
+        WA_InnerHeight, scr->RastPort.TxHeight * 2 + 64,
         WA_MinWidth, 160,
         WA_MinHeight, scr->RastPort.TxHeight * 3 + 40,
         WA_MaxWidth, -1, WA_MaxHeight, -1,
@@ -332,6 +413,8 @@ int main(void)
     }
     CloseWindow(w);
     free_pens();
+    if (pix) FreeVec(pix);
+    if (CyberGfxBase) CloseLibrary(CyberGfxBase);
     FreeScreenDrawInfo(scr, dri);
 #ifdef METER_ARM
     if (AARBase) CloseLibrary(AARBase);
