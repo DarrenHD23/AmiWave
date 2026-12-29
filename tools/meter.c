@@ -85,7 +85,8 @@ static int measure(char *text)
         if (dt && us) pct = (int)((unsigned long long)f * us / 10UL / dt);
         if (pct > 100) pct = 100;
         strcpy(label, "AmiWave");
-        if (us) sprintf(text, "DSP visualiser (%lu us/frame)", (unsigned long)us);
+        if (!f) strcpy(text, "DSP visualiser: idle");      /* loaded, but nothing to show (visualiser off, paused) */
+        else if (us) sprintf(text, "DSP visualiser (%lu us/frame)", (unsigned long)us);
         else strcpy(text, "DSP visualiser: measuring...");
     } else if (dec >= 0) {
         pct = dec > 100 ? 100 : (int)dec;
