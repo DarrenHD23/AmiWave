@@ -1167,6 +1167,11 @@ static void build_texts(const char **title, const char **artist, char *status, i
             sprintf(q, "MP3 errors %lu", (unsigned long)app.ps.mp3_err);
             perf_add(q);
         }
+        if (app.ps.ahi_dry) {
+            char q[40];
+            sprintf(q, "Sound gaps %lu", (unsigned long)app.ps.ahi_dry);
+            perf_add(q);
+        }
         {
             char q[40];
             if (strcmp(disp_decoder, AW_CPU) == 0 && strcmp(AW_CPU, "PPC") && app.ps.synth_pct + app.ps.dec_pct) {
