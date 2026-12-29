@@ -1370,7 +1370,17 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             w_seen = 0;
         }
         if (mdev && dsp_check && started && !returned && ticks50() - play_t0 > 300) {
-            if (dsp_retries >= 2) dsp_check = 0;
+            if (dsp_retries >= 2) {
+                /* started again twice and still nothing back: give up on
+                   dsp3210mpeg for this track and decode on the 68k from
+                   where it was (the caller goes on) */
+                if (pl->src.seekable && pl->src.mi.duration_ms &&
+                    src_seek(&pl->src, (int)(base_ms * 1000ULL / pl->src.mi.duration_ms)) == 0)
+                    seek_done(pl, base_ms);
+                mhi_failed(pl, ": the DSP didn't answer");
+                *failed = 2;
+                break;
+            }
             else {
                 APTR nh;
                 dsp_retries++;
@@ -1381,7 +1391,14 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 set_state(pl, PS_BUFFERING, "DSP not answering - starting it again");
                 Delay(25);
                 for (i = 0; i < 6 && !(nh = mhi_alloc_decoder(b, FindTask(NULL), 1UL << sig)); i++) Delay(10);
-                if (!nh) { mhi_failed(pl, ": the DSP didn't start"); *failed = 1; break; }
+                if (!nh) {
+                    if (pl->src.seekable && pl->src.mi.duration_ms &&
+                        src_seek(&pl->src, (int)(base_ms * 1000ULL / pl->src.mi.duration_ms)) == 0)
+                        seek_done(pl, base_ms);
+                    mhi_failed(pl, ": the DSP didn't start");
+                    *failed = 2;
+                    break;
+                }
                 h = nh;
                 SetSignal(0, 1UL << sig);
                 mhi_carry_n = 0;
@@ -2403,7 +2420,7 @@ static int play(struct Player *pl)
             return PC_NONE;
         }
         ObtainSemaphore(&ps->lock);
-        aw_strlcpy(ps->message, mhi_fail == 2 ? "The DSP kept stopping: 68k decoding from here" : "MHI driver didn't open", AW_STR);
+        aw_strlcpy(ps->message, mhi_fail == 2 ? "dsp3210mpeg stopped working: 68k decoding from here" : "MHI driver didn't open", AW_STR);
         ReleaseSemaphore(&ps->lock);
     }
 
