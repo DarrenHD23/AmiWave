@@ -14,6 +14,7 @@
 #include "awversion.h"
 #include <exec/memory.h>
 #include <exec/execbase.h>
+#include <dos/dostags.h>
 #include <dos/dos.h>
 #include <intuition/intuition.h>
 #include <intuition/screens.h>
@@ -61,13 +62,74 @@ static ULONG now_ms(void)
 
 #ifdef METER_DSP
 static ULONG last_frames, last_ms;
+
+/* dsp3210mpeg's own meter: when it starts decoding, it looks for a task
+   called "DSPmeter" and gives its DSP program that task's tc_UserData as
+   the address of a counter, which the DSP counts up in its idle loop. Idle
+   counting at its fastest is 0 % busy; not counting at all is 100 %. So a
+   small task of that name holds a counter for it (from the next track
+   dsp3210mpeg starts). The counter is never freed: the DSP may still be
+   counting into it after DSP Monitor has gone. */
+static volatile ULONG *mpeg_count;
+static struct Task *meter_task;
+static volatile int meter_quit;
+static ULONG mpeg_last, mpeg_max;          /* the last count, the fastest idle rate (per s) */
+static int mpeg_seen;
+
+static void meter_task_entry(void)
+{
+    while (!meter_quit) Wait(SIGBREAKF_CTRL_C);
+    Forbid();
+    meter_task = NULL;                     /* (Forbid holds until it is gone) */
+}
+
+static void mpeg_meter_start(void)
+{
+    struct Process *p;
+    if (FindTask((STRPTR)"DSPmeter")) return;          /* someone has one already */
+    mpeg_count = AllocMem(8, MEMF_CHIP | MEMF_PUBLIC | MEMF_CLEAR);
+    if (!mpeg_count) return;
+    meter_quit = 0;
+    Forbid();
+    p = CreateNewProcTags(NP_Entry, (ULONG)meter_task_entry, NP_Name, (ULONG)"DSPmeter",
+                          NP_Priority, -1, NP_StackSize, 4096, TAG_DONE);
+    if (p) {
+        p->pr_Task.tc_UserData = (APTR)mpeg_count;
+        meter_task = &p->pr_Task;
+    }
+    Permit();
+}
+
+static void mpeg_meter_stop(void)
+{
+    if (!meter_task) return;
+    meter_quit = 1;
+    Signal(meter_task, SIGBREAKF_CTRL_C);
+    while (meter_task) Delay(1);
+}
+
+/* how busy dsp3210mpeg keeps the DSP, from its idle count; -1 if unknown */
+static int mpeg_pct(ULONG dt)
+{
+    ULONG c, rate;
+    if (!mpeg_count || !dt) return -1;
+    CacheClearE((APTR)mpeg_count, 4, CACRF_ClearD);
+    c = *mpeg_count;
+    if (c != mpeg_last) mpeg_seen = 1;
+    rate = (ULONG)((unsigned long long)(c - mpeg_last) * 1000 / dt);
+    mpeg_last = c;
+    if (!mpeg_seen) return -1;
+    if (rate > mpeg_max) mpeg_max = rate;
+    if (!mpeg_max) return -1;
+    return 100 - (int)((unsigned long long)rate * 100 / mpeg_max);
+}
 static int measure(char *text)
 {
     struct Device *dev;
     struct AWMeter *m;
     ULONG opens = 0, active = 0, frames = 0, us = 0, ms = now_ms(), dt, mpeg = 0, mode = 0;
     LONG dec = -1;
-    int pct = 0;
+    int pct = 0, mp;
 
     Forbid();
     dev = (struct Device *)FindName(&SysBase->DeviceList, (STRPTR)"dsp3210.device");
@@ -82,6 +144,7 @@ static int measure(char *text)
     dt = ms - last_ms;
     label[0] = 0;
     source = 0;
+    mp = mpeg_pct(dt);              /* every time: its idle count calibrates it */
     if (!dev) { strcpy(text, "No DSP3210 driver"); pct = 0; }
     else if (active) {
         ULONG f = frames - last_frames;
@@ -98,7 +161,14 @@ static int measure(char *text)
         source = 2 + (int)mode;
         sprintf(text, "DSP MP3 %s%s", mode & AW_DEC_IMDCT ? "Decoding" : "Synthesis",
                 mode & AW_DEC_HALF ? " (half quality)" : "");
-    } else if (mpeg) { strcpy(label, "dsp3210mpeg"); strcpy(text, "Decoding MP3 (dsp3210mpeg)"); pct = -1; }
+    } else if (mpeg) {
+        strcpy(label, "dsp3210mpeg");
+        source = 10;
+        pct = mp;
+        if (pct >= 0) strcpy(text, "Decoding MP3 (dsp3210mpeg, approx.)");
+        else if (mpeg_count) strcpy(text, "Decoding MP3 (dsp3210mpeg: from the next track)");
+        else strcpy(text, "Decoding MP3 (dsp3210mpeg)");
+    }
     else if (opens) { strcpy(text, "In use by another program"); pct = -1; }
     else strcpy(text, "Idle");
     last_frames = frames;
@@ -479,6 +549,9 @@ int main(void)
     if (!scr) return 20;
     dri = GetScreenDrawInfo(scr);
     get_pens(scr);
+#ifdef METER_DSP
+    mpeg_meter_start();
+#endif
     check_rtg(scr);
     w = OpenWindowTags(NULL,
         WA_Title, (ULONG)TITLE,
@@ -539,6 +612,9 @@ int main(void)
     if (clip) { InstallClipRegion(w->WLayer, NULL); DisposeRegion(clip); }
     CloseWindow(w);
     free_pens();
+#ifdef METER_DSP
+    mpeg_meter_stop();
+#endif
     if (pix) FreeVec(pix);
     if (CyberGfxBase) CloseLibrary(CyberGfxBase);
     FreeScreenDrawInfo(scr, dri);
