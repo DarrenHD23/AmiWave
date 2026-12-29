@@ -293,7 +293,7 @@ static ULONG disp_duration;
 static BOOL disp_seekable;
 static ULONG disp_elapsed, disp_bitrate, disp_rate;
 static BOOL disp_stream;
-static char disp_decoder[24];
+static char disp_decoder[32];
 static char disp_mhi_note[64];
 static char disp_mhi_times[100];
 static ULONG gui_stall;                 /* the longest gap between GUI ticks lately, 1/50 s */
@@ -2672,7 +2672,7 @@ enum {
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
-    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX, MI_TITLEMOVE, MI_PAULA2AHI, MI_DSPHALF, MI_FIG0, MI_FIG1, MI_FIG2, MI_FIG3, MI_FIG4, MI_FIG5, MI_FIG10,
+    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX, MI_TITLEMOVE, MI_PAULA2AHI, MI_DSPHALF, MI_ENVWIN, MI_FIG0, MI_FIG1, MI_FIG2, MI_FIG3, MI_FIG4, MI_FIG5, MI_FIG10,
     MI_EQ0, MI_EQ_LAST = MI_EQ0 + NEQ - 1,
     MI_SKIN0, MI_SKIN_LAST = MI_SKIN0 + MAX_SKINS, MI_SKINSZ1, MI_SKINSZ15, MI_SKINSZ2, MI_SKINSMOOTH
 };
@@ -2777,6 +2777,7 @@ static struct NewMenu newmenu[] = {
     {   NM_SUB, (STRPTR)"32 KB (normal)",       0, CHECKIT, MX(3, 0), (APTR)MI_NET32 },
     {   NM_SUB, (STRPTR)"64 KB",                0, CHECKIT, MX(3, 1), (APTR)MI_NET64 },
     {   NM_SUB, (STRPTR)"128 KB",               0, CHECKIT, MX(3, 2), (APTR)MI_NET128 },
+    {  NM_ITEM, (STRPTR)"Environment variables...", 0, 0, 0, (APTR)MI_ENVWIN },
 
     {   NM_END, 0, 0, 0, 0, 0 }
 };
@@ -2967,6 +2968,7 @@ static void menu_pick(UWORD code)
         case MI_ABOUT:      about(); break;
         case MI_PLAYLIST:   if (app.plwin) plwin_close(); else plwin_open(); break;
         case MI_RADIO:      radiowin_open(); break;
+        case MI_ENVWIN:     envwin_open(); break;
         case MI_ADDFILES:   plwin_open(); plwin_add_files(); break;
         case MI_QUIT:       quit = TRUE; break;
         case MI_PLAYPAUSE:  play_pause(); break;
@@ -4325,7 +4327,8 @@ int main(int argc, char **argv)
         ULONG timsig = 1UL << timerport->mp_SigBit;
         ULONG plsig = plwin_sigmask();
         ULONG rsig = radiowin_sigmask();
-        ULONG sigs = Wait(winsig | timsig | plsig | rsig | app.ps.gui_sigmask | SIGBREAKF_CTRL_C);
+        ULONG esig = envwin_sigmask();
+        ULONG sigs = Wait(winsig | timsig | plsig | rsig | esig | app.ps.gui_sigmask | SIGBREAKF_CTRL_C);
 
         if (sigs & SIGBREAKF_CTRL_C) { dbg("Ctrl-C"); quit = TRUE; }
         if (sigs & app.ps.gui_sigmask) status_changed();
@@ -4334,6 +4337,7 @@ int main(int argc, char **argv)
         if (quit) break;
         if (plsig && (sigs & plsig)) plwin_handle();
         if (rsig && (sigs & rsig)) radiowin_handle(sigs);
+        if (esig && (sigs & esig)) envwin_handle();
         if (sigs & timsig) {
             if (CheckIO((struct IORequest *)timereq)) {
                 WaitIO((struct IORequest *)timereq);
@@ -4356,6 +4360,9 @@ int main(int argc, char **argv)
                 if (meter) {
                     meter->dsp_active = dspvis_active();
                     meter->dsp_frames = dspvis_done_frames;
+                    meter->dec_pct = dsp_busy_pct;
+                    meter->dec_mode = (app.ps.dsp_imdct ? AW_DEC_IMDCT : 0) |
+                                      (strstr(disp_decoder, "half") ? AW_DEC_HALF : 0);
                     meter->arm_active = arm_gfx && app.armgfx && arm_scr_ok;
                 }
                 ppc_collect();          /* the frame the PPC drew since the last tick */
@@ -4402,6 +4409,7 @@ out:
     plwin_close();
     plwin_cleanup();
     radiowin_cleanup();
+    envwin_close();
     skinwin_free(&skw);
     if (skin_loaded) skin_free(&skin_cur);
     if (timereq) {

@@ -239,6 +239,8 @@ BOOL dspmp3_open(char *err, int want_half)
 
     hist = dspmp3_alloc(HIST_BYTES);
     for (i = 0; i < DSPMP3_QUEUE; i++) pcm[i] = dspmp3_alloc(PCM_BYTES);
+    use_board = -1;                     /* ENV: read again for every track (the settings window) */
+    xr_env = -2;
     if (xr_env == -2) {                 /* ENV:AmiWave/DSPIMDCT: on, off, or not set (-1) */
         char v[16];
         xr_env = -1;

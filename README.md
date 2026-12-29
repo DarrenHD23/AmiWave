@@ -472,6 +472,10 @@ change. If it still takes too much CPU:
   whether the whole Amiga was stopped meanwhile. mhimdev starts
   dsp3210mpeg.device and loads the DSP when it opens, which can take several
   seconds; AmiWave's status line says "starting the driver..." until then.
+- **Settings ▸ Environment variables...** opens a small window with every
+  ENV: variable AmiWave reads (and the DSP3210 and MHI drivers' own), each
+  with a line on what it does. Use sets them until the Amiga restarts, Save
+  writes them to ENVARC: as well; an empty value or "(not set)" removes one.
 - **Settings ▸ Show timings** (key `I`) puts the time per frame in the status
   line: `draw` (building the picture), `copy` (getting it to the screen),
   `fft` (the spectrum maths), all in milliseconds, the frames drawn per

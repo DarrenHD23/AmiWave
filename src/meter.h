@@ -10,7 +10,7 @@
 #include <exec/semaphores.h>
 
 #define AW_METER_NAME    "AmiWave meter"
-#define AW_METER_VERSION 1
+#define AW_METER_VERSION 2
 
 struct AWMeter {
     struct SignalSemaphore sem;     /* ln_Name = AW_METER_NAME */
@@ -22,6 +22,11 @@ struct AWMeter {
     /* the ZZ9000 ARM renderer */
     ULONG arm_active;
     ULONG arm_frames;
+    /* version 2: the 68k + DSP3210 MP3 decoder */
+    LONG  dec_pct;                  /* how busy it keeps the DSP, 0..100; -1: not decoding */
+    ULONG dec_mode;                 /* AW_DEC_... */
 };
+#define AW_DEC_IMDCT 1              /* the DSP does the IMDCT as well as the synthesis */
+#define AW_DEC_HALF  2              /* half quality */
 
 #endif

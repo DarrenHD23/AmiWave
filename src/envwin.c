@@ -1,0 +1,365 @@
+/*
+ * AmiWave - the environment variables window (GadTools)
+ *
+ * Every ENV: variable AmiWave reads (and a few of the DSP3210 and MHI
+ * drivers it works with), each with its value and a line saying what it
+ * does. Use sets them in ENV: (until the Amiga is restarted), Save in
+ * ENV: and ENVARC: (for good). An empty value, or "(not set)", removes
+ * the variable.
+ */
+#include "platform.h"
+#include <exec/types.h>
+#include <exec/memory.h>
+#include <intuition/intuition.h>
+#include <intuition/gadgetclass.h>
+#include <libraries/gadtools.h>
+#include <dos/var.h>
+
+#include <proto/exec.h>
+#include <proto/intuition.h>
+#include <proto/gadtools.h>
+#include <proto/graphics.h>
+#include <proto/dos.h>
+
+#include <string.h>
+#include <stdio.h>
+
+#include "app.h"
+
+struct EnvVar {
+    const char *name;
+    const char *const *choices;     /* a cycle gadget; NULL: a text box. Choice 0 = not set */
+    const char *help;
+};
+
+static const char *const ch_dspimdct[] = { "(default)", "on", "off", NULL };
+static const char *const ch_dspram[]   = { "(default: CPU card RAM)", "board", NULL };
+static const char *const ch_onoff[]    = { "(not set: off)", "on", NULL };
+static const char *const ch_compat[]   = { "(not set)", "1", NULL };
+
+static const struct EnvVar vars[] = {
+#ifndef AW_NO_DSP
+    { "AmiWave/DSPIMDCT", ch_dspimdct,
+      "68k + DSP3210: the DSP does the IMDCT too. Default: on at half quality, off at full (next track)" },
+    { "AmiWave/DSPRAM", ch_dspram,
+      "68k + DSP3210: board puts the DSP's buffers in the A3000's own 32-bit RAM (next track)" },
+    { "DSPCOMPAT", ch_compat,
+      "dsp3210.library: compatibility mode, DSP code and data in Chip RAM (some accelerators need it)" },
+    { "DSP3210MPEG", NULL,
+      "Wrangler's dsp3210mpeg.device: L2MONO, QUAL or HQUAL (several with spaces)" },
+#endif
+#ifdef __mc68000__
+    { "AmiWave/MHIBuf", NULL,
+      "MHI decoders: buffer size in KB, 4 to 64 (empty: 16, or 32 with mhiz3660)" },
+    { "MHIMDEV", NULL,
+      "mhimdev.library: the MPEG device and unit it uses, e.g. dsp3210mpeg.device 0" },
+#endif
+    { "AmiWave/Debug", ch_onoff,
+      "AmiWave says what it is doing in the Shell it was started from (next start)" },
+};
+#define NVARS ((int)(sizeof(vars) / sizeof(vars[0])))
+
+enum { G_VAR0 = 100, G_SAVE = 1, G_USE, G_CANCEL };
+
+static struct Window *win;
+static APTR vi;
+static struct Gadget *glist, *g_var[NVARS], *g_status;
+static char val[NVARS][128];        /* the values shown (text boxes) */
+static int sel[NVARS];              /* the choices shown (cycles) */
+static char status[100];
+static WORD win_w, win_h, win_x = -1, win_y;
+
+ULONG envwin_sigmask(void)
+{
+    return win ? 1UL << win->UserPort->mp_SigBit : 0;
+}
+
+/* the value in ENV: now, into val[] / sel[] */
+static void load_values(void)
+{
+    int i, k;
+    for (i = 0; i < NVARS; i++) {
+        char v[128];
+        LONG n = GetVar((STRPTR)vars[i].name, (STRPTR)v, sizeof(v), GVF_GLOBAL_ONLY);
+        if (n < 0) v[0] = 0;
+        aw_strlcpy(val[i], v, sizeof(val[i]));
+        sel[i] = 0;
+        if (vars[i].choices) {
+            if (n >= 0) sel[i] = 1;             /* set, to something not in the list: the first value */
+            for (k = 1; vars[i].choices[k]; k++) {
+                const char *a = vars[i].choices[k], *b = v;
+                while (*a && (*a | 32) == (*b | 32)) a++, b++;
+                if (!*a && !*b) { sel[i] = k; break; }
+            }
+        }
+    }
+}
+
+/* the text boxes' contents into val[] */
+static void keep_text(void)
+{
+    int i;
+    for (i = 0; i < NVARS; i++)
+        if (!vars[i].choices && g_var[i])
+            aw_strlcpy(val[i], (char *)((struct StringInfo *)g_var[i]->SpecialInfo)->Buffer, sizeof(val[i]));
+}
+
+static void set_status(const char *s)
+{
+    aw_strlcpy(status, s, sizeof(status));
+    if (win && g_status) GT_SetGadgetAttrs(g_status, win, NULL, GTTX_Text, AWT status, TAG_DONE);
+}
+
+/* one value, from val[] / sel[]: "" when not set */
+static const char *value_of(int i)
+{
+    if (vars[i].choices) return sel[i] ? vars[i].choices[sel[i]] : "";
+    return val[i];
+}
+
+/* ENVARC:name: written, or deleted when value is empty */
+static BOOL save_arc(const char *name, const char *value)
+{
+    char path[80];
+    BPTR fh;
+    aw_strlcpy(path, "ENVARC:", sizeof(path));
+    strncat(path, name, sizeof(path) - strlen(path) - 1);
+    if (!value[0]) { DeleteFile((STRPTR)path); return TRUE; }
+    fh = Open((STRPTR)path, MODE_NEWFILE);
+    if (!fh && strchr(name, '/')) {            /* ENVARC:AmiWave isn't there yet */
+        char dir[80];
+        BPTR l;
+        aw_strlcpy(dir, path, sizeof(dir));
+        *strrchr(dir, '/') = 0;
+        l = CreateDir((STRPTR)dir);
+        if (l) UnLock(l);
+        fh = Open((STRPTR)path, MODE_NEWFILE);
+    }
+    if (!fh) return FALSE;
+    Write(fh, (APTR)value, strlen(value));
+    Close(fh);
+    return TRUE;
+}
+
+static BOOL apply(BOOL save)
+{
+    int i, bad = 0;
+    keep_text();
+    for (i = 0; i < NVARS; i++) {
+        const char *v = value_of(i);
+        if (v[0]) {
+            if (!SetVar((STRPTR)vars[i].name, (STRPTR)v, strlen(v), GVF_GLOBAL_ONLY)) bad++;
+        } else
+            DeleteVar((STRPTR)vars[i].name, GVF_GLOBAL_ONLY);
+        if (save && !save_arc(vars[i].name, v)) bad++;
+    }
+    if (bad) set_status(save ? "Some could not be saved (is ENVARC: writable?)" : "Some could not be set");
+    return bad == 0;
+}
+
+/* the gadgets for an inner size of iw x ih */
+static struct Gadget *make_gadgets(WORD iw, WORD ih, WORD *min_w, WORD *min_h)
+{
+    struct NewGadget ng;
+    struct Gadget *g;
+    struct TextAttr *ta = app.scr->Font;
+    struct RastPort rp;
+    WORD fh = ta->ta_YSize, bh = fh + 6, gap = 3, lw = 0, bw, i;
+    WORD x0 = app.scr->WBorLeft + 6;
+    WORD y0 = app.scr->WBorTop + app.scr->Font->ta_YSize + 1 + 6;
+    struct TextFont *tf = OpenFont(ta);
+
+    InitRastPort(&rp);
+    if (tf) SetFont(&rp, tf);
+    for (i = 0; i < NVARS; i++) {
+        WORD w = TextLength(&rp, (STRPTR)vars[i].name, strlen(vars[i].name));
+        if (w > lw) lw = w;
+    }
+    if (tf) CloseFont(tf);
+    lw += 12;
+    *min_w = lw + 220;
+    *min_h = 6 + NVARS * (bh + 1 + fh + 2 * gap) + 2 * bh + gap + 6;
+    if (ih < *min_h) ih = *min_h;
+
+    glist = NULL;
+    memset(g_var, 0, sizeof(g_var));
+    g = CreateContext(&glist);
+    memset(&ng, 0, sizeof(ng));
+    ng.ng_VisualInfo = vi;
+    ng.ng_TextAttr = ta;
+    ng.ng_TopEdge = y0;
+    for (i = 0; i < NVARS; i++) {
+        ng.ng_LeftEdge = x0 + lw;
+        ng.ng_Width = iw - 12 - lw;
+        ng.ng_Height = bh;
+        ng.ng_GadgetText = (UBYTE *)vars[i].name;
+        ng.ng_Flags = PLACETEXT_LEFT;
+        ng.ng_GadgetID = G_VAR0 + i;
+        if (vars[i].choices)
+            g = g_var[i] = CreateGadget(CYCLE_KIND, g, &ng, GTCY_Labels, AWT vars[i].choices, GTCY_Active, sel[i], TAG_DONE);
+        else
+            g = g_var[i] = CreateGadget(STRING_KIND, g, &ng, GTST_MaxChars, 120, GTST_String, AWT val[i], TAG_DONE);
+        /* what it does, under it */
+        ng.ng_TopEdge += bh + 1;
+        ng.ng_LeftEdge = x0 + 8;
+        ng.ng_Width = iw - 12 - 8;
+        ng.ng_Height = fh + 1;
+        ng.ng_GadgetText = NULL;
+        ng.ng_GadgetID = 0;
+        g = CreateGadget(TEXT_KIND, g, &ng, GTTX_Text, AWT vars[i].help, GTTX_Clipped, TRUE, TAG_DONE);
+        ng.ng_TopEdge += fh + 2 * gap;
+    }
+
+    /* buttons, at the bottom */
+    bw = (iw - 12 - 2 * 4) / 3;
+    ng.ng_TopEdge = y0 - 6 + ih - 6 - 2 * bh - gap;
+    ng.ng_LeftEdge = x0;
+    ng.ng_Width = bw;
+    ng.ng_Height = bh;
+    ng.ng_Flags = PLACETEXT_IN;
+    ng.ng_GadgetText = (UBYTE *)"Save";
+    ng.ng_GadgetID = G_SAVE;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_LeftEdge += bw + 4;
+    ng.ng_GadgetText = (UBYTE *)"Use";
+    ng.ng_GadgetID = G_USE;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+    ng.ng_LeftEdge += bw + 4;
+    ng.ng_Width = x0 + iw - 12 - ng.ng_LeftEdge;
+    ng.ng_GadgetText = (UBYTE *)"Cancel";
+    ng.ng_GadgetID = G_CANCEL;
+    g = CreateGadget(BUTTON_KIND, g, &ng, TAG_DONE);
+
+    ng.ng_LeftEdge = x0;
+    ng.ng_TopEdge += bh + gap;
+    ng.ng_Width = iw - 12;
+    ng.ng_GadgetText = NULL;
+    ng.ng_GadgetID = 0;
+    g = g_status = CreateGadget(TEXT_KIND, g, &ng, GTTX_Text, AWT status, GTTX_Border, TRUE, GTTX_Clipped, TRUE, TAG_DONE);
+
+    if (!g) { FreeGadgets(glist); glist = NULL; }
+    return glist;
+}
+
+static void relayout(void)
+{
+    WORD iw = win->Width - win->BorderLeft - win->BorderRight;
+    WORD ih = win->Height - win->BorderTop - win->BorderBottom;
+    WORD mw, mh;
+    if (iw == win_w && ih == win_h) return;
+    keep_text();
+    RemoveGList(win, glist, -1);
+    FreeGadgets(glist);
+    glist = NULL;
+    g_status = NULL;
+    win_w = iw;
+    win_h = ih;
+    SetAPen(win->RPort, 0);
+    RectFill(win->RPort, win->BorderLeft, win->BorderTop, win->Width - win->BorderRight - 1, win->Height - win->BorderBottom - 1);
+    if (make_gadgets(iw, ih, &mw, &mh)) {
+        AddGList(win, glist, ~0, -1, NULL);
+        RefreshGList(glist, win, NULL, -1);
+        GT_RefreshWindow(win, NULL);
+    }
+    RefreshWindowFrame(win);
+}
+
+void envwin_close(void)
+{
+    if (win) {
+        win_x = win->LeftEdge;
+        win_y = win->TopEdge;
+        CloseWindow(win);
+        win = NULL;
+    }
+    if (glist) { FreeGadgets(glist); glist = NULL; }
+    if (vi) { FreeVisualInfo(vi); vi = NULL; }
+    memset(g_var, 0, sizeof(g_var));
+    g_status = NULL;
+}
+
+BOOL envwin_open(void)
+{
+    WORD iw, ih, mw, mh, fh, top_h;
+    if (win) { WindowToFront(win); ActivateWindow(win); return TRUE; }
+    load_values();
+    status[0] = 0;
+    vi = GetVisualInfo(app.scr, TAG_DONE);
+    if (!vi) return FALSE;
+    fh = app.scr->Font->ta_YSize;
+    top_h = app.scr->WBorTop + fh + 1;
+    make_gadgets(400, 0, &mw, &mh);
+    if (glist) { FreeGadgets(glist); glist = NULL; }
+    iw = win_w > 0 ? win_w : mw + 200;
+    ih = win_h > 0 ? win_h : mh;
+    if (iw > app.scr->Width - 20) iw = app.scr->Width - 20;
+    if (ih > app.scr->Height - top_h - 20) ih = app.scr->Height - top_h - 20;
+    if (!make_gadgets(iw, ih, &mw, &mh)) { FreeVisualInfo(vi); vi = NULL; return FALSE; }
+    win_w = iw;
+    win_h = ih;
+    if (win_x < 0) { win_x = app.win->LeftEdge + 20; win_y = app.win->TopEdge + 20; }
+    win = OpenWindowTags(NULL,
+        WA_Left, win_x,
+        WA_Top, win_y,
+        WA_InnerWidth, iw,
+        WA_InnerHeight, ih,
+        WA_Title, AWT "AmiWave Environment Variables",
+        WA_PubScreen, AWT app.scr,
+        WA_Gadgets, AWT glist,
+        WA_DragBar, TRUE,
+        WA_DepthGadget, TRUE,
+        WA_CloseGadget, TRUE,
+        WA_SizeGadget, TRUE,
+        WA_SizeBBottom, TRUE,
+        WA_MinWidth, mw + app.scr->WBorLeft + app.scr->WBorRight + 18,
+        WA_MinHeight, mh + top_h + app.scr->WBorBottom + 10,
+        WA_MaxWidth, -1,
+        WA_MaxHeight, -1,
+        WA_Activate, TRUE,
+        WA_SimpleRefresh, TRUE,
+        WA_AutoAdjust, TRUE,
+        WA_IDCMP, BUTTONIDCMP | STRINGIDCMP | CYCLEIDCMP | TEXTIDCMP | IDCMP_CLOSEWINDOW |
+                  IDCMP_REFRESHWINDOW | IDCMP_VANILLAKEY | IDCMP_NEWSIZE,
+        TAG_DONE);
+    if (!win) { FreeGadgets(glist); glist = NULL; FreeVisualInfo(vi); vi = NULL; return FALSE; }
+    if (win->Width - win->BorderLeft - win->BorderRight != iw ||
+        win->Height - win->BorderTop - win->BorderBottom != ih) {
+        win_w = win_h = -1;
+        relayout();
+    }
+    GT_RefreshWindow(win, NULL);
+    return TRUE;
+}
+
+void envwin_handle(void)
+{
+    struct IntuiMessage *im;
+    BOOL close = FALSE;
+    if (!win) return;
+    while (win && (im = GT_GetIMsg(win->UserPort)) != NULL) {
+        ULONG cls = im->Class;
+        UWORD code = im->Code;
+        struct Gadget *gad = (struct Gadget *)im->IAddress;
+        GT_ReplyIMsg(im);
+        switch (cls) {
+        case IDCMP_CLOSEWINDOW: close = TRUE; break;
+        case IDCMP_REFRESHWINDOW:
+            GT_BeginRefresh(win);
+            GT_EndRefresh(win, TRUE);
+            break;
+        case IDCMP_NEWSIZE: relayout(); break;
+        case IDCMP_VANILLAKEY:
+            if (code == 27) close = TRUE;
+            break;
+        case IDCMP_GADGETUP:
+            if (gad->GadgetID >= G_VAR0 && gad->GadgetID < G_VAR0 + NVARS) {
+                int i = gad->GadgetID - G_VAR0;
+                if (vars[i].choices) sel[i] = code;
+            } else if (gad->GadgetID == G_SAVE) close = apply(TRUE);
+            else if (gad->GadgetID == G_USE) close = apply(FALSE);
+            else if (gad->GadgetID == G_CANCEL) close = TRUE;
+            break;
+        }
+    }
+    if (close) envwin_close();
+}

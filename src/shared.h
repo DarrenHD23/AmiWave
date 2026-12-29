@@ -97,7 +97,7 @@ struct PlayerShared {
     ULONG elapsed_ms;           /* the same in ms, as of the last report  */
     ULONG duration;             /* seconds, 0 if unknown (streams)        */
     int   seekable;
-    char  decoder[24];          /* "68k", "PPC" or "MHI <driver>"          */
+    char  decoder[32];          /* "68k", "PPC", "MHI <driver>", "68k+DSP ..." */
     char  mhi_note[64];         /* why the MHI driver isn't playing, or "" */
     char  mhi_times[100];
     UBYTE dec_pct, synth_pct;        /* 68k decoder: share of the time in decoding / synthesis */
