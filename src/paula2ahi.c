@@ -350,7 +350,7 @@ static void mixer_entry(void)
            end with a quarter of a second of silence. Some AHI drivers (the Z3660's)
            leave the card playing its last buffer round and round once AHI
            has nothing more - that should be silence, not the music */
-        if (!moved && !fill && !quiet && ahi_open && !busy[cur] && !busy[cur ^ 1] && stale >= 3) {
+        if (!moved && !fill && !quiet && ahi_open && !busy[cur] && !busy[cur ^ 1] && stale >= 40) {   /* 1.6 s of nothing: it has really stopped */
             int nfr = (int)((rate ? rate : 44100) / 4);
             if (nfr > BLOCK_FRAMES) nfr = BLOCK_FRAMES;
             memset(buf[cur], 0, (size_t)nfr * 4);
