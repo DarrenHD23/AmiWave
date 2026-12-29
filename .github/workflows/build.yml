@@ -215,10 +215,94 @@ jobs:
             AmiWave-${{ matrix.target }}.*
             AmiWave-${{ matrix.target }}-tests.lha
 
+  # AmiWave for Windows and macOS (SDL2 + libcurl, desktop/)
+  desktop-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: >-
+            mingw-w64-x86_64-gcc mingw-w64-x86_64-SDL2 mingw-w64-x86_64-curl
+            mingw-w64-x86_64-binutils make zip
+      - name: Build
+        run: |
+          cd desktop
+          make -j4
+          strip AmiWave.exe
+      - name: Package
+        run: |
+          cd desktop
+          mkdir -p pkg/AmiWave/skins
+          cp AmiWave.exe pkg/AmiWave/
+          cp ../skins/*.wsz pkg/AmiWave/skins/
+          # the DLLs it needs, and theirs
+          for i in 1 2 3; do
+            for f in pkg/AmiWave/*.exe pkg/AmiWave/*.dll; do
+              [ -f "$f" ] || continue
+              ldd "$f" | awk '{print $3}' | grep -i '/mingw64/' | while read d; do cp -n "$d" pkg/AmiWave/ ; done
+            done
+          done
+          cp /mingw64/etc/ssl/certs/ca-bundle.crt pkg/AmiWave/ 2>/dev/null || true
+          cp README-desktop.txt pkg/AmiWave/README.txt
+          ls -la pkg/AmiWave
+          (cd pkg && zip -9r ../../AmiWave-windows.zip AmiWave)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AmiWave-windows
+          path: AmiWave-windows.zip
+
+  desktop-mac:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: SDL2 framework (universal)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(gh release list -R libsdl-org/SDL --limit 60 --json tagName --jq '.[].tagName' | grep -E '^release-2\.[0-9]+\.[0-9]+$' | head -1)
+          echo "SDL $tag"
+          gh release download "$tag" -R libsdl-org/SDL -p 'SDL2-*.dmg' -O SDL2.dmg
+          hdiutil attach SDL2.dmg -mountpoint /tmp/sdl -nobrowse
+          mkdir -p desktop/frameworks
+          cp -R /tmp/sdl/SDL2.framework desktop/frameworks/
+          hdiutil detach /tmp/sdl
+          lipo -info desktop/frameworks/SDL2.framework/SDL2
+      - name: Build
+        run: |
+          cd desktop
+          make -j4 MAC=1 ARCH="-arch x86_64 -arch arm64 -mmacosx-version-min=10.13"
+          lipo -info amiwave
+      - name: App bundle
+        run: |
+          cd desktop
+          A=pkg/AmiWave.app/Contents
+          mkdir -p $A/MacOS $A/Resources/skins $A/Frameworks
+          cp amiwave $A/MacOS/
+          cp Info.plist $A/
+          cp icon/amiwave.icns $A/Resources/
+          cp ../skins/*.wsz $A/Resources/skins/
+          cp -R frameworks/SDL2.framework $A/Frameworks/
+          codesign --force --deep -s - pkg/AmiWave.app
+          cp README-desktop.txt pkg/README.txt
+          ditto -c -k --keepParent pkg/AmiWave.app ../AmiWave-mac.zip
+          ln -s /Applications pkg/Applications
+          hdiutil create -volname AmiWave -srcfolder pkg -ov -format UDZO ../AmiWave-mac.dmg
+          ls -la ../AmiWave-mac.*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AmiWave-mac
+          path: AmiWave-mac.*
+
   # Keeps one rolling pre-release, "latest-build", with the newest files from
   # main, so there is always a direct download link.
   publish:
-    needs: [build, ports]
+    needs: [build, ports, desktop-windows, desktop-mac]
     if: always() && needs.build.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
@@ -233,7 +317,7 @@ jobs:
           ls -la
           gh release delete latest-build --cleanup-tag -y -R "$GITHUB_REPOSITORY" || true
           sleep 3
-          gh release create latest-build AmiWave-*.lha AmiWave-*.zip AmiWave-*.readme -R "$GITHUB_REPOSITORY" \
+          gh release create latest-build AmiWave-*.lha AmiWave-*.zip AmiWave-*.dmg AmiWave-*.readme -R "$GITHUB_REPOSITORY" \
             --prerelease --target "$GITHUB_SHA" --title "AmiWave latest build" \
             --notes "Automatic build of ${GITHUB_SHA::7}.
 
@@ -244,12 +328,14 @@ jobs:
           - AmiWave-os4: AmigaOS 4
           - AmiWave-morphos: MorphOS
           - AmiWave-aros: AROS x86-64
+          - AmiWave-windows.zip: Windows 10/11 (64-bit), unzip and run AmiWave.exe
+          - AmiWave-mac.dmg / .zip: macOS 10.13 or later, Intel and Apple silicon
 
-          Needs AHI; radio needs a TCP/IP stack."
+          The Amiga versions need AHI; radio needs a TCP/IP stack."
 
   # Tagged releases get every archive too.
   release:
-    needs: [build, ports]
+    needs: [build, ports, desktop-windows, desktop-mac]
     if: always() && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -263,4 +349,5 @@ jobs:
           files: |
             AmiWave-*.lha
             AmiWave-*.zip
+            AmiWave-*.dmg
             AmiWave-*.readme
