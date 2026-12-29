@@ -30,6 +30,7 @@
 #include <proto/layers.h>
 #include <graphics/regions.h>
 #include <string.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include "meter.h"
 
@@ -94,6 +95,11 @@ static void mpeg_meter_start(void)
     if (FindTask((STRPTR)"DSPmeter")) return;          /* someone has one already */
     mpeg_count = AllocMem(8, MEMF_CHIP | MEMF_PUBLIC | MEMF_CLEAR);
     if (!mpeg_count) return;
+    {   /* the idle rate measured before */
+        char v[16];
+        if (GetVar((STRPTR)"AmiWave/DSPMeterIdle", (STRPTR)v, sizeof(v), GVF_GLOBAL_ONLY) > 0)
+            mpeg_max = (ULONG)atol(v);
+    }
     meter_quit = 0;
     Forbid();
     p = CreateNewProcTags(NP_Entry, (ULONG)meter_task_entry, NP_Name, (ULONG)"DSPmeter",
@@ -124,7 +130,17 @@ static int mpeg_pct(ULONG dt)
     rate = (ULONG)((unsigned long long)(c - mpeg_last) * 1000 / dt);
     mpeg_last = c;
     if (!mpeg_seen) return -1;
-    if (rate > mpeg_max) mpeg_max = rate;
+    if (rate > mpeg_max) {
+        /* the fastest idle count is only seen with the DSP doing nothing
+           (a pause): kept in ENV: and ENVARC: so it holds next time too */
+        char v[16];
+        int save = rate > mpeg_max + mpeg_max / 20;
+        mpeg_max = rate;
+        if (save && dt >= 800) {
+            sprintf(v, "%lu", (unsigned long)mpeg_max);
+            SetVar((STRPTR)"AmiWave/DSPMeterIdle", (STRPTR)v, strlen(v), GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
+        }
+    }
     if (!mpeg_max) return -1;
     return 100 - (int)((unsigned long long)rate * 100 / mpeg_max);
 }
