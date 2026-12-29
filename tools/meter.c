@@ -23,6 +23,8 @@
 #include <proto/dos.h>
 #include <proto/intuition.h>
 #include <proto/graphics.h>
+#include <proto/layers.h>
+#include <graphics/regions.h>
 #include <string.h>
 #include <stdio.h>
 #include "meter.h"
@@ -149,18 +151,17 @@ static ULONG c32(int v) { return (ULONG)v * 0x01010101UL; }
 
 static void get_pens(struct Screen *scr)
 {
-    static const UBYTE key[5][3] = {
-        { 0x20, 0x40, 0xff }, { 0x00, 0xc0, 0xff }, { 0x30, 0xe0, 0x60 },
-        { 0xff, 0xd0, 0x20 }, { 0xff, 0x30, 0x20 } };
+    static const UBYTE key[4][3] = {           /* green, yellow, orange, red */
+        { 0x30, 0xd0, 0x40 }, { 0xff, 0xe0, 0x20 }, { 0xff, 0x90, 0x10 }, { 0xff, 0x28, 0x20 } };
     int i;
     cmap = scr->ViewPort.ColorMap;
     if (GfxBase->LibNode.lib_Version < 39 || !cmap) return;
     have_ramp = 1;
     for (i = 0; i < NRAMP; i++) {
-        int seg = i * 4 / (NRAMP - 1), f;
+        int seg = i * 3 / (NRAMP - 1), f;
         int r, g, b;
-        if (seg > 3) seg = 3;
-        f = i * 4 * 256 / (NRAMP - 1) - seg * 256;
+        if (seg > 2) seg = 2;
+        f = i * 3 * 256 / (NRAMP - 1) - seg * 256;
         r = key[seg][0] + (key[seg + 1][0] - key[seg][0]) * f / 256;
         g = key[seg][1] + (key[seg + 1][1] - key[seg][1]) * f / 256;
         b = key[seg][2] + (key[seg + 1][2] - key[seg][2]) * f / 256;
@@ -239,18 +240,17 @@ static void check_rtg(struct Screen *scr)
         cgx_attr(scr->RastPort.BitMap, CYBRMATTR_DEPTH) >= 15) rtg = 1;
 }
 
-/* 0xAARRGGBB on the ramp, t = 0..4096: blue, cyan, green, yellow, red */
+/* 0xAARRGGBB on the ramp, t = 0..4096: green, yellow, orange, red */
 static ULONG ramp_rgb(int t)
 {
-    static const UBYTE key[5][3] = {
-        { 0x20, 0x40, 0xff }, { 0x00, 0xc0, 0xff }, { 0x30, 0xe0, 0x60 },
-        { 0xff, 0xd0, 0x20 }, { 0xff, 0x30, 0x20 } };
-    int seg = t >> 10, f;
-    if (seg > 3) seg = 3;
-    f = t - (seg << 10);
-    return (ULONG)(key[seg][0] + (key[seg + 1][0] - key[seg][0]) * f / 1024) << 16 |
-           (ULONG)(key[seg][1] + (key[seg + 1][1] - key[seg][1]) * f / 1024) << 8 |
-           (ULONG)(key[seg][2] + (key[seg + 1][2] - key[seg][2]) * f / 1024);
+    static const UBYTE key[4][3] = {           /* green, yellow, orange, red */
+        { 0x30, 0xd0, 0x40 }, { 0xff, 0xe0, 0x20 }, { 0xff, 0x90, 0x10 }, { 0xff, 0x28, 0x20 } };
+    int u = t * 3, seg = u >> 12, f;
+    if (seg > 2) seg = 2;
+    f = u - (seg << 12);
+    return (ULONG)(key[seg][0] + (key[seg + 1][0] - key[seg][0]) * f / 4096) << 16 |
+           (ULONG)(key[seg][1] + (key[seg + 1][1] - key[seg][1]) * f / 4096) << 8 |
+           (ULONG)(key[seg][2] + (key[seg + 1][2] - key[seg][2]) * f / 4096);
 }
 
 static ULONG lighter(ULONG c)
@@ -288,6 +288,30 @@ static BOOL graph_rtg(struct RastPort *rp, int x0, int y0, int w, int h)
     return TRUE;
 }
 
+static int full_redraw = 1;
+
+/* everything is drawn through a clip region of the window's inside, so
+   nothing can reach the borders whatever the size */
+static struct Region *clip;
+static WORD clip_w, clip_h;
+
+static void set_clip(struct Window *w)
+{
+    struct Rectangle rc;
+    struct Region *old;
+    if (clip && clip_w == w->Width && clip_h == w->Height) return;
+    old = InstallClipRegion(w->WLayer, NULL);
+    if (old) DisposeRegion(old);
+    clip = NewRegion();
+    if (!clip) return;
+    rc.MinX = w->BorderLeft; rc.MinY = w->BorderTop;
+    rc.MaxX = w->Width - w->BorderRight - 1; rc.MaxY = w->Height - w->BorderBottom - 1;
+    OrRectRegion(clip, &rc);
+    InstallClipRegion(w->WLayer, clip);
+    clip_w = w->Width;
+    clip_h = w->Height;
+}
+
 static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
 {
     struct RastPort *rp = w->RPort;
@@ -298,35 +322,63 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
     char num[8];
 
     if (x1 <= x0 + 8 || y1 <= y0 + 8) return;
+    /* nothing is cleared before it is drawn again (that blinked): the
+       text rows are filled behind their words, the graph is drawn over */
     SetAPen(rp, pens[BACKGROUNDPEN]);
-    RectFill(rp, x0, y0, x1, y1);
-    SetDrMd(rp, JAM1);
-
-    /* the top line: who, at the left; the figure in the middle */
-    if (pct < 0) strcpy(num, "?"); else sprintf(num, "%d%%", pct);
-    SetAPen(rp, pens[TEXTPEN]);
-    if (label[0]) {
-        Move(rp, x0, ty0 + rp->TxBaseline);
-        Text(rp, (STRPTR)label, strlen(label));
+    if (full_redraw) {                  /* a new size: all of the inside, once */
+        RectFill(rp, w->BorderLeft, w->BorderTop, w->Width - w->BorderRight - 1, w->Height - w->BorderBottom - 1);
+        full_redraw = 0;
     }
-    Move(rp, x0 + (x1 - x0 - TextLength(rp, (STRPTR)num, strlen(num))) / 2, ty0 + rp->TxBaseline);
-    Text(rp, (STRPTR)num, strlen(num));
+    /* the top line: who, at the left; the figure in the middle. Words are
+       drawn with their background (JAM2) and only the gaps filled */
+    if (pct < 0) strcpy(num, "?"); else sprintf(num, "%d%%", pct);
+    {
+        int nx = x0 + (x1 - x0 - TextLength(rp, (STRPTR)num, strlen(num))) / 2, lx = x0;
+        int ne = nx + TextLength(rp, (STRPTR)num, strlen(num));
+        SetDrMd(rp, JAM2);
+        SetAPen(rp, pens[TEXTPEN]);
+        SetBPen(rp, pens[BACKGROUNDPEN]);
+        if (label[0]) {
+            int len = strlen(label);
+            while (len > 0 && x0 + TextLength(rp, (STRPTR)label, len) > nx - 4) len--;
+            Move(rp, x0, ty0 + rp->TxBaseline);
+            Text(rp, (STRPTR)label, len);
+            lx = rp->cp_x;
+        }
+        Move(rp, nx, ty0 + rp->TxBaseline);
+        Text(rp, (STRPTR)num, strlen(num));
+        SetAPen(rp, pens[BACKGROUNDPEN]);
+        if (nx > lx) RectFill(rp, lx, ty0, nx - 1, ty0 + rp->TxHeight - 1);
+        if (x1 >= ne) RectFill(rp, ne, ty0, x1, ty0 + rp->TxHeight - 1);
+        RectFill(rp, x0, ty0 + rp->TxHeight, x1, gy0 - 1);
+        SetDrMd(rp, JAM1);
+    }
 
     /* the last minutes: one column a second, blue when low to red at the top */
     if (gy1 > gy0 + 6) {
         int gh = gy1 - gy0 - 1, n = x1 - x0 - 1, q;
         bevel(rp, pens, x0, gy0, x1, gy1, 1);
         if (!rtg || !graph_rtg(rp, x0 + 1, gy0 + 1, x1 - x0 - 1, gy1 - gy0 - 1)) {
+            if (n > HIST) n = HIST;
+            /* above each column, the ground (and the 25/50/75 % lines) */
             SetAPen(rp, bg);
-            RectFill(rp, x0 + 1, gy0 + 1, x1 - 1, gy1 - 1);
-            if (grid >= 0 && have_ramp) {       /* 25, 50 and 75 % */
+            for (i = 0; i < x1 - x0 - 1; i++) {
+                int x = x0 + 1 + i, c = i - (x1 - x0 - 1 - n), top = 0;
+                if (c >= 0) top = (gh - 1) * hist[(hpos - n + c + HIST * 4) % HIST] / 100 + (hist[(hpos - n + c + HIST * 4) % HIST] ? 1 : 0);
+                if (gy1 - 1 - top >= gy0 + 1) { Move(rp, x, gy0 + 1); Draw(rp, x, gy1 - 1 - top); }
+            }
+            if (grid >= 0 && have_ramp) {
                 SetAPen(rp, grid);
                 for (q = 1; q < 4; q++) {
                     int y = gy1 - 1 - (gh - 1) * q / 4;
-                    Move(rp, x0 + 1, y); Draw(rp, x1 - 1, y);
+                    for (i = 0; i < x1 - x0 - 1; i++) {
+                        int c = i - (x1 - x0 - 1 - n), top = 0;
+                        if (c >= 0) top = (gh - 1) * hist[(hpos - n + c + HIST * 4) % HIST] / 100;
+                        if (gy1 - 1 - y > top || (c >= 0 && !hist[(hpos - n + c + HIST * 4) % HIST]) || c < 0)
+                            WritePixel(rp, x0 + 1 + i, y);
+                    }
                 }
             }
-            if (n > HIST) n = HIST;
             /* band by band, so each pen is set once */
             for (q = 0; q < NRAMP; q++) {
                 int lo = (gh - 1) * q / NRAMP, hi = (gh - 1) * (q + 1) / NRAMP;
@@ -342,13 +394,20 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
         }
     }
 
-    /* the words */
-    SetAPen(rp, pens[TEXTPEN]);
-    Move(rp, x0, y1 - rp->TxHeight + rp->TxBaseline + 1);
+    /* the words, at the bottom (with their background, the rest filled) */
     {
-        int len = strlen(text);
+        int len = strlen(text), ty = y1 - rp->TxHeight + 1;
         while (len > 0 && TextLength(rp, (STRPTR)text, len) > x1 - x0) len--;
+        SetAPen(rp, pens[BACKGROUNDPEN]);
+        if (ty - 1 > gy1) RectFill(rp, x0, gy1 + 1, x1, ty - 1);
+        SetDrMd(rp, JAM2);
+        SetAPen(rp, pens[TEXTPEN]);
+        SetBPen(rp, pens[BACKGROUNDPEN]);
+        Move(rp, x0, ty + rp->TxBaseline);
         Text(rp, (STRPTR)text, len);
+        SetDrMd(rp, JAM1);
+        SetAPen(rp, pens[BACKGROUNDPEN]);
+        if (rp->cp_x <= x1) RectFill(rp, rp->cp_x, ty, x1, ty + rp->TxHeight - 1);
     }
 }
 
@@ -389,14 +448,16 @@ int main(void)
         return 20;
     }
     SetFont(w->RPort, dri->dri_Font);
+    /* small enough to tuck away, but always room for the two lines and a graph */
+    WindowLimits(w, 120, w->BorderTop + w->BorderBottom + w->RPort->TxHeight * 2 + 30, -1, -1);
 
     while (!quit) {
         struct IntuiMessage *im;
         int redraw = 0, pct = -2;
         while ((im = (struct IntuiMessage *)GetMsg(w->UserPort)) != NULL) {
             if (im->Class == IDCMP_CLOSEWINDOW) quit = 1;
-            if (im->Class == IDCMP_NEWSIZE) redraw = 1;
-            if (im->Class == IDCMP_REFRESHWINDOW) { BeginRefresh(w); EndRefresh(w, TRUE); redraw = 1; }
+            if (im->Class == IDCMP_NEWSIZE) { redraw = 1; full_redraw = 1; }
+            if (im->Class == IDCMP_REFRESHWINDOW) { BeginRefresh(w); EndRefresh(w, TRUE); redraw = 1; full_redraw = 1; }
             ReplyMsg((struct Message *)im);
         }
         if (SetSignal(0, 0) & SIGBREAKF_CTRL_C) quit = 1;
@@ -408,9 +469,15 @@ int main(void)
             hpos = (hpos + 1) % HIST;
             redraw = 1;
         }
-        if (redraw) draw(w, dri->dri_Pens, last_pct, text);
+        if (redraw) {
+            BOOL fresh = full_redraw;
+            set_clip(w);
+            draw(w, dri->dri_Pens, last_pct, text);
+            if (fresh) RefreshWindowFrame(w);
+        }
         Delay(12);
     }
+    if (clip) { InstallClipRegion(w->WLayer, NULL); DisposeRegion(clip); }
     CloseWindow(w);
     free_pens();
     if (pix) FreeVec(pix);
