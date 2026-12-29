@@ -122,4 +122,10 @@ void player_quit(struct PlayerShared *ps);
 /* small string helper used everywhere */
 void aw_strlcpy(char *dst, const char *src, LONG size);
 
+/* where the player process is, when it is in something that can wait
+   (NULL: decoding); and a count it moves on every round of its loops. The
+   GUI shows the place when the count stands still while playing. */
+extern volatile const char *aw_player_where;
+extern volatile ULONG aw_player_beat;
+
 #endif

@@ -103,7 +103,9 @@ static BYTE dev_cmd(UWORD cmd, APTR data)
 {
     req->io_Command = cmd; req->io_Flags = IOF_QUICK; req->io_Data = data;
     req->io_Offset = 0; req->io_Length = 0;
+    aw_player_where = "dsp3210.device: a command";
     DoIO((struct IORequest *)req);
+    aw_player_where = NULL;
     return req->io_Error;
 }
 

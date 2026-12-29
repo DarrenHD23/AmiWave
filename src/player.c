@@ -105,6 +105,7 @@ struct Player {
     ULONG                played_rate;
     BOOL                 ahi_open;
     BOOL                 ahi_susp;      /* device closed for a pause, buffers kept */
+    BOOL                 ahi_dead;      /* AHI stopped giving buffers back */
     APTR                 bufmem[NBUF_MAX];  /* unaligned blocks behind buf[] */
     struct PPCDecoder   *ppc;
     BOOL                 ppc_tried;
@@ -200,6 +201,9 @@ static int take_cmd(struct Player *pl)
     return c;
 }
 
+volatile const char *aw_player_where;
+volatile ULONG aw_player_beat;
+
 /* ---- AHI ----------------------------------------------------------- */
 
 static BOOL ahi_open(struct Player *pl)
@@ -231,6 +235,7 @@ static BOOL ahi_open(struct Player *pl)
     if (pl->nb < 2) pl->nb = NBUF_FILE;
     if (!pl->afr) pl->afr = FRAMES_FILE;
     pl->ahi_open = TRUE;
+    pl->ahi_dead = FALSE;
     return TRUE;
 }
 
@@ -306,9 +311,48 @@ static void publish_vis(struct Player *pl, int idx)
     ps->vis_seq++;
 }
 
+/* AHI stopped giving a buffer back: let go of it as it is (its requests
+   and buffers are left behind, as the driver may still have them) and open
+   it afresh for the next track */
+static void ahi_lost(struct Player *pl)
+{
+    int i;
+    for (i = 0; i < NBUF_MAX; i++) {
+        pl->req[i] = NULL;
+        pl->bufmem[i] = NULL;       /* (buf[] stays: written to harmlessly until the loop stops) */
+        pl->pending[i] = 0;
+    }
+    pl->port = NULL;
+    pl->ahi_open = FALSE;
+    pl->ahi_susp = FALSE;
+    pl->ahi_dead = TRUE;
+    pl->fill = 0;
+    pl->play_len = 0;
+}
+
 static void ahi_wait(struct Player *pl, int idx)
 {
     if (pl->pending[idx]) {
+        /* not for ever: as long as what is queued takes to play, and 3 s more */
+        if (!CheckIO((struct IORequest *)pl->req[idx])) {
+            ULONG frames = 0, rate = pl->played_rate ? pl->played_rate : 44100, ticks, n = 0;
+            int k;
+            for (k = 0; k < NBUF_MAX; k++) if (pl->pending[k]) frames += pl->frames_in[k];
+            ticks = frames / (rate / 50 ? rate / 50 : 1) + 150;
+            aw_player_where = "AHI: waiting for a buffer to play";
+            while (!CheckIO((struct IORequest *)pl->req[idx]) && n++ < ticks) Delay(1);
+            if (!CheckIO((struct IORequest *)pl->req[idx])) {
+                aw_player_where = "AHI: stopped answering";
+                AbortIO((struct IORequest *)pl->req[idx]);
+                for (n = 0; n < 50 && !CheckIO((struct IORequest *)pl->req[idx]); n++) Delay(1);
+                if (!CheckIO((struct IORequest *)pl->req[idx])) {
+                    ahi_lost(pl);
+                    aw_player_where = NULL;
+                    return;
+                }
+            }
+            aw_player_where = NULL;
+        }
         WaitIO((struct IORequest *)pl->req[idx]);
         pl->pending[idx] = 0;
         pl->played += pl->frames_in[idx];
@@ -336,6 +380,7 @@ static void ahi_send(struct Player *pl)
 {
     int c = pl->cur, o = (c + pl->nb - 1) % pl->nb, k;   /* o: the one queued before */
     struct AWAHIRequest *r = pl->req[c];
+    if (pl->ahi_dead || !r) { pl->fill = 0; return; }      /* AHI stopped answering */
     if (pl->fill == 0) return;
 
 #if !defined(AW_NO_DSP) && defined(__mc68000__)
@@ -375,6 +420,7 @@ static void ahi_send(struct Player *pl)
     if (pl->src.is_net) pl->ps->net_kb = src_buffered(&pl->src) / 1024;
     /* the next one to fill is the oldest in the queue: wait until it has played */
     ahi_wait(pl, pl->cur);
+    if (pl->ahi_dead) return;
 #if !defined(AW_NO_DSP) && defined(__mc68000__)
     /* the next one to fill: out of the caches before the DSP writes to it */
     if (pl->dsp_direct) CacheClearE(pl->buf[pl->cur], AUDIO_BYTES, CACRF_ClearD);
@@ -414,7 +460,10 @@ static void ahi_stop(struct Player *pl)
     /* newest first, so none starts as an older one is taken away */
     for (i = NBUF_MAX - 1; i >= 0; i--) {
         if (pl->pending[i]) {
+            int n;
             AbortIO((struct IORequest *)pl->req[i]);
+            for (n = 0; n < 50 && !CheckIO((struct IORequest *)pl->req[i]); n++) Delay(1);
+            if (!CheckIO((struct IORequest *)pl->req[i])) { ahi_lost(pl); return; }   /* AHI stuck */
             WaitIO((struct IORequest *)pl->req[i]);
             pl->pending[i] = 0;
         }
@@ -722,6 +771,7 @@ begin:
         ULONG had = z.r.bytes_produced + z.r.bytes_consumed;
         int moved = 0;
 
+        aw_player_beat++;
         if (SetSignal(0, 0) & CMD_SIGS) {
             c = take_cmd(pl);
             if (c == PC_PAUSE && pl->src.is_net) c = PC_STOP;
@@ -1219,6 +1269,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             (void)boost;
         }
 
+        aw_player_beat++;
         /* commands first */
         if (SetSignal(0, 0) & CMD_SIGS) {
             c = take_cmd(pl);
@@ -1739,6 +1790,7 @@ static int run_ppc(struct Player *pl, int *finished, int *failed)
     }
 
     for (;;) {
+        aw_player_beat++;
         if (SetSignal(0, 0) & CMD_SIGS) {
             c = take_cmd(pl);
             if (c == PC_PAUSE && pl->src.is_net) c = PC_STOP;
@@ -2065,6 +2117,7 @@ static int run_mpega(struct Player *pl, int *finished, int *failed)
     pcm[0] = pcm0; pcm[1] = pcm1;
 
     for (;;) {
+        aw_player_beat++;
         if (SetSignal(0, 0) & CMD_SIGS) {
             c = take_cmd(pl);
             if (c == PC_PAUSE && pl->src.is_net) c = PC_STOP;
@@ -2488,7 +2541,9 @@ static int play(struct Player *pl)
                 remain = d->stream.bufend - d->stream.next_frame;
                 memmove(d->inbuf, d->stream.next_frame, remain);
             }
+            aw_player_where = pl->src.is_net ? "reading the stream" : "reading the file";
             n = src_read(&pl->src, d->inbuf + remain, INBUF_SIZE - remain, CMD_SIGS);
+            aw_player_where = NULL;
             update_info(pl);
             if (n == SRC_INTR) continue;            /* command check above */
             if (n == SRC_ERR) {
@@ -2507,6 +2562,11 @@ static int play(struct Player *pl)
         }
 
         t_a = pl_eclock();
+        aw_player_beat++;
+        if (pl->ahi_dead) {
+            set_state(pl, PS_ERROR, "The sound output (AHI) stopped answering");
+            goto done_err;
+        }
         if (df && aw_l3_xr_out && xr_gaps >= 4) dsp_xr_stop(pl, df);
         if (df && (pl->dsp_stalled || dspmp3_dead())) dsp_giveup(pl, &df, d);
         if (!df) fp = &d->frame;
