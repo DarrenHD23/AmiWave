@@ -29,6 +29,7 @@
 #include "dspvis.h"
 #include "dspmp3.h"
 #include "mp3spec.h"
+#include "paula2ahi.h"
 
 /* ---- minimal ahi.device definitions (from AHI's devices/ahi.h) ---- */
 #define AHI_DEVNAME      "ahi.device"
@@ -1058,8 +1059,11 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     int fresh = 1;                      /* a new decoder (mhimdev: the DSP isn't started) */
     int dsp_check = 0, dsp_retries = 0; /* mhimdev: watch a fresh start for a DSP that didn't wake */
     ULONG last_ret = 0, ret_t = 0;      /* mhimdev: when a buffer last came back (1/50 s) */
+    ULONG last_w = 0, w_t = 0;          /* ... and when its play task last wrote sound (audio.device) */
+    int w_seen = 0;
     int stalls = 0;                     /* mhimdev: restarts after it stopped mid-track */
     ULONG stall_t = 250;                /* ticks with no buffer back that count as stopped */
+    int stuck;
     ULONG base_ms = 0;
     BYTE sig;
     APTR h = NULL;
@@ -1141,7 +1145,12 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         for (k = 0; nm[k]; k++) if (nm[k] >= 'A' && nm[k] <= 'Z') nm[k] += 32;
         f = nm;
         if (strncmp(f, "mhi", 3) == 0 && f[3]) f += 3;     /* mhiz3660 -> z3660 */
-        if (strstr(nm, "mdev") || strstr(nm, "dsp")) { aw_strlcpy(ps->decoder, "DSP decoding", sizeof(ps->decoder)); mdev = 1; }
+        if (strstr(nm, "mdev") || strstr(nm, "dsp")) {
+            aw_strlcpy(ps->decoder, "DSP decoding", sizeof(ps->decoder));
+            mdev = 1;
+            p2a_watch(1);               /* to see its sound stop, not only its buffers */
+            last_w = p2a_dsp_writes();
+        }
         else {
             aw_strlcpy(ps->decoder, "MHI ", sizeof(ps->decoder));
             aw_strlcpy(ps->decoder + 4, f, sizeof(ps->decoder) - 4);
@@ -1223,6 +1232,9 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                     c = take_cmd(pl);
                 } while (c == PC_NONE);
                 play_t0 += ticks50() - pause_t0;      /* the pause doesn't count */
+                ret_t += ticks50() - pause_t0;
+                w_t = ticks50();
+                w_seen = 0;
                 if (c == PC_RESUME || c == PC_PAUSE) {
                     clock_run = 0;
                     mhi_play(b, h);
@@ -1265,6 +1277,11 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
            none back for 5 s: started again the same way, from where it was
            playing, up to 5 times a track */
         if (mdev && started && returned != last_ret) { last_ret = returned; ret_t = ticks50(); }
+        if (mdev) {
+            ULONG w = p2a_dsp_writes();
+            if (w != last_w) { last_w = w; w_t = ticks50(); w_seen = started; }
+            if (!started) w_seen = 0;           /* (re)starting, a seek: wait for its sound again */
+        }
         /* how long without a buffer back counts as stopped: 2.5 s, or a
            buffer's playing time and a half when buffers are longer than that */
         {
@@ -1274,8 +1291,13 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         }
         /* stopped again after 5 restarts: give up on the DSP for this track
            and decode on the 68k from where it was (the caller goes on) */
-        if (mdev && started && returned && !eof && queued >= 2 && stalls >= 5 &&
-            ticks50() - ret_t > stall_t && ticks50() - play_t0 > stall_t) {
+        /* stopped: no buffer back for stall_t, or (seen through audio.device)
+           no sound written for 2 s: its play task stuck while its MHI side
+           may still take buffers - that is the half second heard over and over */
+        stuck = mdev && started && !eof && ticks50() - play_t0 > stall_t &&
+                ((returned && queued >= 2 && ticks50() - ret_t > stall_t) ||
+                 (w_seen && ticks50() - w_t > 100));
+        if (stuck && stalls >= 5) {
             ULONG at = ps->elapsed_ms;
             if (pl->src.seekable && pl->src.mi.duration_ms &&
                 src_seek(&pl->src, (int)(at * 1000ULL / pl->src.mi.duration_ms)) == 0)
@@ -1284,8 +1306,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             *failed = 2;
             break;
         }
-        if (mdev && started && returned && !eof && queued >= 2 && stalls < 5 &&
-            ticks50() - ret_t > stall_t && ticks50() - play_t0 > stall_t) {
+        if (stuck && stalls < 5) {
             ULONG at = ps->elapsed_ms;
             stalls++;
             dsp_check = 1;
@@ -1295,6 +1316,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             play_t0 = ticks50() - 301;          /* ... and at once */
             base_ms = at;                       /* from where it was playing */
             qbytes = 0;
+            w_seen = 0;
         }
         if (mdev && dsp_check && started && !returned && ticks50() - play_t0 > 300) {
             if (dsp_retries >= 2) dsp_check = 0;
@@ -1643,6 +1665,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     }
 
 out:
+    if (mdev) p2a_watch(0);
     if (!h) {                           /* the decoder couldn't be had again */
         FreeSignal(sig);
         mp3spec_free(spec);

@@ -11,4 +11,10 @@ unsigned long p2a_count(void);
 /* a short line of counts (at least 48 bytes) */
 void p2a_stats(char *s);
 
+/* watching only: counts the sound dsp3210mpeg's play task writes to
+   audio.device (redirected or not), so a stop shows even while its MHI
+   side still takes buffers. On while dsp3210mpeg plays for AmiWave */
+void p2a_watch(int on);
+unsigned long p2a_dsp_writes(void);
+
 #endif

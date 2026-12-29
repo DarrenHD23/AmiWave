@@ -368,7 +368,7 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
     }
     /* the top line: who, at the left; the figure in the middle. Words are
        drawn with their background (JAM2) and only the gaps filled */
-    if (pct < 0) strcpy(num, "?"); else sprintf(num, "%d%%", pct);
+    if (pct < 0) strcpy(num, "busy"); else sprintf(num, "%d%%", pct);    /* busy: another program, no figure to be had */
     fit_scale(x1 - x0 - 1);
     {
         int nx = x0 + (x1 - x0 - TextLength(rp, (STRPTR)num, strlen(num))) / 2, lx = x0;
@@ -524,7 +524,7 @@ int main(void)
                 }
             }
             last_pct = pct;
-            hist[hpos] = pct < 0 ? 100 : (UBYTE)pct;
+            hist[hpos] = pct < 0 ? 0 : (UBYTE)pct;     /* no figure: no column (not a false 100 %) */
             hpos = (hpos + 1) % HIST;
             redraw = 1;
         }

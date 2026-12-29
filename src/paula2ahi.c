@@ -80,6 +80,8 @@ static volatile int mixer_quit, mixer_running, mixer_began;
 static BYTE mixer_sig = -1;
 static volatile unsigned long played;
 static volatile unsigned long n_in, n_sent, n_back, n_lost;    /* for Show timings */
+static volatile unsigned long n_dsp_w;  /* writes from the play task, redirected or not */
+static int watching;
 
 
 static void call_begin(struct IORequest *io, struct Device *dev)
@@ -137,6 +139,7 @@ static void p2a_beginio(struct IORequest *io __asm("a1"), struct Device *dev __a
         int c = chan_of(io);
         UWORD cmd = io->io_Command;
         if (cmd == CMD_WRITE && c >= 0) {
+            n_dsp_w++;
             io->io_Flags &= ~IOF_QUICK;
             io->io_Error = 0;
             io->io_Message.mn_Node.ln_Type = NT_MESSAGE;
@@ -158,6 +161,13 @@ static void p2a_beginio(struct IORequest *io __asm("a1"), struct Device *dev __a
             Permit();
         }
     }
+    call_begin(io, dev);
+}
+
+/* watching only: count the play task's writes and pass everything on */
+static void p2a_watch_beginio(struct IORequest *io __asm("a1"), struct Device *dev __asm("a6"))
+{
+    if (io->io_Command == CMD_WRITE && from_dsp_task()) n_dsp_w++;
     call_begin(io, dev);
 }
 
@@ -434,11 +444,78 @@ static void err_set(char *err, int len, const char *s)
     if (err && len > 0) { strncpy(err, s, len - 1); err[len - 1] = 0; }
 }
 
+static int install(char *err, int errlen);
+static void uninstall(void);
+
 int p2a_enable(int on, char *err, int errlen)
 {
-    int c;
     if (on == diverting) return 1;
     if (on) {
+        if (!install(err, errlen)) return 0;
+        mixer_quit = 0;
+        mixer_began = 0;
+        if (!CreateNewProcTags(NP_Entry, AWT mixer_entry, NP_Name, AWT "AmiWave Paula to AHI",
+                               NP_Priority, 21, NP_StackSize, 8192, TAG_DONE)) {
+            err_set(err, errlen, "no memory");
+            return 0;
+        }
+        while (!mixer_began) Delay(1);
+        if (!mixer || !mixer_running) { err_set(err, errlen, "no memory"); return 0; }
+        Forbid();
+        active_mask = 0;
+        set_stub(stub_begin, (APTR)p2a_beginio);
+        set_stub(stub_abort, (APTR)p2a_abortio);
+        diverting = 1;
+        Permit();
+        played = 0;
+        return 1;
+    }
+
+    /* off: the stubs pass everything on again (or only count, while
+       watching), waiting writes go back (the device takes them as aborted),
+       the mixer ends. The vectors stay on the stubs for good (something may
+       have patched on top of them since), so audio.device can be closed
+       safely. */
+    Forbid();
+    diverting = 0;
+    set_stub(stub_begin, watching ? (APTR)p2a_watch_beginio : orig_begin);
+    set_stub(stub_abort, orig_abort);
+    abort_chans(15);
+    active_mask = 0;
+    mixer_quit = 1;
+    if (mixer) Signal(mixer, SIGBREAKF_CTRL_C);
+    Permit();
+    while (mixer_running) Delay(1);
+    if (!watching) uninstall();
+    return 1;
+}
+
+void p2a_watch(int on)
+{
+    if (on == watching) return;
+    if (on) {
+        if (!install(NULL, 0)) return;
+        watching = 1;
+        Forbid();
+        if (!diverting) set_stub(stub_begin, (APTR)p2a_watch_beginio);
+        Permit();
+        return;
+    }
+    watching = 0;
+    Forbid();
+    if (!diverting) set_stub(stub_begin, orig_begin);
+    Permit();
+    if (!diverting) uninstall();
+}
+
+unsigned long p2a_dsp_writes(void) { return n_dsp_w; }
+
+/* the stubs on audio.device's BeginIO and AbortIO (passing everything on),
+   with audio.device held open while they are in use */
+static int install(char *err, int errlen)
+{
+    int c;
+    {
         struct MsgPort *mp;
         if (!stub_begin) {
             /* the stubs stay behind for good: something may patch on top */
@@ -473,39 +550,12 @@ int p2a_enable(int on, char *err, int errlen)
             set_stub(stub_abort, orig_abort);
             Permit();
         }
-        mixer_quit = 0;
-        mixer_began = 0;
-        if (!CreateNewProcTags(NP_Entry, AWT mixer_entry, NP_Name, AWT "AmiWave Paula to AHI",
-                               NP_Priority, 21, NP_StackSize, 8192, TAG_DONE)) {
-            err_set(err, errlen, "no memory");
-            return 0;
-        }
-        while (!mixer_began) Delay(1);
-        if (!mixer || !mixer_running) { err_set(err, errlen, "no memory"); return 0; }
-        Forbid();
-        active_mask = 0;
-        set_stub(stub_begin, (APTR)p2a_beginio);
-        set_stub(stub_abort, (APTR)p2a_abortio);
-        diverting = 1;
-        Permit();
-        played = 0;
-        return 1;
     }
+    return 1;
+}
 
-    /* off: the stubs pass everything on again, waiting writes go back
-       (the device takes them as aborted), the mixer ends. The vectors stay
-       on the stubs for good (something may have patched on top of them
-       since), so audio.device can be closed safely. */
-    Forbid();
-    diverting = 0;
-    set_stub(stub_begin, orig_begin);
-    set_stub(stub_abort, orig_abort);
-    abort_chans(15);
-    active_mask = 0;
-    mixer_quit = 1;
-    if (mixer) Signal(mixer, SIGBREAKF_CTRL_C);
-    Permit();
-    while (mixer_running) Delay(1);
+static void uninstall(void)
+{
     if (open_req) {
         struct MsgPort *mp = open_req->ioa_Request.io_Message.mn_ReplyPort;
         CloseDevice((struct IORequest *)open_req);
@@ -513,7 +563,6 @@ int p2a_enable(int on, char *err, int errlen)
         DeleteMsgPort(mp);
         open_req = NULL;
     }
-    return 1;
 }
 
 #else
@@ -526,5 +575,7 @@ int p2a_enable(int on, char *err, int errlen)
 int p2a_active(void) { return 0; }
 unsigned long p2a_count(void) { return 0; }
 void p2a_stats(char *s) { s[0] = 0; }
+void p2a_watch(int on) { (void)on; }
+unsigned long p2a_dsp_writes(void) { return 0; }
 
 #endif
