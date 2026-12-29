@@ -321,9 +321,9 @@ static void ahi_wait(struct Player *pl, int idx)
 }
 
 /* gaps in the sound while the DSP does the IMDCT too, with data at hand:
-   3 within 10 s and it goes back to the synthesis only */
+   4 within 10 s (after the first 3 s) and it goes back to the synthesis only */
 static UBYTE xr_gaps;
-static ULONG xr_gap_t;
+static ULONG xr_gap_t, xr_calm_t;     /* gaps don't count until xr_calm_t */
 extern int (*volatile aw_l3_xr_out)(unsigned int gr, unsigned int ch, mad_fixed_t const xr[576],
                                     unsigned int bt_lo, unsigned int bt_hi,
                                     unsigned int alias, unsigned int sblimit);
@@ -353,8 +353,10 @@ static void ahi_send(struct Player *pl)
         pl->ps->ahi_dry++;
         if (aw_l3_xr_out && (!pl->src.is_net || src_buffered(&pl->src) >= 32768)) {
             ULONG now = pl_eclock();
-            if (now - xr_gap_t > 10 * pl_eclock_hz) { xr_gaps = 0; xr_gap_t = now; }
-            if (xr_gaps < 255) xr_gaps++;
+            if ((LONG)(now - xr_calm_t) >= 0) {         /* not starting, nor just after a seek */
+                if (now - xr_gap_t > 10 * pl_eclock_hz) { xr_gaps = 0; xr_gap_t = now; }
+                if (xr_gaps < 255) xr_gaps++;
+            }
         }
     }
     SendIO((struct IORequest *)r);
@@ -2323,6 +2325,7 @@ static int play(struct Player *pl)
             xr_cur = NULL;
             xr_gaps = 0;
             xr_gap_t = pl_eclock();
+            xr_calm_t = xr_gap_t + 3 * pl_eclock_hz;
             if (dspmp3_xr(0)) {
                 xr_task = FindTask(NULL);
                 aw_l3_xr_out = dsp_xr_hook;
@@ -2371,6 +2374,7 @@ static int play(struct Player *pl)
                     mad_synth_init(&d->synth);
                     if (df) {
                         dspmp3_reset();             /* drops what was queued */
+                        xr_calm_t = pl_eclock() + 3 * pl_eclock_hz;
                         pl->dsp_ahead = 0;
                         dsp_frames_finish(df);
                         dsp_frames_init(df);
@@ -2409,7 +2413,7 @@ static int play(struct Player *pl)
         }
 
         t_a = pl_eclock();
-        if (df && aw_l3_xr_out && xr_gaps >= 3) dsp_xr_stop(pl, df);
+        if (df && aw_l3_xr_out && xr_gaps >= 4) dsp_xr_stop(pl, df);
         if (df) {
             fp = &df->fr[dsub % DSP_NFR];
             xr_used = 0;
