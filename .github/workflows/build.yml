@@ -245,7 +245,7 @@ jobs:
           for i in 1 2 3; do
             for f in pkg/AmiWave/*.exe pkg/AmiWave/*.dll; do
               [ -f "$f" ] || continue
-              ldd "$f" | awk '{print $3}' | grep -i '/mingw64/' | while read d; do cp -n "$d" pkg/AmiWave/ ; done
+              ldd "$f" | awk '{print $3}' | grep -i '/mingw64/' | while read d; do cp -n "$d" pkg/AmiWave/ || true; done || true
             done
           done
           cp /mingw64/etc/ssl/certs/ca-bundle.crt pkg/AmiWave/ 2>/dev/null || true
@@ -258,7 +258,7 @@ jobs:
           path: AmiWave-windows.zip
 
   desktop-mac:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - name: SDL2 framework (universal)
