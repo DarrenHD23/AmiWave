@@ -28,6 +28,7 @@ for ch in range(NCH):
     for k in range(32):
         S[ch, :, k] = (amp / (1 + k) * np.sin(0.37 * np.arange(NS) * (k + 1) + ch) + rng.normal(0, amp / 200, NS)).astype(np.int64)
 
+if HALF: S[:, :, 16:] = 0         # the half module reads subbands 0-15 only
 C = np.array([[math.cos((2 * k + 1) * i * math.pi / 64) for k in range(32)] for i in range(32)])
 def idx(s, j):
     if s % 2: return abs(j - 16)

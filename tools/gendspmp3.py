@@ -50,6 +50,7 @@ HOST = "\npeek_xr:        // r5 = jobs done: r4 = that job's xr block (0: none)\
 SIM = "--sim" in sys.argv
 HALF = "--half" in sys.argv    # half the sample rate: the even outputs only (AmiWaveMP3h.dsp)
 SPS = 16 if HALF else 32       # pcm frames per slot
+NSB = 16 if HALF else 32       # subbands phase A makes (half: 16-31 are never read)
 OC = 0x0000E000 if SIM else 0x5003E000
 HL = 17                 # cells per X index: 16 slots and a spare
 H = OC                  # history: 32 X indexes x HL cells
@@ -415,10 +416,10 @@ a_final:
         r9 = r10
         r10 = r21
         r8 = r8 + 1
-        r8 - 32
+        r8 - %d
         if(lt) pcgoto a_sb
         nop
-''')
+''' % NSB)
     # the next channel, granule
     load("r7", "a_c")
     load("r4", "a_job", 0)
@@ -712,9 +713,9 @@ e("        r11 = r11 - 2")
 e("        r7 = r7 - 2")
 e()
 e("slot:")
-e("        r2 = r19                        // fetch 32 subband samples")
+e("        r2 = r19                        // fetch the subband samples (half: 0-15, the rest stay 0)")
 e("        r3 = " + oc("b_in"))
-e("        r4 = 31")
+e("        r4 = %d" % (15 if HALF else 31))
 e("        r1 = copy_longs")
 e("        call r1 (r18)")
 e("        nop")

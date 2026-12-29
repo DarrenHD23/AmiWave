@@ -15,7 +15,10 @@ import numpy as np
 os.chdir(sys.argv[1])
 V = sys.argv[2].split()
 ROOT = sys.argv[3]
-nm = subprocess.run(V + ["dsp:bin/d32nm", "mp3sim.x"], capture_output=True, text=True).stdout
+HALF = os.environ.get("AW_HALF") == "1"     # AmiWaveMP3h.dsp: subbands 0-15, even outputs
+SPS = 16 if HALF else 32
+SIMX = "mp3simh.x" if HALF else "mp3sim.x"
+nm = subprocess.run(V + ["dsp:bin/d32nm", SIMX], capture_output=True, text=True).stdout
 sym = {m.group(1): int(m.group(2), 16) for m in re.finditer(r"^(\w+)\s*\|0x([0-9a-f]+)\|", nm, re.M)}
 JOB, DO, SIN, SOUT, SXR, SOV = sym["job"], sym["status"], sym["sim_in"], sym["sim_out"], sym["sim_xr"], sym["sim_ov"]
 
@@ -77,6 +80,9 @@ islots = [SINS + k * 2304 * 4 for k in range(NF + 1) if not SINS + k * 2304 * 4 
 for lab, n in (("sim_in", 2 * 36 * 32), ("sim_out", 8 * 36 * 32), ("sim_ov", 2 * 32 * 18), ("sim_hist", 2 * 544)):
     assert not sym[lab] <= SIM_HOLE < sym[lab] + 4 * n, "the simulator's odd word is in " + lab
 
+if HALF:     # as the 68k does it (src/player.c, dsp_xr_hook)
+    frames = [(nch, ngr, [(g, c, bl, bh, min(al, 16), min(sl, 16), x) for g, c, bl, bh, al, sl, x in recs])
+              for nch, ngr, recs in frames]
 # ---- model: libmad's steps in floating point
 wl = np.sin(np.pi / 36 * (np.arange(36) + 0.5)); ws = np.sin(np.pi / 12 * (np.arange(12) + 0.5))
 cc = np.array([-0.6, -0.535, -0.33, -0.185, -0.095, -0.041, -0.0142, -0.0037])
@@ -131,6 +137,7 @@ for ch in range(2):
                 if m is not None: acc += W[j, s] * X[t - s][m]
             ref[ch, t * 32 + j] = acc * 32768
 ref = np.clip(np.round(ref), -32768, 32767)
+if HALF: ref = ref[:, ::2]
 
 # ---- the DSP: four jobs, each with its own xr block and output
 cmds = []
@@ -151,19 +158,19 @@ cmds += ["mem[0x%x]" % (JOB + 4 * k) for k in range(2)] + ["mem[0x%x]" % DO]
 where = []
 base = 0
 for f in range(NF):
-    for q in range(18 * frames[f][1] * 32):
+    for q in range(18 * frames[f][1] * SPS):
         where.append((base + q, outs[f] + 4 * q))
-    base += 18 * frames[f][1] * 32
+    base += 18 * frames[f][1] * SPS
 cmds += ["mem[0x%x]" % a for _, a in where]
 if os.environ.get("AW_DUMP_IN"):
     cmds += ["mem[0x%x]" % (islots[NF - 1] + 4 * q) for q in range(2 * 36 * 32)]
     cmds += ["mem[0x%x]" % (SXR + xslots[0] * XRB * 4 + 64 + 4 * q) for q in range(576)]
 cmds.append("quit")
-r = subprocess.run(V + ["dsp:bin/d32sim", "-r", "mp3sim.x"], input="\n".join(cmds) + "\n",
+r = subprocess.run(V + ["dsp:bin/d32sim", "-r", SIMX], input="\n".join(cmds) + "\n",
                    capture_output=True, text=True, timeout=6000)
 dd = {int(m.group(1), 16): int(m.group(2), 16) for m in re.finditer(r"mem\[0x([0-9a-f]+) ?\] = 0x([0-9a-f]+)", r.stdout)}
 sx = lambda v: v - 65536 if v & 0x8000 else v
-got = np.zeros((2, NS * 32))
+got = np.zeros((2, NS * SPS))
 for q, a in where:
     w = dd.get(a, 0); got[0, q] = sx(w >> 16); got[1, q] = sx(w & 0xffff)
 def dspf(v):

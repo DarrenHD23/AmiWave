@@ -2480,11 +2480,6 @@ static int play(struct Player *pl)
                         if (nd > ns) nd = ns;
                     }
                 }
-                if (xr_half && !xr_used) {         /* libmad's subband samples: 0-15 only */
-                    int c, t;
-                    for (c = 0; c < MAD_NCHANNELS(&fp->header); c++)
-                        for (t = 0; t < ns; t++) memset(&fp->sbsample[c][t][16], 0, 16 * sizeof(mad_fixed_t));
-                }
                 ok = dspmp3_submit(fp->sbsample, MAD_NCHANNELS(&fp->header), ns, dst, nd,
                                    xr_used ? dspmp3_xr(dsub % DSP_NFR) : NULL);
                 if (ok) pl->dsp_ahead += ns * pl->dsp_sps;
