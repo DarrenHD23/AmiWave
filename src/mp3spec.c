@@ -17,6 +17,7 @@
 /* libmad's own Layer III decoder, told to stop at the spectrum */
 int mad_layer_III(struct mad_stream *stream, struct mad_frame *frame);
 extern void (*volatile aw_l3_spec_only)(mad_fixed_t (*xr)[576], unsigned int nch, unsigned int samplerate);
+extern volatile int aw_l3_md_only;
 
 #define INSZ 16384
 
@@ -33,6 +34,7 @@ struct Mp3Spec {
     unsigned long in_pos;          /* stream position of in[0] */
     struct Entry ring[MSPEC_RING];
     int head, count;
+    unsigned int nframe;           /* Layer III frames seen (every other one is skipped) */
 };
 
 /* the hook fills these for the frame being decoded */
@@ -127,9 +129,18 @@ void mp3spec_feed(struct Mp3Spec *ms, const unsigned char *data, long len)
             fpos = ms->in_pos + (unsigned long)(ms->stream.this_frame - ms->in);
             if (ms->frame.header.layer != MAD_LAYER_III) continue;
             cur_ok = 0;
+            /* the spectrum of every other frame (about 19 a second, against
+               the visualiser's 25 pictures): the ones between only keep the
+               bit reservoir going */
+            aw_l3_md_only = ms->nframe++ & 1;
             aw_l3_spec_only = aw_l3_spectrum_hook;
             r = mad_layer_III(&ms->stream, &ms->frame);
             aw_l3_spec_only = NULL;
+            if (aw_l3_md_only) {
+                aw_l3_md_only = 0;
+                if (r == -1 && ms->stream.error == MAD_ERROR_BUFLEN) break;
+                continue;
+            }
             if (r == -1 && !cur_ok) {
                 if (ms->stream.error == MAD_ERROR_BUFLEN) break;
                 continue;                 /* e.g. the bit reservoir isn't there yet */

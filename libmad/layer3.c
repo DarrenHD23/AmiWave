@@ -2561,6 +2561,9 @@ void III_imdct_lo(mad_fixed_t const X[18], mad_fixed_t output[36],
    an MHI card plays). Set only by mp3spec.c, around its own call, in the
    player task that does all the decoding. */
 void (*volatile aw_l3_spec_only)(mad_fixed_t (*xr)[576], unsigned int nch, unsigned int samplerate);
+/* AmiWave: set by mp3spec.c for frames whose spectrum it skips: only the
+   bit reservoir is kept up to date, nothing is decoded */
+volatile int aw_l3_md_only;
 
 # if !defined(AW_L3_SPECTRUM)
 /* AmiWave: the graphic equaliser. The player points this at 576 gains for
@@ -2628,8 +2631,11 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
                  !(header->mode_extension & I_STEREO);
     unsigned int ch;
     enum mad_error error;
+    /* AmiWave: for the spectrum only the first channel (the middle one in
+       middle/side stereo): it is all the bars need */
+    unsigned int nchd = aw_l3_spec_only ? 1 : nch;
 
-    for (ch = 0; ch < nch; ++ch) {
+    for (ch = 0; ch < nchd; ++ch) {
       struct channel *channel = &granule->ch[ch];
       unsigned int part2_length;
 
@@ -2678,7 +2684,7 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
     if (aw_l3_spec_only) {
       /* AmiWave: only the spectrum of the first granule is wanted (for the
          visualiser while an MHI card plays); skip the rest of the decoding */
-      aw_l3_spec_only(xr, nch, header->samplerate);
+      aw_l3_spec_only(xr, nchd, header->samplerate);
       return MAD_ERROR_NONE;
     }
 
@@ -2951,7 +2957,7 @@ int mad_layer_III(struct mad_stream *stream, struct mad_frame *frame)
 
   /* decode main_data */
 
-  if (result == 0) {
+  if (result == 0 && !aw_l3_md_only) {
     error = III_decode(&ptr, frame, &si, nch);
     if (error) {
       stream->error = error;
