@@ -7,6 +7,7 @@
  */
 #include <exec/types.h>
 #include <exec/memory.h>
+#include <dos/var.h>
 #include <dos/dos.h>
 #include <intuition/intuition.h>
 #include <intuition/screens.h>
@@ -2720,7 +2721,7 @@ enum {
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
-    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX, MI_TITLEMOVE, MI_PAULA2AHI, MI_DSPHALF, MI_ENVWIN, MI_FIG0, MI_FIG1, MI_FIG2, MI_FIG3, MI_FIG4, MI_FIG5, MI_FIG10,
+    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX, MI_TITLEMOVE, MI_PAULA2AHI, MI_DSPHALF, MI_ENVWIN, MI_SNAPSHOT, MI_FIG0, MI_FIG1, MI_FIG2, MI_FIG3, MI_FIG4, MI_FIG5, MI_FIG10,
     MI_EQ0, MI_EQ_LAST = MI_EQ0 + NEQ - 1,
     MI_SKIN0, MI_SKIN_LAST = MI_SKIN0 + MAX_SKINS, MI_SKINSZ1, MI_SKINSZ15, MI_SKINSZ2, MI_SKINSMOOTH
 };
@@ -2800,6 +2801,8 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Window",               0, 0, 0, 0 },
     {   NM_SUB, (STRPTR)"AmiWave style",        0, CHECKIT, MX(2, 0), (APTR)MI_WS_BORDERLESS },
     {   NM_SUB, (STRPTR)"Standard window",      0, CHECKIT, MX(2, 1), (APTR)MI_WS_STANDARD },
+    {   NM_SUB, NM_BARLABEL,                    0, 0, 0, 0 },
+    {   NM_SUB, (STRPTR)"Snapshot windows",     0, 0, 0, (APTR)MI_SNAPSHOT },
     {  NM_ITEM, (STRPTR)"Graphics",             0, 0, 0, 0 },
     {   NM_SUB, (STRPTR)"Smooth, true colour (RTG)", 0, CHECKIT, MX(2, 0), (APTR)MI_HQ },
     {   NM_SUB, (STRPTR)"Classic, fewer colours",    0, CHECKIT, MX(2, 1), (APTR)MI_HQ_OFF },
@@ -3017,6 +3020,7 @@ static void menu_pick(UWORD code)
         case MI_PLAYLIST:   if (app.plwin) plwin_close(); else plwin_open(); break;
         case MI_RADIO:      radiowin_open(); break;
         case MI_ENVWIN:     envwin_open(); break;
+        case MI_SNAPSHOT:   snapshot_windows(); break;
         case MI_ADDFILES:   plwin_open(); plwin_add_files(); break;
         case MI_QUIT:       quit = TRUE; break;
         case MI_PLAYPAUSE:  play_pause(); break;
@@ -3160,6 +3164,46 @@ static void menu_pick(UWORD code)
         if (quit || !menustrip) break;
         code = it->NextSelect;
     }
+}
+
+/* Snapshot windows: AmiWave's place and size, and DSP Monitor's and ARM
+   Monitor's if they are open on the same screen (in ENV: and ENVARC:
+   AmiWave/DSPMonitor.win and ARMMonitor.win, which they read when they
+   start) */
+static void save_prefs(void);
+static WORD norm_w, norm_h;        /* (set further down) */
+static void snapshot_windows(void)
+{
+    static const char *const title[2] = { "DSP Monitor", "ARM Monitor" };
+    static const char *const var[2] = { "AmiWave/DSPMonitor.win", "AmiWave/ARMMonitor.win" };
+    char got[80];
+    int k;
+    if (!app.win) return;
+    snap_x = app.win->LeftEdge;
+    snap_y = app.win->TopEdge;
+    snap_w = skin_mode ? norm_w : CW;
+    snap_h = skin_mode ? norm_h : CH;
+    save_prefs();
+    aw_strlcpy(got, "Snapshot: AmiWave", sizeof(got));
+    for (k = 0; k < 2; k++) {
+        struct Window *w;
+        char v[48];
+        ULONG lock = LockIBase(0);
+        v[0] = 0;
+        for (w = app.scr->FirstWindow; w; w = w->NextWindow)
+            if (w->Title && strcmp((const char *)w->Title, title[k]) == 0) {
+                sprintf(v, "%d %d %d %d", w->LeftEdge, w->TopEdge, w->Width, w->Height);
+                break;
+            }
+        UnlockIBase(lock);
+        if (v[0] && SetVar((STRPTR)var[k], (STRPTR)v, strlen(v), GVF_GLOBAL_ONLY | GVF_SAVE_VAR)) {
+            strncat(got, ", ", sizeof(got) - strlen(got) - 1);
+            strncat(got, title[k], sizeof(got) - strlen(got) - 1);
+        }
+    }
+    aw_strlcpy(dsp_note, got, sizeof(dsp_note));
+    decoder_note = 100;
+    render();
 }
 
 static void press(int b)
@@ -3933,6 +3977,7 @@ static void handle_window(void)
 /* ------------------------------------------------------------------ */
 
 static WORD pref_x = -1, pref_y = -1, pref_w = 480, pref_h = 250;
+static WORD snap_x = -1, snap_y, snap_w, snap_h;    /* Snapshot windows: where it opens, for good */
 
 static void load_prefs(void)
 {
@@ -3989,6 +4034,11 @@ static void load_prefs(void)
             for (k = 0; k < 7; k++) if (fig_choices[k] == f) fig_every = f;
         } else if (strncmp(line, "dsphalf=", 8) == 0) {
             app.ps.dsp_half = atoi(line + 8) ? 1 : 0;
+        } else if (strncmp(line, "snap=", 5) == 0) {
+            int x, y, w, h;
+            if (sscanf(line + 5, "%d %d %d %d", &x, &y, &w, &h) == 4 && x >= 0 && w >= 280 && h >= 130) {
+                snap_x = x; snap_y = y; snap_w = w; snap_h = h;
+            }
         } else if (strncmp(line, "paula2ahi=", 10) == 0) {
             paula2ahi = atoi(line + 10) ? 1 : 0;
         } else if (strncmp(line, "titlemove=", 10) == 0) {
@@ -4032,6 +4082,10 @@ static void save_prefs(void)
     FPuts(fh, (STRPTR)line);
     sprintf(line, "dsphalf=%d\n", app.ps.dsp_half);
     FPuts(fh, (STRPTR)line);
+    if (snap_x >= 0) {
+        sprintf(line, "snap=%d %d %d %d\n", snap_x, snap_y, snap_w, snap_h);
+        FPuts(fh, (STRPTR)line);
+    }
     sprintf(line, "paula2ahi=%d\n", paula2ahi);
     FPuts(fh, (STRPTR)line);
     sprintf(line, "titlemove=%d\n", title_move);
@@ -4329,6 +4383,7 @@ int main(int argc, char **argv)
     app.scr = LockPubScreen(NULL);
     if (!app.scr) { start_fail = "can't lock the Workbench screen"; goto out; }
 
+    if (snap_x >= 0) { pref_x = snap_x; pref_y = snap_y; pref_w = snap_w; pref_h = snap_h; }   /* a snapshot wins */
     if (pref_x < 0 || pref_x + pref_w > app.scr->Width) pref_x = (app.scr->Width - pref_w) / 2;
     if (pref_y < 0 || pref_y + pref_h > app.scr->Height) pref_y = (app.scr->Height - pref_h) / 3;
     if (pref_w > app.scr->Width) pref_w = app.scr->Width;

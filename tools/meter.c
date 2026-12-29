@@ -15,6 +15,9 @@
 #include <exec/memory.h>
 #include <exec/execbase.h>
 #include <dos/dostags.h>
+#include <dos/var.h>
+#include <libraries/gadtools.h>
+#include <proto/gadtools.h>
 #include <dos/dos.h>
 #include <intuition/intuition.h>
 #include <intuition/screens.h>
@@ -37,9 +40,11 @@ struct Library *AARBase;
 static aar_client_ext_zz9000 *ext;
 #define TITLE "ARM Monitor"
 #define VERNAME "ARMMonitor"
+#define SNAPVAR "AmiWave/ARMMonitor.win"
 #else
 #define TITLE "DSP Monitor"
 #define VERNAME "DSPMonitor"
+#define SNAPVAR "AmiWave/DSPMonitor.win"
 #endif
 
 static const char version[] __attribute__((used)) = AW_VERSTAG(VERNAME) " part of AmiWave";
@@ -533,8 +538,28 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
     }
 }
 
+/* the window's place and size: "x y w h", saved by Snapshot window (here
+   or in AmiWave's Settings menu) */
+static void snapshot(struct Window *w)
+{
+    char v[48];
+    sprintf(v, "%d %d %d %d", w->LeftEdge, w->TopEdge, w->Width, w->Height);
+    SetVar((STRPTR)SNAPVAR, (STRPTR)v, strlen(v), GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
+}
+
+static struct NewMenu menus[] = {
+    { NM_TITLE, (STRPTR)TITLE,              0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Snapshot window",  (STRPTR)"S", 0, 0, (APTR)1 },
+    {  NM_ITEM, NM_BARLABEL,                0, 0, 0, 0 },
+    {  NM_ITEM, (STRPTR)"Quit",             (STRPTR)"Q", 0, 0, (APTR)2 },
+    {   NM_END, 0, 0, 0, 0, 0 }
+};
+
 int main(void)
 {
+    struct Menu *strip = NULL;
+    APTR vi = NULL;
+    LONG sx = -1, sy = -1, sw = 0, sh = 0;
     struct Screen *scr;
     struct DrawInfo *dri;
     struct Window *w;
@@ -553,19 +578,32 @@ int main(void)
     mpeg_meter_start();
 #endif
     check_rtg(scr);
+    {   /* where it was snapshotted, if it was (and still fits the screen) */
+        char v[48];
+        if (GetVar((STRPTR)SNAPVAR, (STRPTR)v, sizeof(v), GVF_GLOBAL_ONLY) > 0 &&
+            sscanf(v, "%ld %ld %ld %ld", &sx, &sy, &sw, &sh) == 4 &&
+            (sx < 0 || sy < 0 || sw < 80 || sh < 40 || sx + sw > scr->Width || sy + sh > scr->Height))
+            sx = -1;
+    }
     w = OpenWindowTags(NULL,
         WA_Title, (ULONG)TITLE,
         WA_PubScreen, (ULONG)scr,
-        WA_InnerWidth, 300,
-        WA_InnerHeight, scr->RastPort.TxHeight * 2 + 64,
+        sx >= 0 ? WA_Left : TAG_IGNORE, sx,
+        sx >= 0 ? WA_Top : TAG_IGNORE, sy,
+        sx >= 0 ? WA_Width : WA_InnerWidth, sx >= 0 ? sw : 300,
+        sx >= 0 ? WA_Height : WA_InnerHeight, sx >= 0 ? sh : scr->RastPort.TxHeight * 2 + 64,
         WA_MinWidth, 160,
         WA_MinHeight, scr->RastPort.TxHeight * 3 + 40,
         WA_MaxWidth, -1, WA_MaxHeight, -1,
         WA_DragBar, TRUE, WA_DepthGadget, TRUE, WA_CloseGadget, TRUE,
         WA_SizeGadget, TRUE, WA_SizeBBottom, TRUE,
         WA_SimpleRefresh, TRUE,
-        WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE | IDCMP_REFRESHWINDOW,
+        WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE | IDCMP_REFRESHWINDOW | IDCMP_MENUPICK,
         TAG_DONE);
+    if (w && (vi = GetVisualInfo(scr, TAG_DONE)) != NULL &&
+        (strip = CreateMenus(menus, TAG_DONE)) != NULL && LayoutMenus(strip, vi, GTMN_NewLookMenus, TRUE, TAG_DONE))
+        SetMenuStrip(w, strip);
+    else if (strip) { FreeMenus(strip); strip = NULL; }
     UnlockPubScreen(NULL, scr);
     if (!w || !dri) {
         if (w) CloseWindow(w);
@@ -581,6 +619,16 @@ int main(void)
         int redraw = 0, pct = -2;
         while ((im = (struct IntuiMessage *)GetMsg(w->UserPort)) != NULL) {
             if (im->Class == IDCMP_CLOSEWINDOW) quit = 1;
+            if (im->Class == IDCMP_MENUPICK) {
+                UWORD code = im->Code;
+                while (code != MENUNULL) {
+                    struct MenuItem *it = ItemAddress(strip, code);
+                    if (!it) break;
+                    if (GTMENUITEM_USERDATA(it) == (APTR)1) snapshot(w);
+                    if (GTMENUITEM_USERDATA(it) == (APTR)2) quit = 1;
+                    code = it->NextSelect;
+                }
+            }
             if (im->Class == IDCMP_NEWSIZE) { redraw = 1; full_redraw = 1; }
             if (im->Class == IDCMP_REFRESHWINDOW) { BeginRefresh(w); EndRefresh(w, TRUE); redraw = 1; full_redraw = 1; }
             ReplyMsg((struct Message *)im);
@@ -610,6 +658,8 @@ int main(void)
         Delay(12);
     }
     if (clip) { InstallClipRegion(w->WLayer, NULL); DisposeRegion(clip); }
+    if (strip) { ClearMenuStrip(w); FreeMenus(strip); }
+    if (vi) FreeVisualInfo(vi);
     CloseWindow(w);
     free_pens();
 #ifdef METER_DSP
