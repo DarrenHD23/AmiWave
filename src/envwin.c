@@ -26,6 +26,10 @@
 
 #include "app.h"
 
+#ifdef __amigaos4__
+#define DeleteFile(n) Delete(n)     /* OS4's name for it */
+#endif
+
 struct EnvVar {
     const char *name;
     const char *const *choices;     /* a cycle gadget; NULL: a text box. Choice 0 = not set */
