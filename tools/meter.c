@@ -18,6 +18,7 @@
 #include <intuition/intuition.h>
 #include <intuition/screens.h>
 #include <graphics/gfxmacros.h>
+#include <graphics/gfxbase.h>
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <proto/intuition.h>
@@ -40,7 +41,7 @@ static aar_client_ext_zz9000 *ext;
 
 static const char version[] __attribute__((used)) = AW_VERSTAG(VERNAME) " part of AmiWave";
 
-#define HIST 120
+#define HIST 640                /* seconds kept: as wide as the window can show */
 static UBYTE hist[HIST];
 static int hpos;
 
@@ -83,8 +84,8 @@ static int measure(char *text)
         else sprintf(text, "AmiWave: measuring...");
     } else if (dec >= 0) {
         pct = dec > 100 ? 100 : (int)dec;
-        sprintf(text, "AmiWave: DSP %s%s", mode & AW_DEC_IMDCT ? "decoding MP3" : "MP3 synthesis",
-                mode & AW_DEC_HALF ? ", half quality" : "");
+        sprintf(text, "AmiWave: %s%s", mode & AW_DEC_IMDCT ? "MP3 decoding" : "MP3 synthesis",
+                mode & AW_DEC_HALF ? " (half quality)" : "");
     } else if (mpeg) { strcpy(text, "Decoding MP3 (dsp3210mpeg)"); pct = -1; }
     else if (opens) { strcpy(text, "In use by another program"); pct = -1; }
     else strcpy(text, "Idle");
@@ -131,6 +132,49 @@ static int measure(char *text)
 
 /* ---- drawing ---------------------------------------------------------- */
 
+/* the colours: a ramp from deep blue (low) through cyan, green and yellow
+   to red (high), and a dark ground for the graph. Pens from the screen
+   (ObtainBestPen); where it has none to spare, the screen's own pens. */
+#define NRAMP 12
+static struct ColorMap *cmap;
+static LONG ramp[NRAMP], ground = -1, grid = -1;
+static int have_ramp;
+
+static ULONG c32(int v) { return (ULONG)v * 0x01010101UL; }
+
+static void get_pens(struct Screen *scr)
+{
+    static const UBYTE key[5][3] = {
+        { 0x20, 0x40, 0xff }, { 0x00, 0xc0, 0xff }, { 0x30, 0xe0, 0x60 },
+        { 0xff, 0xd0, 0x20 }, { 0xff, 0x30, 0x20 } };
+    int i;
+    cmap = scr->ViewPort.ColorMap;
+    if (GfxBase->LibNode.lib_Version < 39 || !cmap) return;
+    have_ramp = 1;
+    for (i = 0; i < NRAMP; i++) {
+        int seg = i * 4 / (NRAMP - 1), f;
+        int r, g, b;
+        if (seg > 3) seg = 3;
+        f = i * 4 * 256 / (NRAMP - 1) - seg * 256;
+        r = key[seg][0] + (key[seg + 1][0] - key[seg][0]) * f / 256;
+        g = key[seg][1] + (key[seg + 1][1] - key[seg][1]) * f / 256;
+        b = key[seg][2] + (key[seg + 1][2] - key[seg][2]) * f / 256;
+        ramp[i] = ObtainBestPen(cmap, c32(r), c32(g), c32(b), OBP_Precision, PRECISION_IMAGE, TAG_DONE);
+        if (ramp[i] < 0) have_ramp = 0;
+    }
+    ground = ObtainBestPen(cmap, c32(0x10), c32(0x14), c32(0x28), OBP_Precision, PRECISION_IMAGE, TAG_DONE);
+    grid = ObtainBestPen(cmap, c32(0x30), c32(0x38), c32(0x60), OBP_Precision, PRECISION_IMAGE, TAG_DONE);
+}
+
+static void free_pens(void)
+{
+    int i;
+    if (!cmap || GfxBase->LibNode.lib_Version < 39) return;
+    for (i = 0; i < NRAMP; i++) if (ramp[i] >= 0) ReleasePen(cmap, ramp[i]);
+    if (ground >= 0) ReleasePen(cmap, ground);
+    if (grid >= 0) ReleasePen(cmap, grid);
+}
+
 static void bevel(struct RastPort *rp, UWORD *pens, int x0, int y0, int x1, int y1, int in)
 {
     SetAPen(rp, pens[in ? SHADOWPEN : SHINEPEN]);
@@ -139,46 +183,82 @@ static void bevel(struct RastPort *rp, UWORD *pens, int x0, int y0, int x1, int 
     Move(rp, x1, y0 + 1); Draw(rp, x1, y1); Draw(rp, x0 + 1, y1);
 }
 
+/* the ramp's colour for a level 0..n-1 of n */
+static void ramp_pen(struct RastPort *rp, UWORD *pens, int level, int n)
+{
+    int k = n > 1 ? level * (NRAMP - 1) / (n - 1) : 0;
+    SetAPen(rp, have_ramp ? (ULONG)ramp[k] : pens[FILLPEN]);
+}
+
 static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
 {
     struct RastPort *rp = w->RPort;
     int x0 = w->BorderLeft + 4, y0 = w->BorderTop + 3;
     int x1 = w->Width - w->BorderRight - 5, y1 = w->Height - w->BorderBottom - 4;
-    int fh = rp->TxHeight, by0 = y0, by1 = y0 + fh + 3, gy0 = by1 + 4, gy1 = y1 - fh - 4;
+    int fh = rp->TxHeight, by0 = y0, by1 = y0 + fh + 5, gy0 = by1 + 4, gy1 = y1 - fh - 4;
     int bw = x1 - x0 - 1, i;
+    ULONG bg = ground >= 0 && have_ramp ? (ULONG)ground : pens[BACKGROUNDPEN];
     char num[8];
 
+    if (x1 <= x0 + 8 || y1 <= y0 + 8) return;
     SetAPen(rp, pens[BACKGROUNDPEN]);
     RectFill(rp, x0, y0, x1, y1);
 
-    /* the bar */
+    /* the bar: the ramp up to the level, from the left */
     bevel(rp, pens, x0, by0, x1, by1, 1);
+    SetAPen(rp, bg);
+    RectFill(rp, x0 + 1, by0 + 1, x1 - 1, by1 - 1);
     if (pct < 0) {                     /* busy, but how much is unknown */
         static UWORD pat[2] = { 0xAAAA, 0x5555 };
         SetAfPt(rp, pat, 1);
-        SetAPen(rp, pens[FILLPEN]);
+        ramp_pen(rp, pens, NRAMP / 2, NRAMP);
         RectFill(rp, x0 + 1, by0 + 1, x1 - 1, by1 - 1);
         SetAfPt(rp, NULL, 0);
         strcpy(num, "?");
     } else {
-        int fw = bw * pct / 100;
-        if (fw > 0) { SetAPen(rp, pens[FILLPEN]); RectFill(rp, x0 + 1, by0 + 1, x0 + fw, by1 - 1); }
+        int fw = bw * pct / 100, seg = bw / NRAMP + 1;
+        for (i = 0; i < fw; i += seg) {
+            int e = i + seg > fw ? fw : i + seg;
+            ramp_pen(rp, pens, i * NRAMP / (bw > 0 ? bw : 1), NRAMP);
+            RectFill(rp, x0 + 1 + i, by0 + 1, x0 + e, by1 - 1);
+        }
         sprintf(num, "%d%%", pct);
     }
-    SetAPen(rp, pens[TEXTPEN]);
     SetDrMd(rp, JAM1);
-    Move(rp, x0 + (x1 - x0 - TextLength(rp, (STRPTR)num, strlen(num))) / 2, by0 + 2 + rp->TxBaseline);
-    Text(rp, (STRPTR)num, strlen(num));
+    {
+        int tx = x0 + (x1 - x0 - TextLength(rp, (STRPTR)num, strlen(num))) / 2, ty = by0 + 3 + rp->TxBaseline;
+        SetAPen(rp, pens[SHADOWPEN]);           /* a shadow, so it reads on any colour */
+        Move(rp, tx + 1, ty + 1); Text(rp, (STRPTR)num, strlen(num));
+        SetAPen(rp, pens[SHINEPEN]);
+        Move(rp, tx, ty); Text(rp, (STRPTR)num, strlen(num));
+    }
 
-    /* the last two minutes */
-    if (gy1 > gy0 + 4) {
-        int gh = gy1 - gy0 - 1, n = x1 - x0 - 1;
+    /* the last minutes: one column a second, blue when low to red at the top */
+    if (gy1 > gy0 + 6) {
+        int gh = gy1 - gy0 - 1, n = x1 - x0 - 1, q;
         bevel(rp, pens, x0, gy0, x1, gy1, 1);
-        SetAPen(rp, pens[FILLPEN]);
+        SetAPen(rp, bg);
+        RectFill(rp, x0 + 1, gy0 + 1, x1 - 1, gy1 - 1);
+        if (grid >= 0 && have_ramp) {           /* 25, 50 and 75 % */
+            SetAPen(rp, grid);
+            for (q = 1; q < 4; q++) {
+                int y = gy1 - 1 - (gh - 1) * q / 4;
+                Move(rp, x0 + 1, y); Draw(rp, x1 - 1, y);
+            }
+        }
+        if (n > HIST) n = HIST;
         for (i = 0; i < n; i++) {
-            int k = (hpos - n + i + HIST * 4) % HIST, v = hist[k];
-            if (i >= HIST) break;
-            if (v) { Move(rp, x0 + 1 + i, gy1 - 1); Draw(rp, x0 + 1 + i, gy1 - 1 - (gh - 1) * v / 100); }
+            int k = (hpos - n + i + HIST * 4) % HIST, v = hist[k], top, b, x = x1 - n + i;
+            if (!v) continue;
+            top = (gh - 1) * v / 100;
+            /* in bands of the ramp, from the bottom */
+            for (b = 0; b < NRAMP; b++) {
+                int lo = (gh - 1) * b / NRAMP, hi = (gh - 1) * (b + 1) / NRAMP;
+                if (lo >= top) break;
+                if (hi > top) hi = top;
+                ramp_pen(rp, pens, b, NRAMP);
+                Move(rp, x, gy1 - 1 - lo); Draw(rp, x, gy1 - 1 - hi);
+            }
         }
     }
 
@@ -197,7 +277,7 @@ int main(void)
     struct Screen *scr;
     struct DrawInfo *dri;
     struct Window *w;
-    int quit = 0, tick = 0;
+    int quit = 0, tick = 0, last_pct = 0;
     char text[64] = "";
 
 #ifdef METER_ARM
@@ -207,14 +287,19 @@ int main(void)
     scr = LockPubScreen(NULL);
     if (!scr) return 20;
     dri = GetScreenDrawInfo(scr);
+    get_pens(scr);
     w = OpenWindowTags(NULL,
         WA_Title, (ULONG)TITLE,
         WA_PubScreen, (ULONG)scr,
-        WA_InnerWidth, 200,
-        WA_InnerHeight, scr->RastPort.TxHeight * 2 + 40,
+        WA_InnerWidth, 300,
+        WA_InnerHeight, scr->RastPort.TxHeight * 2 + 56,
+        WA_MinWidth, 160,
+        WA_MinHeight, scr->RastPort.TxHeight * 3 + 40,
+        WA_MaxWidth, -1, WA_MaxHeight, -1,
         WA_DragBar, TRUE, WA_DepthGadget, TRUE, WA_CloseGadget, TRUE,
-        WA_SimpleRefresh, TRUE, WA_NoCareRefresh, TRUE,
-        WA_IDCMP, IDCMP_CLOSEWINDOW,
+        WA_SizeGadget, TRUE, WA_SizeBBottom, TRUE,
+        WA_SimpleRefresh, TRUE,
+        WA_IDCMP, IDCMP_CLOSEWINDOW | IDCMP_NEWSIZE | IDCMP_REFRESHWINDOW,
         TAG_DONE);
     UnlockPubScreen(NULL, scr);
     if (!w || !dri) {
@@ -226,21 +311,27 @@ int main(void)
 
     while (!quit) {
         struct IntuiMessage *im;
+        int redraw = 0, pct = -2;
         while ((im = (struct IntuiMessage *)GetMsg(w->UserPort)) != NULL) {
             if (im->Class == IDCMP_CLOSEWINDOW) quit = 1;
+            if (im->Class == IDCMP_NEWSIZE) redraw = 1;
+            if (im->Class == IDCMP_REFRESHWINDOW) { BeginRefresh(w); EndRefresh(w, TRUE); redraw = 1; }
             ReplyMsg((struct Message *)im);
         }
         if (SetSignal(0, 0) & SIGBREAKF_CTRL_C) quit = 1;
         if (quit) break;
         if (tick++ % 4 == 0) {          /* once a second */
-            int pct = measure(text);
+            pct = measure(text);
+            last_pct = pct;
             hist[hpos] = pct < 0 ? 100 : (UBYTE)pct;
             hpos = (hpos + 1) % HIST;
-            draw(w, dri->dri_Pens, pct, text);
+            redraw = 1;
         }
+        if (redraw) draw(w, dri->dri_Pens, last_pct, text);
         Delay(12);
     }
     CloseWindow(w);
+    free_pens();
     FreeScreenDrawInfo(scr, dri);
 #ifdef METER_ARM
     if (AARBase) CloseLibrary(AARBase);

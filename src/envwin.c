@@ -34,12 +34,15 @@ struct EnvVar {
     const char *name;
     const char *const *choices;     /* a cycle gadget; NULL: a text box. Choice 0 = not set */
     const char *help;
+    const char *const *flags;       /* instead: words that are on or off (check boxes) */
 };
 
 static const char *const ch_dspimdct[] = { "(default)", "on", "off", NULL };
 static const char *const ch_dspram[]   = { "(default: CPU card RAM)", "board", NULL };
 static const char *const ch_onoff[]    = { "(not set: off)", "on", NULL };
 static const char *const ch_compat[]   = { "(not set)", "1", NULL };
+static const char *const ch_mhibuf[]   = { "(default)", "8", "16", "24", "32", "48", "64", NULL };
+static const char *const fl_dspmpeg[]  = { "L2MONO", "QUAL", "HQUAL", NULL };
 
 static const struct EnvVar vars[] = {
 #ifndef AW_NO_DSP
@@ -50,11 +53,11 @@ static const struct EnvVar vars[] = {
     { "DSPCOMPAT", ch_compat,
       "dsp3210.library: compatibility mode, DSP code and data in Chip RAM (some accelerators need it)" },
     { "DSP3210MPEG", NULL,
-      "Wrangler's dsp3210mpeg.device: L2MONO, QUAL or HQUAL (several with spaces)" },
+      "Wrangler's dsp3210mpeg.device: MP2 in mono; QUAL half, HQUAL full sample rate", fl_dspmpeg },
 #endif
 #ifdef __mc68000__
-    { "AmiWave/MHIBuf", NULL,
-      "MHI decoders: buffer size in KB, 4 to 64 (empty: 16, or 32 with mhiz3660)" },
+    { "AmiWave/MHIBuf", ch_mhibuf,
+      "MHI decoders: buffer size in KB (default: 16, or 32 with mhiz3660)" },
     { "MHIMDEV", NULL,
       "mhimdev.library: the MPEG device and unit it uses, e.g. dsp3210mpeg.device 0" },
 #endif
@@ -63,11 +66,13 @@ static const struct EnvVar vars[] = {
 };
 #define NVARS ((int)(sizeof(vars) / sizeof(vars[0])))
 
-enum { G_VAR0 = 100, G_SAVE = 1, G_USE, G_CANCEL };
+enum { G_VAR0 = 100, G_FLAG0 = 200, G_SAVE = 1, G_USE, G_CANCEL };
+#define MAXFLAGS 4
 
 static struct Window *win;
 static APTR vi;
 static struct Gadget *glist, *g_var[NVARS], *g_status;
+static UBYTE flagset[NVARS];        /* the check boxes that are on, a bit each */
 static char val[NVARS][128];        /* the values shown (text boxes) */
 static int sel[NVARS];              /* the choices shown (cycles) */
 static char status[100];
@@ -88,6 +93,23 @@ static void load_values(void)
         if (n < 0) v[0] = 0;
         aw_strlcpy(val[i], v, sizeof(val[i]));
         sel[i] = 0;
+        flagset[i] = 0;
+        if (vars[i].flags) {
+            const char *p = v;
+            while (*p) {
+                char w[16];
+                int n2 = 0;
+                while (*p == ' ' || *p == ',') p++;
+                while (*p && *p != ' ' && *p != ',' && n2 < 15) w[n2++] = *p++;
+                w[n2] = 0;
+                while (*p && *p != ' ' && *p != ',') p++;
+                for (k = 0; n2 && vars[i].flags[k]; k++) {
+                    const char *a = vars[i].flags[k], *b = w;
+                    while (*a && (*a | 32) == (*b | 32)) a++, b++;
+                    if (!*a && !*b) flagset[i] |= 1 << k;
+                }
+            }
+        }
         if (vars[i].choices) {
             if (n >= 0) sel[i] = 1;             /* set, to something not in the list: the first value */
             for (k = 1; vars[i].choices[k]; k++) {
@@ -104,7 +126,7 @@ static void keep_text(void)
 {
     int i;
     for (i = 0; i < NVARS; i++)
-        if (!vars[i].choices && g_var[i])
+        if (!vars[i].choices && !vars[i].flags && g_var[i])
             aw_strlcpy(val[i], (char *)((struct StringInfo *)g_var[i]->SpecialInfo)->Buffer, sizeof(val[i]));
 }
 
@@ -117,7 +139,18 @@ static void set_status(const char *s)
 /* one value, from val[] / sel[]: "" when not set */
 static const char *value_of(int i)
 {
+    static char words[64];
+    int k;
     if (vars[i].choices) return sel[i] ? vars[i].choices[sel[i]] : "";
+    if (vars[i].flags) {
+        words[0] = 0;
+        for (k = 0; vars[i].flags[k]; k++)
+            if (flagset[i] & (1 << k)) {
+                if (words[0]) strncat(words, " ", sizeof(words) - strlen(words) - 1);
+                strncat(words, vars[i].flags[k], sizeof(words) - strlen(words) - 1);
+            }
+        return words;
+    }
     return val[i];
 }
 
@@ -173,15 +206,28 @@ static struct Gadget *make_gadgets(WORD iw, WORD ih, WORD *min_w, WORD *min_h)
     WORD y0 = app.scr->WBorTop + app.scr->Font->ta_YSize + 1 + 6;
     struct TextFont *tf = OpenFont(ta);
 
+    WORD cw[NVARS], k, widest = 0;
     InitRastPort(&rp);
     if (tf) SetFont(&rp, tf);
     for (i = 0; i < NVARS; i++) {
         WORD w = TextLength(&rp, (STRPTR)vars[i].name, strlen(vars[i].name));
         if (w > lw) lw = w;
+        cw[i] = 0;
+        if (vars[i].choices) {          /* a cycle just wide enough for its longest choice */
+            for (k = 0; vars[i].choices[k]; k++) {
+                WORD t = TextLength(&rp, (STRPTR)vars[i].choices[k], strlen(vars[i].choices[k]));
+                if (t > cw[i]) cw[i] = t;
+            }
+            cw[i] += 40;
+        } else if (vars[i].flags) {     /* check boxes with their words */
+            for (k = 0; vars[i].flags[k]; k++)
+                cw[i] += 26 + 8 + TextLength(&rp, (STRPTR)vars[i].flags[k], strlen(vars[i].flags[k])) + 12;
+        }
+        if (cw[i] > widest) widest = cw[i];
     }
     if (tf) CloseFont(tf);
     lw += 12;
-    *min_w = lw + 220;
+    *min_w = lw + (widest > 200 ? widest : 200) + 12;
     *min_h = 6 + NVARS * (bh + 1 + fh + 2 * gap) + 2 * bh + gap + 6;
     if (ih < *min_h) ih = *min_h;
 
@@ -199,9 +245,32 @@ static struct Gadget *make_gadgets(WORD iw, WORD ih, WORD *min_w, WORD *min_h)
         ng.ng_GadgetText = (UBYTE *)vars[i].name;
         ng.ng_Flags = PLACETEXT_LEFT;
         ng.ng_GadgetID = G_VAR0 + i;
-        if (vars[i].choices)
+        if (vars[i].choices) {
+            if (cw[i] < ng.ng_Width) ng.ng_Width = cw[i];
             g = g_var[i] = CreateGadget(CYCLE_KIND, g, &ng, GTCY_Labels, AWT vars[i].choices, GTCY_Active, sel[i], TAG_DONE);
-        else
+        } else if (vars[i].flags) {
+            WORD x = ng.ng_LeftEdge, top = ng.ng_TopEdge;
+            for (k = 0; vars[i].flags[k] && k < MAXFLAGS; k++) {
+                struct RastPort r2;
+                WORD tw;
+                InitRastPort(&r2);
+                tf = OpenFont(ta);
+                if (tf) SetFont(&r2, tf);
+                tw = TextLength(&r2, (STRPTR)vars[i].flags[k], strlen(vars[i].flags[k]));
+                if (tf) CloseFont(tf);
+                ng.ng_LeftEdge = x;
+                ng.ng_TopEdge = top + (bh - 11) / 2;
+                ng.ng_Width = 26;
+                ng.ng_Height = 11;
+                ng.ng_GadgetText = (UBYTE *)vars[i].flags[k];
+                ng.ng_Flags = PLACETEXT_RIGHT;
+                ng.ng_GadgetID = G_FLAG0 + i * MAXFLAGS + k;
+                g = CreateGadget(CHECKBOX_KIND, g, &ng, GTCB_Checked, (flagset[i] >> k) & 1, GTCB_Scaled, TRUE, TAG_DONE);
+                x += 26 + 8 + tw + 12;
+            }
+            ng.ng_TopEdge = top;
+            g_var[i] = g;
+        } else
             g = g_var[i] = CreateGadget(STRING_KIND, g, &ng, GTST_MaxChars, 120, GTST_String, AWT val[i], TAG_DONE);
         /* what it does, under it */
         ng.ng_TopEdge += bh + 1;
@@ -322,7 +391,7 @@ BOOL envwin_open(void)
         WA_Activate, TRUE,
         WA_SimpleRefresh, TRUE,
         WA_AutoAdjust, TRUE,
-        WA_IDCMP, BUTTONIDCMP | STRINGIDCMP | CYCLEIDCMP | TEXTIDCMP | IDCMP_CLOSEWINDOW |
+        WA_IDCMP, BUTTONIDCMP | STRINGIDCMP | CYCLEIDCMP | CHECKBOXIDCMP | TEXTIDCMP | IDCMP_CLOSEWINDOW |
                   IDCMP_REFRESHWINDOW | IDCMP_VANILLAKEY | IDCMP_NEWSIZE,
         TAG_DONE);
     if (!win) { FreeGadgets(glist); glist = NULL; FreeVisualInfo(vi); vi = NULL; return FALSE; }
@@ -359,6 +428,9 @@ void envwin_handle(void)
             if (gad->GadgetID >= G_VAR0 && gad->GadgetID < G_VAR0 + NVARS) {
                 int i = gad->GadgetID - G_VAR0;
                 if (vars[i].choices) sel[i] = code;
+            } else if (gad->GadgetID >= G_FLAG0 && gad->GadgetID < G_FLAG0 + NVARS * MAXFLAGS) {
+                int i = (gad->GadgetID - G_FLAG0) / MAXFLAGS, k = (gad->GadgetID - G_FLAG0) % MAXFLAGS;
+                if (gad->Flags & GFLG_SELECTED) flagset[i] |= 1 << k; else flagset[i] &= ~(1 << k);
             } else if (gad->GadgetID == G_SAVE) close = apply(TRUE);
             else if (gad->GadgetID == G_USE) close = apply(FALSE);
             else if (gad->GadgetID == G_CANCEL) close = TRUE;
