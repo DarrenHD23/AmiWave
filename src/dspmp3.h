@@ -11,6 +11,7 @@
 #include <exec/types.h>
 
 #define DSPMP3_QUEUE 4
+#define DSPMP3_XRBUFS (DSPMP3_QUEUE + 1)   /* one per frame in flight */
 
 /* opens the DSP (exclusively) and loads the module; err gets the reason */
 BOOL dspmp3_open(char *err);
@@ -31,7 +32,15 @@ int  dspmp3_pending(void);
    straight to direct, which must be DSP-reachable, out of the 68k's caches
    and left alone until the result is collected; the rest (all of it when
    direct is NULL) to a buffer of its own */
-BOOL dspmp3_submit(const void *sbsample, int nch, int nslots, WORD *direct, int ndirect);
+BOOL dspmp3_submit(const void *sbsample, int nch, int nslots, WORD *direct, int ndirect,
+                   const void *xr);
+
+/* the alias reduction and IMDCT on the DSP too: xr block i (0 ..
+   DSPMP3_XRBUFS - 1), NULL when that is off (ENV:AmiWave/DSPIMDCT = off).
+   The block is { 4 x { block type of subbands 0-1, of 2-31, alias,
+   sblimit } }, then xr[2 granules][2 channels][576]; given to submit,
+   the DSP makes sbsample from it (as floats) first */
+ULONG *dspmp3_xr(int i);
 
 /* the oldest job, once the DSP has finished it, else NULL; with wait, waits
    for it (NULL only if the DSP died). Returns the frames that did not go to

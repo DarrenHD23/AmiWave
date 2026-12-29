@@ -34,6 +34,7 @@ $V dsp:bin/d32ld -r probe.o -o MemSpeed.dsp
 test -s AmiWave.dsp && test -s vissim.x && test -s MemSpeed.dsp && test -s AmiWaveMP3.dsp
 python3 "$ROOT/dsp/simtest.py" "$W" "$V"
 python3 "$ROOT/dsp/mp3test.py" "$W" "$V" "$ROOT"
+python3 "$ROOT/dsp/mp3atest.py" "$W" "$V" "$ROOT"
 cp AmiWave.dsp "$ROOT/AmiWave.dsp"
 cp MemSpeed.dsp "$ROOT/MemSpeed.dsp"
 cp AmiWaveMP3.dsp "$ROOT/AmiWaveMP3.dsp"

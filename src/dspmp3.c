@@ -28,6 +28,8 @@
 #define PCM_BYTES   (2 * 36 * 32 * 2)
 #define HIST_BYTES  (2 * 544 * 4)
 #define SB_BYTES    (2 * 36 * 32 * 4)
+#define XR_BYTES    (64 + 2 * 2 * 576 * 4)
+#define OV_BYTES    (2 * 32 * 18 * 4)
 
 #define DSP_INIT          (CMD_NONSTD)
 #define DSP_HALT          (CMD_NONSTD + 1)
@@ -56,6 +58,9 @@ static volatile struct JobBlock *jb;
 static volatile ULONG *status;
 static float *hist;
 static WORD *pcm[DSPMP3_QUEUE];
+static ULONG *xrb[DSPMP3_XRBUFS];
+static float *ovl;
+static BYTE xr_off = -1;
 static ULONG queued, collected;
 static UBYTE job_nslots[DSPMP3_QUEUE], job_direct[DSPMP3_QUEUE];
 
@@ -207,7 +212,10 @@ void dspmp3_close(void)
     if (req) DeleteIORequest((struct IORequest *)req);
     if (port) DeleteMsgPort(port);
     for (i = 0; i < DSPMP3_QUEUE; i++) { dspmp3_free(pcm[i]); pcm[i] = NULL; }
+    for (i = 0; i < DSPMP3_XRBUFS; i++) { dspmp3_free(xrb[i]); xrb[i] = NULL; }
+    dspmp3_free(ovl);
     dspmp3_free(hist);
+    ovl = NULL;
     hist = NULL; port = NULL; req = NULL; dev_open = running = FALSE;
     DSP3210Base = NULL; module = NULL; jb = NULL; status = NULL;
 }
@@ -225,6 +233,20 @@ BOOL dspmp3_open(char *err)
 
     hist = dspmp3_alloc(HIST_BYTES);
     for (i = 0; i < DSPMP3_QUEUE; i++) pcm[i] = dspmp3_alloc(PCM_BYTES);
+    if (xr_off < 0) {
+        char v[16];
+        xr_off = GetVar((STRPTR)"AmiWave/DSPIMDCT", (STRPTR)v, sizeof(v), 0) > 0 &&
+                 (v[0] == 'o' || v[0] == 'O') && (v[1] == 'f' || v[1] == 'F');
+    }
+    if (!xr_off) {
+        ovl = dspmp3_alloc(OV_BYTES);
+        for (i = 0; ovl && i < DSPMP3_XRBUFS; i++) xrb[i] = dspmp3_alloc(XR_BYTES);
+        if (!xrb[DSPMP3_XRBUFS - 1]) {          /* short of memory: the synthesis only */
+            for (i = 0; i < DSPMP3_XRBUFS; i++) { dspmp3_free(xrb[i]); xrb[i] = NULL; }
+            dspmp3_free(ovl);
+            ovl = NULL;
+        }
+    }
     port = CreateMsgPort();
     if (port) req = (struct IOStdReq *)CreateIORequest(port, sizeof(struct IOStdReq));
     if (!req || !hist || !pcm[DSPMP3_QUEUE - 1]) {
@@ -292,7 +314,13 @@ int dspmp3_pending(void)
     return (int)(queued - collected);
 }
 
-BOOL dspmp3_submit(const void *sbsample, int nch, int nslots, WORD *direct, int ndirect)
+ULONG *dspmp3_xr(int i)
+{
+    return running && ovl && i >= 0 && i < DSPMP3_XRBUFS ? xrb[i] : NULL;
+}
+
+BOOL dspmp3_submit(const void *sbsample, int nch, int nslots, WORD *direct, int ndirect,
+                   const void *xr)
 {
     int k = queued & (DSPMP3_QUEUE - 1);
     if (!running || queued - collected >= DSPMP3_QUEUE) return FALSE;
@@ -300,6 +328,12 @@ BOOL dspmp3_submit(const void *sbsample, int nch, int nslots, WORD *direct, int 
     jb->job[k].nch = nch;
     jb->job[k].nslots = nslots;
     jb->job[k].in = (ULONG)sbsample;
+    if (xr && ovl) {
+        CacheClearE((APTR)xr, XR_BYTES, CACRF_ClearD);
+        jb->job[k].pad[0] = (ULONG)xr;
+        jb->job[k].pad[1] = (ULONG)ovl;
+    } else
+        jb->job[k].pad[0] = jb->job[k].pad[1] = 0;
     if (!direct || ndirect <= 0) { direct = NULL; ndirect = 0; }
     if (ndirect > nslots) ndirect = nslots;
     jb->job[k].out = direct ? (ULONG)direct : (ULONG)pcm[k];
@@ -358,6 +392,10 @@ void dspmp3_reset(void)
         memset(hist, 0, HIST_BYTES);
         CacheClearE(hist, HIST_BYTES, CACRF_ClearD);
     }
+    if (ovl) {
+        memset(ovl, 0, OV_BYTES);
+        CacheClearE(ovl, OV_BYTES, CACRF_ClearD);
+    }
 }
 
 #else  /* AW_NO_DSP */
@@ -368,7 +406,8 @@ APTR dspmp3_alloc(ULONG size) { (void)size; return NULL; }
 void dspmp3_free(APTR mem) { (void)mem; }
 BOOL dspmp3_reachable(const void *p, ULONG size) { (void)p; (void)size; return FALSE; }
 int dspmp3_pending(void) { return 0; }
-BOOL dspmp3_submit(const void *sb, int nch, int nslots, WORD *direct, int ndirect) { (void)sb; (void)nch; (void)nslots; (void)direct; (void)ndirect; return FALSE; }
+BOOL dspmp3_submit(const void *sb, int nch, int nslots, WORD *direct, int ndirect, const void *xr) { (void)sb; (void)nch; (void)nslots; (void)direct; (void)ndirect; (void)xr; return FALSE; }
+ULONG *dspmp3_xr(int i) { (void)i; return NULL; }
 const WORD *dspmp3_result(int wait, int *nslots, int *ndirect) { (void)wait; (void)nslots; (void)ndirect; return NULL; }
 void dspmp3_release(void) {}
 void dspmp3_reset(void) {}

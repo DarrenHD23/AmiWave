@@ -1768,6 +1768,28 @@ static void dsp_share_overlap(struct DspFrames *df, int k)
     for (i = 0; i < DSP_NFR; i++) if (i != k) df->fr[i].overlap = df->fr[k].overlap;
 }
 
+/* libmad stops after the stereo processing and hands the granule here
+   (libmad/layer3.c): into the frame's xr block for the DSP */
+extern int (*volatile aw_l3_xr_out)(unsigned int gr, unsigned int ch, mad_fixed_t const xr[576],
+                                    unsigned int bt_lo, unsigned int bt_hi,
+                                    unsigned int alias, unsigned int sblimit);
+static struct Task *xr_task;
+static ULONG *volatile xr_cur;
+static UBYTE xr_used;
+
+static int dsp_xr_hook(unsigned int gr, unsigned int ch, mad_fixed_t const xr[576],
+                       unsigned int bt_lo, unsigned int bt_hi,
+                       unsigned int alias, unsigned int sblimit)
+{
+    ULONG *b = xr_cur, *h;
+    if (!b || gr > 1 || ch > 1 || FindTask(NULL) != xr_task) return 0;  /* the spectrum's decoder */
+    h = b + (gr * 2 + ch) * 4;
+    h[0] = bt_lo; h[1] = bt_hi; h[2] = alias; h[3] = sblimit;
+    CopyMemQuick((APTR)xr, b + 16 + (gr * 2 + ch) * 576, 576 * 4);
+    xr_used = 1;
+    return 1;
+}
+
 static void dsp_frames_init(struct DspFrames *df)
 {
     int i;
@@ -2086,6 +2108,7 @@ static int play(struct Player *pl)
     struct DspFrames *df = NULL;            /* with the DSP3210 doing the synthesis */
     struct mad_frame *fp = &d->frame;
     ULONG dsub = 0;
+    int dec_bad;
 
     /* a station the user started: a fresh count of reconnections */
     if (!pl->reconnect) pl->retries = 0;
@@ -2267,6 +2290,11 @@ static int play(struct Player *pl)
         if (df && dspmp3_open(err)) {
             dsp_frames_init(df);
             dspmp3_reset();
+            xr_cur = NULL;
+            if (dspmp3_xr(0)) {
+                xr_task = FindTask(NULL);
+                aw_l3_xr_out = dsp_xr_hook;
+            }
             pl->dsp_ahead = 0;
             {
                 int i;
@@ -2349,9 +2377,15 @@ static int play(struct Player *pl)
         }
 
         t_a = pl_eclock();
-        if (df) fp = &df->fr[dsub % DSP_NFR];
+        if (df) {
+            fp = &df->fr[dsub % DSP_NFR];
+            xr_used = 0;
+            xr_cur = dspmp3_xr(dsub % DSP_NFR);
+        }
         eq_refresh(ps, pl->rate ? pl->rate : 44100);
-        if (mad_frame_decode(fp, &d->stream)) {
+        dec_bad = mad_frame_decode(fp, &d->stream);
+        xr_cur = NULL;
+        if (dec_bad) {
             if (d->stream.error == MAD_ERROR_BUFLEN) continue;
             if (MAD_RECOVERABLE(d->stream.error)) { if (started) ps->mp3_err++; continue; }
             set_state(pl, PS_ERROR, "MP3 decoding error");
@@ -2401,7 +2435,8 @@ static int play(struct Player *pl)
                         if (nd > ns) nd = ns;
                     }
                 }
-                ok = dspmp3_submit(fp->sbsample, MAD_NCHANNELS(&fp->header), ns, dst, nd);
+                ok = dspmp3_submit(fp->sbsample, MAD_NCHANNELS(&fp->header), ns, dst, nd,
+                                   xr_used ? dspmp3_xr(dsub % DSP_NFR) : NULL);
                 if (ok) pl->dsp_ahead += ns * 32;
             }
             if (!ok) {
@@ -2466,6 +2501,8 @@ done_err:
         result = PC_PLAY;
     }
     if (df) {
+        aw_l3_xr_out = NULL;
+        xr_cur = NULL;
         dspmp3_close();
         pl->dsp_direct = FALSE;
         pl->dsp_ahead = 0;

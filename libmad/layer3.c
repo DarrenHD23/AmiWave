@@ -2564,6 +2564,16 @@ void (*volatile aw_l3_spec_only)(mad_fixed_t (*xr)[576], unsigned int nch, unsig
 /* AmiWave: set by mp3spec.c for frames whose spectrum it skips: only the
    bit reservoir is kept up to date, nothing is decoded */
 volatile int aw_l3_md_only;
+/* AmiWave: set for the DSP3210 decoder (src/dspmp3.c): each granule's
+   channel, ready for alias reduction (requantized, stereo done, short
+   blocks reordered), goes to the hook with what the DSP needs to finish
+   it: the block type of subbands 0-1 and of 2-31 (2 = short), the
+   subbands the alias reduction covers (its butterflies sit between
+   subband b-1 and b for 1 <= b < alias), and how many subbands may be
+   non-zero (the rest are). Returning 1 skips the rest here. */
+int (*volatile aw_l3_xr_out)(unsigned int gr, unsigned int ch, mad_fixed_t const xr[576],
+                             unsigned int bt_lo, unsigned int bt_hi,
+                             unsigned int alias, unsigned int sblimit);
 
 # if !defined(AW_L3_SPECTRUM)
 /* AmiWave: the graphic equaliser. The player points this at 576 gains for
@@ -2711,6 +2721,14 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
 # if !defined(AW_L3_SPECTRUM)
 	if (aw_eq_gain) aw_eq_apply(xr[ch], channel, 576);
 # endif
+	if (aw_l3_xr_out) {
+	  int mixed = (channel->flags & mixed_block_flag) != 0;
+	  i = 576;
+	  while (i > 36 && xr[ch][i - 1] == 0)
+	    --i;
+	  if (aw_l3_xr_out(gr, ch, xr[ch], mixed ? 0 : 2, 2, mixed ? 2 : 0, (i + 17) / 18))
+	    continue;
+	}
 
 # if !defined(OPT_STRICT)
 	/*
@@ -2730,6 +2748,10 @@ enum mad_error III_decode(struct mad_bitptr *ptr, struct mad_frame *frame,
 # if !defined(AW_L3_SPECTRUM)
 	if (aw_eq_gain) aw_eq_apply(xr[ch], channel, nz[ch]);
 # endif
+	if (al > 576) al = 576;
+	if (aw_l3_xr_out &&
+	    aw_l3_xr_out(gr, ch, xr[ch], channel->block_type, channel->block_type, al / 18, al < 36 ? 2 : al / 18))
+	  continue;
 	III_aliasreduce(xr[ch], al < 576 ? al : 576);
       }
 
