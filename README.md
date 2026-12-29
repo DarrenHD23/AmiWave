@@ -96,7 +96,9 @@ no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
   The Z3660 needs firmware beta 21 or newer for dsp3210mpeg.device.
   If the device doesn't get the DSP going (it then gives no buffer back for
   6 seconds), AmiWave starts the decoder again by itself, up to twice
-  ("DSP didn't start - trying again"); a file carries on from where it was.
+  ("DSP not answering - starting it again"); a file carries on from where it
+  was. The same if it stops mid-track (no buffer back for 5 seconds), up to 5
+  times a track.
   With Show timings, `Holds n back n` shows the buffers the driver holds
   and has given back.
 - **Settings ▸ Paula sound to AHI (DSP3210mpeg)** (68k builds): dsp3210mpeg

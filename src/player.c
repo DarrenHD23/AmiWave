@@ -1037,6 +1037,8 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     int mtail = 0;
     int fresh = 1;                      /* a new decoder (mhimdev: the DSP isn't started) */
     int dsp_check = 0, dsp_retries = 0; /* mhimdev: watch a fresh start for a DSP that didn't wake */
+    ULONG last_ret = 0, ret_t = 0;      /* mhimdev: when a buffer last came back (1/50 s) */
+    int stalls = 0;                     /* mhimdev: restarts after it stopped mid-track */
     ULONG base_ms = 0;
     BYTE sig;
     APTR h = NULL;
@@ -1237,6 +1239,23 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
            one gives back about one a second. 6 s of playing with none back:
            a new decoder (the DSP started again), and the file from where it
            was (a stream carries on), at most twice */
+        /* ... and dsp3210mpeg can also stop mid-track (no error, its play
+           task just waits for ever: through Paula too). Holding buffers,
+           none back for 5 s: started again the same way, from where it was
+           playing, up to 5 times a track */
+        if (mdev && started && returned != last_ret) { last_ret = returned; ret_t = ticks50(); }
+        if (mdev && started && returned && !eof && queued >= 2 && stalls < 5 &&
+            ticks50() - ret_t > 250 && ticks50() - play_t0 > 250) {
+            ULONG at = ps->elapsed_ms;
+            stalls++;
+            dsp_check = 1;
+            dsp_retries = 0;
+            returned = 0;                       /* taken as a fresh start below */
+            last_ret = 0;
+            play_t0 = ticks50() - 301;          /* ... and at once */
+            base_ms = at;                       /* from where it was playing */
+            qbytes = 0;
+        }
         if (mdev && dsp_check && started && !returned && ticks50() - play_t0 > 300) {
             if (dsp_retries >= 2) dsp_check = 0;
             else {
@@ -1246,7 +1265,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 Delay(3);
                 mhi_free_decoder(b, h);
                 h = NULL;
-                set_state(pl, PS_BUFFERING, "DSP didn't start - trying again");
+                set_state(pl, PS_BUFFERING, "DSP not answering - starting it again");
                 Delay(25);
                 for (i = 0; i < 6 && !(nh = mhi_alloc_decoder(b, FindTask(NULL), 1UL << sig)); i++) Delay(10);
                 if (!nh) { mhi_failed(pl, ": the DSP didn't start"); *failed = 1; break; }
