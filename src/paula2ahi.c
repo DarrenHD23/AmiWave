@@ -29,6 +29,7 @@
 #include <proto/exec.h>
 #include <proto/dos.h>
 #include <string.h>
+#include <stdio.h>
 
 #include "platform.h"
 #include "paula2ahi.h"
@@ -78,6 +79,7 @@ static struct Task *mixer;
 static volatile int mixer_quit, mixer_running, mixer_began;
 static BYTE mixer_sig = -1;
 static volatile unsigned long played;
+static volatile unsigned long n_in, n_sent, n_back, n_lost;    /* for Show timings */
 
 static ULONG ticks(void)                /* 1/50 s, from the DOS clock */
 {
@@ -147,6 +149,7 @@ static void p2a_beginio(struct IORequest *io __asm("a1"), struct Device *dev __a
             Forbid();
             AddTail(&chan[c], &io->io_Message.mn_Node);
             active_mask |= 1UL << c;
+            n_in++;
             Permit();
             /* the device writes its channels in a row: wake the mixer for
                the last of them only */
@@ -225,11 +228,12 @@ static void mixer_entry(void)
            carries on instead of everything waiting for it */
         for (i = 0; i < NBLK; i++)
             if (busy[i]) {
-                if (CheckIO((struct IORequest *)req[i])) { WaitIO((struct IORequest *)req[i]); busy[i] = 0; }
+                if (CheckIO((struct IORequest *)req[i])) { WaitIO((struct IORequest *)req[i]); busy[i] = 0; n_back++; }
                 else if ((LONG)(ticks() - due[i]) > 0) {
                     AbortIO((struct IORequest *)req[i]);
                     WaitIO((struct IORequest *)req[i]);
                     busy[i] = 0;
+                    n_lost++;
                 }
             }
 
@@ -379,6 +383,7 @@ static void mixer_entry(void)
                 r->ahir_Link = busy[cur ^ 1] ? req[cur ^ 1] : NULL;
                 SendIO((struct IORequest *)r);
                 busy[cur] = 1;
+                n_sent++;
                 /* its own length, after the one before it, and 2 s to spare */
                 due[cur] = (busy[cur ^ 1] ? due[cur ^ 1] : ticks()) +
                            (ULONG)fill * 50 / (rate ? rate : 44100) + 100;
@@ -445,6 +450,18 @@ static void mixer_entry(void)
 
 int p2a_active(void) { return diverting; }
 unsigned long p2a_count(void) { return played; }
+
+void p2a_stats(char *s)
+{
+    int c, w = 0;
+    struct Node *n;
+    Forbid();
+    for (c = 0; c < 4; c++) for (n = chan[c].lh_Head; n && n->ln_Succ; n = n->ln_Succ) w++;
+    Permit();
+    /* writes in / given back / waiting; AHI buffers sent / back / lost */
+    sprintf(s, "AHI %lu %lu %d  %lu/%lu x%lu", (unsigned long)n_in, (unsigned long)played, w,
+            (unsigned long)n_sent, (unsigned long)n_back, (unsigned long)n_lost);
+}
 
 static void err_set(char *err, int len, const char *s)
 {
@@ -542,5 +559,6 @@ int p2a_enable(int on, char *err, int errlen)
 }
 int p2a_active(void) { return 0; }
 unsigned long p2a_count(void) { return 0; }
+void p2a_stats(char *s) { s[0] = 0; }
 
 #endif

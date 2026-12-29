@@ -8,5 +8,7 @@ int  p2a_enable(int on, char *err, int errlen);
 int  p2a_active(void);
 /* requests it has played since it was turned on (for Show timings) */
 unsigned long p2a_count(void);
+/* a short line of counts (at least 48 bytes) */
+void p2a_stats(char *s);
 
 #endif

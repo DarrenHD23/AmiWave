@@ -1218,6 +1218,11 @@ static void build_texts(const char **title, const char **artist, char *status, i
                 char q[40];
                 sprintf(q, "Holds %u back %lu", (unsigned)app.ps.mhi_held, (unsigned long)app.ps.mhi_back);
                 perf_add(q);
+                if (p2a_active()) {
+                    static char q2[64];
+                    p2a_stats(q2);
+                    perf_add(q2);
+                }
             }
             if (app.ps.mhi_dry) {
                 char q[40];
