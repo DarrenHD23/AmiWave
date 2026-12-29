@@ -195,6 +195,7 @@ static void mixer_entry(void)
     int busy[NBLK] = { 0 }, cur = 0, ahi_open = 0, fill = 0, i;
     ULONG rate = 0, clock = SysBase->ex_EClockFrequency * 5;   /* the Paula clock */
     ULONG idle = 0, last_mask = 0, stale = 0;
+    int quiet = 1;                  /* silence was the last thing sent */
 
     if (!clock) clock = 3546895;
     mixer_sig = AllocSignal(-1);
@@ -319,7 +320,18 @@ static void mixer_entry(void)
            as it holds 1/8 s (the device's own buffers are tiny: sent one by
            one, AHI got a buffer every 26 ms, which cost a lot), or when the
            device has stopped sending */
-        if (moved) stale = 0;
+        if (moved) { stale = 0; quiet = 0; }
+        /* the device stopped sending (end of a track, or the DSP stopped):
+           end with a quarter of a second of silence. Some AHI drivers (the Z3660's)
+           leave the card playing its last buffer round and round once AHI
+           has nothing more - that should be silence, not the music */
+        if (!moved && !fill && !quiet && ahi_open && !busy[cur] && !busy[cur ^ 1] && stale >= 3) {
+            int nfr = (int)((rate ? rate : 44100) / 4);
+            if (nfr > BLOCK_FRAMES) nfr = BLOCK_FRAMES;
+            memset(buf[cur], 0, (size_t)nfr * 4);
+            fill = nfr;
+            quiet = 1;
+        }
         if (fill && !busy[cur] &&
             (fill >= BLOCK_FRAMES ||
              (!busy[cur ^ 1] && (fill >= (int)((rate ? rate : 44100) / 8) || stale >= 3)))) {
@@ -373,6 +385,7 @@ static void mixer_entry(void)
                 /* idle with AHI open: look again now and then, to let it go */
                 if (!(SetSignal(0, 0) & w)) Delay(2);
                 SetSignal(0, w);
+                stale++;
             } else
                 Wait(w);            /* AHI replies on the port, the device signals */
         }
