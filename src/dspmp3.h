@@ -36,7 +36,7 @@ BOOL dspmp3_submit(const void *sbsample, int nch, int nslots, WORD *direct, int 
                    const void *xr);
 
 /* the alias reduction and IMDCT on the DSP too: xr block i (0 ..
-   DSPMP3_XRBUFS - 1), NULL when that is off (ENV:AmiWave/DSPIMDCT = off).
+   DSPMP3_XRBUFS - 1), NULL when that is off (unless ENV:AmiWave/DSPIMDCT = on).
    The block is { 4 x { block type of subbands 0-1, of 2-31, alias,
    sblimit } }, then xr[2 granules][2 channels][576]; given to submit,
    the DSP makes sbsample from it (as floats) first */

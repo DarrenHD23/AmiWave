@@ -235,8 +235,9 @@ BOOL dspmp3_open(char *err)
     for (i = 0; i < DSPMP3_QUEUE; i++) pcm[i] = dspmp3_alloc(PCM_BYTES);
     if (xr_off < 0) {
         char v[16];
-        xr_off = GetVar((STRPTR)"AmiWave/DSPIMDCT", (STRPTR)v, sizeof(v), 0) > 0 &&
-                 (v[0] == 'o' || v[0] == 'O') && (v[1] == 'f' || v[1] == 'F');
+        /* off unless asked for: on the AA3000+ the DSP can't keep up with it yet */
+        xr_off = !(GetVar((STRPTR)"AmiWave/DSPIMDCT", (STRPTR)v, sizeof(v), 0) > 0 &&
+                   (v[0] == 'o' || v[0] == 'O') && (v[1] == 'n' || v[1] == 'N'));
     }
     if (!xr_off && !xr_slow) {
         ovl = dspmp3_alloc(OV_BYTES);
