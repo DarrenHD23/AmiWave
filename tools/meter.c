@@ -118,6 +118,7 @@ static int measure(char *text)
     int pct = 0;
 
     label[0] = 0;
+    source = 0;
     if (!ext || !ext->list) { strcpy(text, "No ZZ9000 app runtime"); return 0; }
     for (;;) {
         memset(&info, 0, sizeof(info));
@@ -136,9 +137,13 @@ static int measure(char *text)
     first = 0;
     last_cpu = cpu;
     last_ms = ms;
+    /* as DSP Monitor: who at the top left (AmiWave, else the busiest app),
+       what on the bottom line */
+    if (aw) strcpy(label, "AmiWave");
+    else if (apps && top[0]) strcpy(label, top);
+    source = aw ? 1 : apps ? 2 : 0;
     if (!apps) strcpy(text, "No ARM apps running");
-    else sprintf(text, "%d%%  %lu app%s%s%s", pct, (unsigned long)apps, apps == 1 ? "" : "s",
-                 aw ? "  (AmiWave)" : top[0] ? "  " : "", aw ? "" : top);
+    else sprintf(text, "ZZ9000 ARM: %lu app%s running", (unsigned long)apps, apps == 1 ? "" : "s");
     return pct;
 }
 #endif
