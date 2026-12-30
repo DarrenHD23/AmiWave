@@ -182,6 +182,11 @@ $(B)/MHITest: tools/mhitest.c src/mhi.c src/mhi.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/mhitest.c src/mhi.c
 
+# DSPTest: AmiWave's MP3 synthesis on the DSP3210, checked against libmad (classic)
+$(B)/DSPTest: tools/dsptest.c $(B)/dspmp3.o $(B)/mad_synth.o
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/dsptest.c $(B)/dspmp3.o $(B)/mad_synth.o
+
 # MemSpeed: how fast Chip, Fast and motherboard RAM are (classic builds)
 $(B)/MemSpeed: tools/memspeed.c
 	@mkdir -p $(B)
@@ -212,6 +217,7 @@ dist: $(EXE)
 	if [ "$(TARGET)" = classic ]; then \
 	  $(MAKE) TARGET=$(TARGET) $(B)/MHITest && cp $(B)/MHITest $(DIST)/AmiWave/ || echo "note: MHITest not built"; \
 	  $(MAKE) TARGET=$(TARGET) $(B)/MemSpeed && cp $(B)/MemSpeed $(DIST)/AmiWave/ || echo "note: MemSpeed not built"; \
+	  $(MAKE) TARGET=$(TARGET) $(B)/DSPTest && cp $(B)/DSPTest $(DIST)/AmiWave/ || echo "note: DSPTest not built"; \
 	  $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/DSPMonitor && cp $(B)/DSPMonitor $(DIST)/AmiWave/ || echo "note: DSPMonitor not built"; \
 	  $(MAKE) TARGET=$(TARGET) $(B)/PPCMonitor && cp $(B)/PPCMonitor $(DIST)/AmiWave/ || echo "note: PPCMonitor not built"; \
 	  if [ -n "$(AAR_INC)" ]; then $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/ARMMonitor && cp $(B)/ARMMonitor $(DIST)/AmiWave/ || echo "note: ARMMonitor not built"; fi; \

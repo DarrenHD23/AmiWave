@@ -206,6 +206,13 @@ don't exist there. Android and iPhone/iPad: see
   mpega decoder, and with some polygons when the window was made small.
 - **MemSpeed** (classic archive): times how fast the CPU and the DSP3210 read
   and write each kind of RAM.
+- **DSPTest** (classic archive, a Shell command): runs AmiWave's MP3
+  synthesis on the DSP3210 without AmiWave, the way AmiWave uses it, and
+  checks every sample against libmad's on the 68k. `DSPTest P=10` runs 10
+  passes of 100 frames, one line each (`calculating synth, pass 1 - 0
+  errors`); `FRAMES=n` sets the frames a pass, `HALF` tries the half quality
+  module. It must be in AmiWave's folder (it loads `AmiWaveMP3.dsp` from
+  there); Ctrl-C stops it.
 
 ![AmiWave main window (mock-up)](docs/preview.png)
 
