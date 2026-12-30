@@ -4,7 +4,8 @@
  * The lines that go to T:AmiWave.log (AHI restarts, where the DSP's
  * buffers are, a crash report) and AmiWave's debug lines, as they happen,
  * in an ordinary window: drag it, size it, and Settings > Snapshot
- * windows keeps where it is (ENV:AmiWave/LogWindow.win). The last
+ * windows keeps where it is (ENV:AmiWave/LogWindow.win). Long lines
+ * wrap to the window's width (T:AmiWave.log keeps them whole). The last
  * LW_LINES lines are kept from the start, shown or not, so opening the
  * window later still shows what happened. Any task may add a line; the
  * GUI draws them.
@@ -86,10 +87,42 @@ ULONG logwin_sigmask(void)
     return m;
 }
 
+/* one stored line cut into rows that fit the window: at a space where
+   there is one, rows after the first indented. Returns the rows (start,
+   length), at most max */
+#define WRAP_MAX 12
+static int wrap(struct RastPort *rp, const char *t, WORD width, WORD fh, WORD indent,
+                const char **st, LONG *ln, int max)
+{
+    int n = 0;
+    LONG left = (LONG)strlen(t);
+    if (!left) { st[0] = t; ln[0] = 0; return 1; }
+    while (left > 0 && n < max) {
+        struct TextExtent te;
+        WORD w = n ? width - indent : width;
+        LONG fit = TextFit(rp, (STRPTR)t, left, &te, NULL, 1, w > 8 ? w : 8, fh + 1);
+        if (fit < 1) fit = 1;
+        if (fit < left) {
+            LONG k = fit;
+            while (k > fit / 2 && t[k] != ' ') k--;     /* back to a space */
+            if (t[k] == ' ' && k > fit / 2) fit = k;
+        }
+        if (n == max - 1) fit = left;                   /* the rest, cut by the window */
+        st[n] = t; ln[n] = fit; n++;
+        t += fit; left -= fit;
+        while (left > 0 && *t == ' ') { t++; left--; }
+    }
+    return n;
+}
+
 static void draw(void)
 {
     struct RastPort *rp;
-    WORD x0, y0, x1, y1, fh, base, rows, i;
+    WORD x0, y0, x1, y1, fh, base, rows, width, indent;
+    int i, k, got, skip;
+    static const char *rs[200];
+    static LONG rl[200];
+    static UBYTE rin[200];
     if (!win) return;
     rp = win->RPort;
     x0 = win->BorderLeft;
@@ -100,25 +133,35 @@ static void draw(void)
     fh = rp->TxHeight;
     base = rp->TxBaseline;
     rows = (y1 - y0 + 1 - 4) / fh;
+    if (rows > 200) rows = 200;
+    width = x1 - x0 - 6;
+    indent = TextLength(rp, (STRPTR)"  ", 2);
     SetAPen(rp, 0);
     RectFill(rp, x0, y0, x1, y1);
     SetAPen(rp, 1);
     SetBPen(rp, 0);
     SetDrMd(rp, JAM1);
     ObtainSemaphore(&lock);
-    if (scroll > count - rows) scroll = count - rows;
+    /* from the newest line back: skip `scroll` rows, then fill the window
+       bottom up */
     if (scroll < 0) scroll = 0;
-    for (i = 0; i < rows; i++) {
-        int k = count - scroll - rows + i;          /* oldest shown first */
-        const char *t;
-        struct TextExtent te;
-        LONG n, fit;
-        if (k < 0 || k >= count) continue;
-        t = lines[(head - count + k + LW_LINES) % LW_LINES];
-        n = (LONG)strlen(t);
-        fit = TextFit(rp, (STRPTR)t, n, &te, NULL, 1, x1 - x0 - 6, fh + 1);
-        Move(rp, x0 + 4, y0 + 2 + i * fh + base);
-        Text(rp, (STRPTR)t, fit);
+    got = 0;
+    skip = scroll;
+    for (k = count - 1; k >= 0 && got < rows; k--) {
+        const char *st[WRAP_MAX];
+        LONG ln[WRAP_MAX];
+        int n = wrap(rp, lines[(head - count + k + LW_LINES) % LW_LINES], width, fh, indent, st, ln, WRAP_MAX), j;
+        for (j = n - 1; j >= 0 && got < rows; j--) {
+            if (skip > 0) { skip--; continue; }
+            rs[got] = st[j]; rl[got] = ln[j]; rin[got] = j > 0; got++;
+        }
+    }
+    if (skip > 0) scroll -= skip;           /* scrolled past the oldest line */
+    for (i = 0; i < got; i++) {
+        WORD y = y0 + 2 + (rows - 1 - i) * fh + base;
+        if (got < rows) y -= (rows - got) * fh;     /* few lines: from the top */
+        Move(rp, x0 + 4 + (rin[i] ? indent : 0), y);
+        Text(rp, (STRPTR)rs[i], rl[i]);
     }
     dirty = 0;
     ReleaseSemaphore(&lock);

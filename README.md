@@ -526,7 +526,8 @@ change. If it still takes too much CPU:
   the lines written to `T:AmiWave.log` (AHI restarts, where the DSP's
   buffers are, a crash report) and AmiWave's debug lines (what it does
   while it starts, and the like). The last 300 lines are kept from the
-  start, so it shows them even when opened later. Size it and move it
+  start, so it shows them even when opened later. Long lines wrap to the
+  window's width, so it can be narrow. Size it and move it
   where you like, and Snapshot windows keeps it there; the mouse wheel or
   the cursor keys scroll back. Remembered between runs. (The debug lines
   go to the Shell as well with `ENV:AmiWave/Debug`, but only when AmiWave
