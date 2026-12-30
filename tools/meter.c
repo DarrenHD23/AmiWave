@@ -312,7 +312,7 @@ static void get_pens(struct Screen *scr)
         { 0x30, 0xd0, 0x40 }, { 0xff, 0xe0, 0x20 }, { 0xff, 0x90, 0x10 }, { 0xff, 0x28, 0x20 } };
     int i;
     cmap = scr->ViewPort.ColorMap;
-    if (GfxBase->LibNode.lib_Version < 39 || !cmap) return;
+    if (((struct Library *)GfxBase)->lib_Version < 39 || !cmap) return;
     have_ramp = 1;
     for (i = 0; i < NRAMP; i++) {
         int seg = i * 3 / (NRAMP - 1), f;
@@ -332,7 +332,7 @@ static void get_pens(struct Screen *scr)
 static void free_pens(void)
 {
     int i;
-    if (!cmap || GfxBase->LibNode.lib_Version < 39) return;
+    if (!cmap || ((struct Library *)GfxBase)->lib_Version < 39) return;
     for (i = 0; i < NRAMP; i++) if (ramp[i] >= 0) ReleasePen(cmap, ramp[i]);
     if (ground >= 0) ReleasePen(cmap, ground);
     if (grid >= 0) ReleasePen(cmap, grid);

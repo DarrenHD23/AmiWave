@@ -143,7 +143,9 @@ but Android may stop an app that has been in the background for a long time.
   68k time it took (`68k spectrum` under the buttons).
 - In the classic and Vampire builds, the visualiser's FFT runs every other
   picture at 25 a second (the bars carry on from the last one between):
-  half the `fft` time.
+  half the `fft` time. Not when a PowerPC card is decoding or drawing: then
+  it runs every picture, as on AmigaOS 4 and MorphOS, which always have the
+  full visualisers.
 - The LHA archives no longer hold directory entries (Amiga LhA made an empty
   file called AmiWave from them).
 - The settings AmiWave reads from environment variables are listed in

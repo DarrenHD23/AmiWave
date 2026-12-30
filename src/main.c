@@ -2209,9 +2209,12 @@ static void update_vis_levels(void)
                 }
             } else {
 #if defined(__mc68000__) && !defined(AW_EMU68) && !defined(__AROS__)
-                /* 68k and Vampire (and the PowerPC cards, whose window is the
-                   68k's): the FFT every other picture at 25 a second */
-                vis_half_fft = !app.slowfps;
+                /* 68k and Vampire: the FFT every other picture at 25 a
+                   second. With a PowerPC card doing the decoding or the
+                   drawing, the 68k has the time for one every picture: the
+                   bars then follow the beat as closely as on OS4 and MorphOS */
+                vis_half_fft = !app.slowfps && !(ppc_gfx && app.ppcgfx && hq_active) &&
+                               strcmp(disp_decoder, "PPC") != 0;
 #endif
                 vis_update_spectrum(&vis, vis_window);
             }
