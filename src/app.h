@@ -63,6 +63,14 @@ void  plwin_cleanup(void);         /* free the file requester etc. */
 void  plwin_add_files(void);       /* file requester, adds to the playlist */
 void  plwin_remove(LONG index);     /* removes an entry (stops it if it plays) */
 
+/* logwin.c: the log window */
+void  logwin_init(void);
+BOOL  logwin_open(void);
+void  logwin_close(void);
+BOOL  logwin_handle(ULONG sigs);         /* TRUE: closed with its gadget */
+ULONG logwin_sigmask(void);
+BOOL  logwin_box(char *out);
+
 /* envwin.c: the ENV: variables AmiWave uses, to set or save */
 BOOL  envwin_open(void);
 void  envwin_close(void);

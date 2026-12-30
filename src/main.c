@@ -3171,8 +3171,8 @@ static void menu_pick(UWORD code)
         case MI_TIMINGS: app.timings = (it->Flags & CHECKED) ? 1 : 0; render(); break;
         case MI_LOGWIN:
             log_win = (it->Flags & CHECKED) ? 1 : 0;
-            if (log_win && !aw_logwin_open()) log_win = 0;
-            if (!log_win) aw_logwin_close();
+            if (log_win && !logwin_open()) { log_win = 0; sync_menus(); }
+            if (!log_win) logwin_close();
             break;
         case MI_NET8: case MI_NET16: case MI_NET32: case MI_NET64: case MI_NET128:
             /* used from the next connection on */
@@ -3223,6 +3223,11 @@ static void snapshot_windows(void)
             strncat(got, ", ", sizeof(got) - strlen(got) - 1);
             strncat(got, title[k], sizeof(got) - strlen(got) - 1);
         }
+    }
+    {
+        char v[48];
+        if (logwin_box(v) && SetVar((STRPTR)"AmiWave/LogWindow.win", (STRPTR)v, strlen(v), GVF_GLOBAL_ONLY | GVF_SAVE_VAR))
+            strncat(got, ", log", sizeof(got) - strlen(got) - 1);
     }
     aw_strlcpy(dsp_note, got, sizeof(dsp_note));
     decoder_note = 100;
@@ -4297,6 +4302,7 @@ static void reopen_main_window(void)
 /* with ENV:AmiWave/Debug set, AmiWave says in the Shell what it is doing
    while it starts (to find where a start goes wrong) */
 static int dbg_on = -1;
+static int from_shell;
 #ifdef __amigaos4__
 /* OS4 start-up trace: these run before main(), around the start-up code
    that opens the system libraries, so a start that ends silently shows
@@ -4322,12 +4328,14 @@ static void dbg(const char *what)
         char v[8];
         dbg_on = GetVar((STRPTR)"AmiWave/Debug", (STRPTR)v, sizeof(v), 0) >= 0;
     }
-    if (aw_logwin_is_open()) {          /* the log window shows them all */
+    {                                   /* the log window keeps them all */
         char l[200];
         sprintf(l, "AmiWave: %.180s\n", what);
         aw_logwin_put(l);
     }
-    if (dbg_on && Output()) {
+    /* in the Shell too with ENV:AmiWave/Debug, but only when started from
+       one: from Workbench Output() would open a console window of its own */
+    if (dbg_on && from_shell && Output()) {
         PutStr((STRPTR)"AmiWave: ");
         PutStr((STRPTR)what);
         PutStr((STRPTR)"\n");
@@ -4381,9 +4389,10 @@ int main(int argc, char **argv)
     InitSemaphore(&app.ps.lock);
     (void)version;
 
-    load_prefs();
-    if (log_win && !aw_logwin_open()) log_win = 0;
+    from_shell = argc > 0;
+    logwin_init();                  /* its lines are kept from the start */
     dbg("main started");
+    load_prefs();
     if (paula2ahi && !p2a_enable(1, NULL, 0)) paula2ahi = 0;
     dbg("prefs read");
     norm_w = pref_w;
@@ -4461,6 +4470,7 @@ int main(int argc, char **argv)
     obtain_pens();
     render();
     dbg("first frame drawn");
+    if (log_win && !logwin_open()) log_win = 0;
 
     if (newargs > 0) app_play(first_new);
 
@@ -4483,7 +4493,8 @@ int main(int argc, char **argv)
         ULONG plsig = plwin_sigmask();
         ULONG rsig = radiowin_sigmask();
         ULONG esig = envwin_sigmask();
-        ULONG sigs = Wait(winsig | timsig | plsig | rsig | esig | app.ps.gui_sigmask | SIGBREAKF_CTRL_C);
+        ULONG lsig = logwin_sigmask();
+        ULONG sigs = Wait(winsig | timsig | plsig | rsig | esig | lsig | app.ps.gui_sigmask | SIGBREAKF_CTRL_C);
 
         if (sigs & SIGBREAKF_CTRL_C) { dbg("Ctrl-C"); quit = TRUE; }
         if (sigs & app.ps.gui_sigmask) status_changed();
@@ -4493,6 +4504,7 @@ int main(int argc, char **argv)
         if (plsig && (sigs & plsig)) plwin_handle();
         if (rsig && (sigs & rsig)) radiowin_handle(sigs);
         if (esig && (sigs & esig)) envwin_handle();
+        if (lsig && (sigs & lsig) && logwin_handle(sigs)) { log_win = 0; sync_menus(); }
         if (sigs & timsig) {
             if (CheckIO((struct IORequest *)timereq)) {
                 WaitIO((struct IORequest *)timereq);
@@ -4587,6 +4599,7 @@ out:
     plwin_cleanup();
     radiowin_cleanup();
     envwin_close();
+    logwin_close();
     skinwin_free(&skw);
     if (skin_loaded) skin_free(&skin_cur);
     if (timereq) {
@@ -4620,6 +4633,5 @@ out:
     pl_clear(&app.pl);
     pl_clear(&app.favs);
     if (sigbit >= 0) FreeSignal(sigbit);
-    aw_logwin_close();
     return rc;
 }

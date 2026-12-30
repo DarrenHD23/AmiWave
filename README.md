@@ -524,9 +524,13 @@ change. If it still takes too much CPU:
   writes them to ENVARC: as well; an empty value or "(not set)" removes one.
 - **Settings ▸ Show log window** opens a window that shows, as they happen,
   the lines written to `T:AmiWave.log` (AHI restarts, where the DSP's
-  buffers are, a crash report) and AmiWave's debug lines (what it is doing
-  while it starts, and the like). Its close gadget hides it until the next
-  line; untick the menu item to close it for good. Remembered between runs.
+  buffers are, a crash report) and AmiWave's debug lines (what it does
+  while it starts, and the like). The last 300 lines are kept from the
+  start, so it shows them even when opened later. Size it and move it
+  where you like, and Snapshot windows keeps it there; the mouse wheel or
+  the cursor keys scroll back. Remembered between runs. (The debug lines
+  go to the Shell as well with `ENV:AmiWave/Debug`, but only when AmiWave
+  was started from a Shell.)
 - **Settings ▸ Show timings** (key `I`) puts the time per frame in the status
   line: `draw` (building the picture), `copy` (getting it to the screen),
   `fft` (the spectrum maths), all in milliseconds, the frames drawn per

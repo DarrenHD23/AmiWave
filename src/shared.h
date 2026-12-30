@@ -123,9 +123,8 @@ void player_quit(struct PlayerShared *ps);
 /* small string helper used everywhere */
 void aw_strlcpy(char *dst, const char *src, LONG size);
 
-/* the log window (player.c): debug lines and what goes to T:AmiWave.log */
-BOOL aw_logwin_open(void);
-void aw_logwin_close(void);
+/* the log window (logwin.c): debug lines and what goes to T:AmiWave.log;
+   any task may add lines */
 BOOL aw_logwin_is_open(void);
 void aw_logwin_put(const char *line);
 
