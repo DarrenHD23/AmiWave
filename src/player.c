@@ -30,6 +30,7 @@
 #include "dspmp3.h"
 #include "mp3spec.h"
 #include "paula2ahi.h"
+#include "awversion.h"
 
 /* ---- minimal ahi.device definitions (from AHI's devices/ahi.h) ---- */
 #define AHI_DEVNAME      "ahi.device"
@@ -223,6 +224,123 @@ static void aw_log(const char *what, struct Player *pl)
     Write(f, line, (LONG)strlen(line));
     Close(f);
 }
+
+/* ---- a crash in the player (68k) ------------------------------------
+   The player process's trap handler: instead of the Software Failure
+   requester, what crashed and where goes into T:AmiWave.log (the program
+   counter as an offset that the build's link map turns into a function,
+   the registers, the stack), the DSP is let go and the player stops. */
+#if defined(__mc68000__) && !defined(__AROS__) && !defined(__MORPHOS__)
+ULONG aw_crash_regs[16];            /* d0-d7, a0-a6, usp */
+ULONG aw_crash_trap, aw_crash_pc, aw_crash_ea;
+UWORD aw_crash_sr, aw_crash_fmt;
+ULONG aw_crash_stack[1024];         /* the stack the report runs on */
+static volatile const char *crash_where;
+static struct PlayerShared *crash_ps;
+void aw_crash_land(void);
+void aw_trap(void);
+
+/* supervisor mode: (sp) the trap number, then the exception frame (SR, PC,
+   format/vector; formats 2, 3 and 4 have an address at 8). Back to user
+   mode in aw_crash_land, on a stack of its own */
+__asm__(
+    "   .text\n"
+    "   .even\n"
+    "   .globl _aw_trap\n"
+    "_aw_trap:\n"
+    "   movem.l %d0-%d7/%a0-%a6,_aw_crash_regs\n"
+    "   move.l  %usp,%a0\n"
+    "   move.l  %a0,_aw_crash_regs+60\n"
+    "   move.l  (%sp)+,_aw_crash_trap\n"
+    "   move.w  (%sp),_aw_crash_sr\n"
+    "   move.l  2(%sp),_aw_crash_pc\n"
+    "   move.w  6(%sp),_aw_crash_fmt\n"
+    "   move.l  8(%sp),_aw_crash_ea\n"
+    "   lea     _aw_crash_stack+4000,%a0\n"
+    "   move.l  %a0,%usp\n"
+    "   move.l  #_aw_crash_land,2(%sp)\n"
+    "   andi.w  #0xd8ff,(%sp)\n"        /* user mode, interrupts on, no trace */
+    "   rte\n");
+
+static void crash_line(BPTR f, const char *s) { Write(f, (APTR)s, (LONG)strlen(s)); }
+
+void aw_crash_land(void)
+{
+    BPTR f;
+    char line[200];
+    int i;
+    ULONG base = (ULONG)&aw_crash_land;
+    f = Open((STRPTR)"T:AmiWave.log", MODE_READWRITE);
+    if (f) {
+        const char *what = aw_crash_trap == 2 ? "bus error" : aw_crash_trap == 3 ? "address error" :
+                           aw_crash_trap == 4 ? "illegal instruction" : aw_crash_trap == 5 ? "divide by zero" :
+                           aw_crash_trap == 8 ? "privilege violation" : aw_crash_trap == 10 ? "line A" :
+                           aw_crash_trap == 11 ? "line F" : "trap";
+        Seek(f, 0, OFFSET_END);
+        sprintf(line, "\n*** AmiWave Player crashed: %s (trap %lu), %s\n", what, (unsigned long)aw_crash_trap,
+                "AmiWave " AW_VERSION " " AW_DATE AW_BUILD);
+        crash_line(f, line);
+        sprintf(line, "PC %08lx = aw_crash_land %+ld   SR %04x  frame %04x  address %08lx\n",
+                (unsigned long)aw_crash_pc, (long)(aw_crash_pc - base), aw_crash_sr, aw_crash_fmt,
+                (unsigned long)aw_crash_ea);
+        crash_line(f, line);
+        sprintf(line, "decoder: %s   doing: %s\n", crash_ps ? crash_ps->decoder : "?",
+                crash_where ? (const char *)crash_where : "-");
+        crash_line(f, line);
+        for (i = 0; i < 16; i += 4) {
+            static const char *const nm[4] = { "D0", "D4", "A0", "A4" };
+            sprintf(line, "%s  %08lx %08lx %08lx %08lx\n", nm[i / 4], (unsigned long)aw_crash_regs[i],
+                    (unsigned long)aw_crash_regs[i + 1], (unsigned long)aw_crash_regs[i + 2], (unsigned long)aw_crash_regs[i + 3]);
+            crash_line(f, line);
+        }
+        if (aw_crash_pc >= 0x200 && !(aw_crash_pc & 1)) {
+            UWORD *c = (UWORD *)aw_crash_pc;
+            sprintf(line, "code at PC: %04x %04x %04x %04x\n", c[0], c[1], c[2], c[3]);
+            crash_line(f, line);
+        }
+        /* the stack: code addresses in it (as offsets) are where it came from */
+        {
+            ULONG *sp = (ULONG *)aw_crash_regs[15];
+            if (!((ULONG)sp & 1) && (ULONG)sp >= 0x1000) {
+                crash_line(f, "stack (calls as aw_crash_land +/- offset):\n");
+                for (i = 0; i < 48; i++) {
+                    ULONG v = sp[i];
+                    long off = (long)(v - base);
+                    if (off > -1500000L && off < 1500000L && !(v & 1))
+                        sprintf(line, "  sp+%03d  %08lx  (%+ld)\n", i * 4, (unsigned long)v, off);
+                    else
+                        sprintf(line, "  sp+%03d  %08lx\n", i * 4, (unsigned long)v);
+                    crash_line(f, line);
+                }
+            }
+        }
+        Close(f);
+    }
+#if !defined(AW_NO_DSP)
+    dspmp3_abandon();
+    dspmp3_close();                 /* the DSP free for DSPTest and the rest */
+#endif
+    if (crash_ps) {
+        ObtainSemaphore(&crash_ps->lock);
+        aw_strlcpy(crash_ps->message, "The player crashed: details in T:AmiWave.log", AW_STR);
+        crash_ps->state = PS_ERROR;
+        ReleaseSemaphore(&crash_ps->lock);
+        if (crash_ps->gui_task) Signal(crash_ps->gui_task, crash_ps->gui_sigmask);
+    }
+    Wait(0);                        /* as the Suspend button would */
+}
+
+static void crash_catch(struct PlayerShared *ps)
+{
+    struct Task *t = FindTask(NULL);
+    crash_ps = ps;
+    t->tc_TrapCode = (APTR)aw_trap;
+}
+#define CRASH_WHERE(s) (crash_where = (s))
+#else
+#define crash_catch(ps) ((void)0)
+#define CRASH_WHERE(s) ((void)0)
+#endif
 
 /* ---- AHI ----------------------------------------------------------- */
 
@@ -2575,8 +2693,14 @@ static int play(struct Player *pl)
     if (ps->decoder_pref == DEC_DSP) {
         char err[128];
         err[0] = 0;
+        CRASH_WHERE("68k+DSP: allocating its frames");
         df = dspmp3_alloc(sizeof(struct DspFrames));
+        CRASH_WHERE("68k+DSP: opening the DSP");
         if (df && dspmp3_open(err, ps->dsp_half)) {
+            char how[200];
+            CRASH_WHERE("68k+DSP: setting up");
+            dspmp3_describe(how, sizeof(how));
+            aw_log(how, pl);
             pl->dsp_sps = dspmp3_slot_frames();
             xr_half = pl->dsp_sps == 16;
             dsp_frames_init(df);
@@ -2601,6 +2725,7 @@ static int play(struct Player *pl)
 #ifdef __mc68000__
             if (pl->dsp_direct) CacheClearE(pl->buf[pl->cur], AUDIO_BYTES, CACRF_ClearD);
 #endif
+            CRASH_WHERE("68k+DSP: decoding");
         } else {
             dspmp3_free(df);
             df = NULL;
@@ -2744,13 +2869,16 @@ static int play(struct Player *pl)
                         if (nd > ns) nd = ns;
                     }
                 }
+                CRASH_WHERE("68k+DSP: handing a frame to the DSP");
                 ok = dspmp3_submit(fp->sbsample, MAD_NCHANNELS(&fp->header), ns, dst, nd,
                                    xr_used ? dspmp3_xr(dsub % DSP_NFR) : NULL);
                 if (ok) pl->dsp_ahead += ns * pl->dsp_sps;
             }
             if (!ok) { dsp_giveup(pl, &df, d); continue; }
             dsub++;
+            CRASH_WHERE("68k+DSP: taking the DSP's sound");
             while (dsp_output(pl, 0)) ;
+            CRASH_WHERE("68k+DSP: decoding");
         } else
             mad_synth_frame(&d->synth, &d->frame);
         t_c = pl_eclock();
@@ -2832,6 +2960,7 @@ static void player_entry(void)
     struct Player *pl;
     struct PlayerShared *ps = g_ps;
 
+    crash_catch(ps);
     pl = AllocVec(sizeof(struct Player), MEMF_ANY | MEMF_CLEAR);
     if (pl) pl->dec = AllocVec(sizeof(struct Decoder), MEMF_ANY | MEMF_CLEAR);
 

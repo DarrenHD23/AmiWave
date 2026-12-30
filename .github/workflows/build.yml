@@ -152,6 +152,11 @@ jobs:
           name: AmiWave-classic
           path: AmiWave-classic.*
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AmiWave-classic-map
+          path: build/classic/AmiWave.map
+
   # The other systems, each from its own cross compiler image.
   ports:
     if: "!contains(github.event.head_commit.message, '[classic]')"

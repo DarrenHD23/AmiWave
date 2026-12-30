@@ -11,6 +11,8 @@
 #include <proto/exec.h>
 #include "shared.h"
 #include "dspmp3.h"
+#include <stdio.h>
+#include <string.h>
 
 #ifndef AW_NO_DSP
 
@@ -22,6 +24,7 @@
 #include <proto/dos.h>
 #include <clib/alib_protos.h>
 #include <string.h>
+#include <stdio.h>
 
 #define MODULE_FULL "PROGDIR:AmiWaveMP3.dsp"
 #define MODULE_HALF "PROGDIR:AmiWaveMP3h.dsp"
@@ -132,8 +135,7 @@ static BYTE dev_cmd(UWORD cmd, APTR data)
    written over: the "IO after close" alerts). The A3000's own 32-bit RAM
    and Chip RAM are always right. So by default: the A3000's RAM, else Chip
    RAM; the card's only with ENV:AmiWave/DSPRAM = "card".
-   Each block starts with { MemHeader, size } so dspmp3_free() can give it
-   back. */
+   Each block starts with { 0, size } so dspmp3_free() can give it back. */
 static int use_board = -1;              /* 1 board (default), 0 card, 2 chip */
 int dspmp3_ram = -1;                    /* see dspmp3.h */
 
@@ -176,12 +178,28 @@ APTR dspmp3_alloc(ULONG size)
     choose_ram();
     size += 16;                                 /* the header, keeping 16-byte alignment */
     if (use_board == 1) {
+        /* a free piece of the A3000's RAM, taken through exec's own AllocAbs
+           (not Allocate() on its MemHeader behind exec's back, which memory
+           patches that keep their own books don't survive). The free list
+           is only looked at, each piece checked to be inside the RAM */
         struct MemHeader *mh;
         Forbid();
         mh = board_mem();
-        if (mh) p = Allocate(mh, size);
+        if (mh) {
+            struct MemChunk *mc = mh->mh_First;
+            int n = 0;
+            ULONG lo = (ULONG)mh->mh_Lower, hi = (ULONG)mh->mh_Upper;
+            while (mc && n++ < 4096 && (ULONG)mc >= lo && (ULONG)mc < hi && !((ULONG)mc & 7)) {
+                ULONG a = ((ULONG)mc + 15) & ~15UL, end = (ULONG)mc + mc->mc_Bytes;
+                if (end <= hi && end > a && end - a >= size) {
+                    p = AllocAbs(size, (APTR)a);
+                    if (p) break;
+                }
+                mc = mc->mc_Next;
+            }
+        }
         Permit();
-        if (p) { p[0] = (ULONG)mh; p[1] = size; memset(p + 4, 0, size - 16); return p + 4; }
+        if (p) memset(p, 0, size);
     } else if (use_board == 0) {
         p = AllocMem(size, MEMF_FAST | MEMF_CLEAR);
         if (p && !dspmp3_reachable(p, size)) { FreeMem(p, size); p = NULL; }
@@ -189,6 +207,9 @@ APTR dspmp3_alloc(ULONG size)
     if (!p) p = AllocMem(size, MEMF_CHIP | MEMF_CLEAR);        /* slower, but always right */
     if (!p) return NULL;
     p[0] = 0; p[1] = size;
+    /* the zeroes out of the 68060's copyback cache now: pushed out later,
+       they would land on top of what the DSP has written meanwhile */
+    CacheClearE(p, size, CACRF_ClearD);
     return p + 4;
 }
 
@@ -197,8 +218,7 @@ void dspmp3_free(APTR mem)
     ULONG *p = (ULONG *)mem;
     if (!p) return;
     p -= 4;
-    if (p[0]) { Forbid(); Deallocate((struct MemHeader *)p[0], p, p[1]); Permit(); }
-    else FreeMem(p, p[1]);
+    FreeMem(p, p[1]);
 }
 
 static ULONG done_count(void)
@@ -266,6 +286,16 @@ void dspmp3_close(void)
 }
 
 int dspmp3_slot_frames(void) { return half ? 16 : 32; }
+
+/* for T:AmiWave.log: where the DSP's buffers ended up */
+void dspmp3_describe(char *out, int n)
+{
+    if (n < 200) { if (n) out[0] = 0; return; }
+    sprintf(out, "68k+DSP%s: RAM %s, IMDCT %s; sound %08lx, history %08lx, xr %08lx, overlap %08lx",
+             half ? " half" : "", use_board == 1 ? "A3000" : use_board == 2 ? "chip" : "card",
+             (ovl && !xr_slow) ? "on the DSP" : "on the 68k",
+             (unsigned long)pcm[0], (unsigned long)hist, (unsigned long)xrb[0], (unsigned long)ovl);
+}
 
 BOOL dspmp3_open(char *err, int want_half)
 {
@@ -508,6 +538,7 @@ void dspmp3_abandon(void) {}
 const WORD *dspmp3_result(int wait, int *nslots, int *ndirect) { (void)wait; (void)nslots; (void)ndirect; return NULL; }
 void dspmp3_release(void) {}
 void dspmp3_reset(void) {}
+void dspmp3_describe(char *out, int n) { if (n) out[0] = 0; }
 BOOL dspmp3_dead(void) { return TRUE; }
 int dspmp3_busy(void) { return -1; }
 

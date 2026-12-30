@@ -162,8 +162,9 @@ SMALL = main skinwin plwin radio radiowin envwin skin source tls cardin mp3info 
 $(SMALL:%=$(B)/%.o): COMMON = -Os -fomit-frame-pointer -Wall -Wno-pointer-sign -Isrc -Ilibmad
 endif
 
+# (the link map turns a crash's offset in T:AmiWave.log into a function)
 $(EXE): $(OBJ)
-	$(CC) $(LDFLAGS) -o $@ $(OBJ) $(LIBS)
+	$(CC) $(LDFLAGS) -Wl,-Map,$(B)/AmiWave.map -o $@ $(OBJ) $(LIBS)
 
 # the load meters (DSP and ARM: classic builds; PPC: classic, OS4, MorphOS)
 $(B)/DSPMonitor: tools/meter.c src/meter.h
