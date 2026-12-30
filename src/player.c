@@ -2173,9 +2173,21 @@ static int dsp_xr_hook(unsigned int gr, unsigned int ch, mad_fixed_t const xr[57
    exec's CopyMemQuick moves 16 bytes at a time with MOVE16, a burst that
    the A3000's own RAM and Chip RAM can't do (no burst mode: the access
    fault in T:AmiWave.log, and hangs) */
+static BOOL burst_ok(const void *p, ULONG bytes)
+{
+    ULONG a = (ULONG)p, b = a + bytes;
+    if (a < 0x00200000UL) return FALSE;                         /* Chip RAM */
+    if (b > 0x07000000UL && a < 0x08000000UL) return FALSE;     /* the A3000's own RAM */
+    return TRUE;                                                /* the CPU card's */
+}
+
 static void dsp_copy(ULONG *d, const ULONG *s, ULONG bytes)
 {
     ULONG n = bytes >> 4;
+    if (burst_ok(d, bytes) && burst_ok(s, bytes)) {             /* both in RAM that bursts */
+        CopyMemQuick((APTR)s, d, bytes);
+        return;
+    }
     while (n--) { d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = s[3]; d += 4; s += 4; }
     for (n = (bytes >> 2) & 3; n; n--) *d++ = *s++;
 }
