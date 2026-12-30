@@ -11,6 +11,8 @@
 #include <TargetConditionals.h>
 #endif
 
+const char *aw_choose_name;
+
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -129,17 +131,32 @@ static int scan_dir(const char *dir, int depth, void (*add)(const char *), int c
     return count;
 }
 
+#ifdef __ANDROID__
+static void (*aw_android_add)(const char *);
+static void android_got(const char *uri, const char *name)
+{
+    char l1[AW_STR];
+    aw_utf8_to_latin1(l1, (const unsigned char *)name, (long)strlen(name), sizeof(l1));
+    aw_choose_name = l1[0] ? l1 : NULL;
+    aw_android_add(uri);
+    aw_choose_name = NULL;
+}
+#endif
+
 int aw_choose_files(void (*add)(const char *utf8_path))
 {
     int n = 0;
 #ifdef __ANDROID__
-    const char *ext;
-    if (SDL_GetAndroidSDKVersion() >= 33) SDL_AndroidRequestPermission("android.permission.READ_MEDIA_AUDIO");
-    else SDL_AndroidRequestPermission("android.permission.READ_EXTERNAL_STORAGE");
-    n = scan_dir("/storage/emulated/0/Music", 0, add, n);
-    n = scan_dir("/storage/emulated/0/Download", 0, add, n);
-    ext = SDL_AndroidGetExternalStoragePath();
-    if (ext) n = scan_dir(ext, 0, add, n);
+    {   /* Android's media library: what it has found in Music, Download
+           and everywhere else in shared storage */
+        if (!aw_android_has_audio_permission()) {
+            SDL_AndroidRequestPermission(SDL_GetAndroidSDKVersion() >= 33 ? "android.permission.READ_MEDIA_AUDIO"
+                                                                           : "android.permission.READ_EXTERNAL_STORAGE");
+            if (!aw_android_has_audio_permission()) return -1;
+        }
+        aw_android_add = add;
+        n = aw_android_list_audio(android_got);
+    }
 #else
     char docs[1024];
     const char *home = getenv("HOME");

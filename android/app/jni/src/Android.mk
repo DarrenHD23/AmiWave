@@ -8,7 +8,7 @@ LOCAL_C_INCLUDES := $(LOCAL_PATH)/../SDL/include $(LOCAL_PATH)/aw/desktop $(LOCA
 LOCAL_CFLAGS := -O2 -Wno-pointer-sign -DHAVE_CONFIG_H -DFPM_64BIT -DOPT_ACCURACY
 LOCAL_SRC_FILES := \
     aw/desktop/dmain.c aw/desktop/dplayer.c aw/desktop/dsource.c aw/desktop/dradio.c \
-    aw/desktop/dtext.c aw/desktop/dfiles.c \
+    aw/desktop/dtext.c aw/desktop/dfiles.c aw/desktop/dandroid.c \
     aw/src/hqrender.c aw/src/rgbgfx.c aw/src/viz.c aw/src/vis.c aw/src/skin.c \
     aw/src/skinwin.c aw/src/inflate.c aw/src/fontdata.c aw/src/mp3info.c \
     aw/libmad/bit.c aw/libmad/fixed.c aw/libmad/frame.c aw/libmad/huffman.c \

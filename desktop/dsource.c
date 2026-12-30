@@ -106,6 +106,10 @@ static int file_open(struct DSource *s, const char *path)
 {
     unsigned char h[10];
     long start = 0, end;
+#ifdef __ANDROID__
+    if (!strncmp(path, "content://", 10)) s->f = aw_android_open(path);
+    else
+#endif
     s->f = SDL_RWFromFile(path, "rb");
     if (!s->f) { snprintf(s->error, sizeof(s->error), "Can't open %s", aw_display_name(path)); return -1; }
     if (SDL_RWread(s->f, h, 1, 10) == 10 && h[0] == 'I' && h[1] == 'D' && h[2] == '3') {

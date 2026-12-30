@@ -118,4 +118,13 @@ const char *aw_pref_dir(void);
 /* the folder the program and its skins are in (ends in a separator) */
 const char *aw_base_dir(void);
 
+/* Android: the media library (dandroid.c) */
+#ifdef __ANDROID__
+int aw_android_has_audio_permission(void);
+int aw_android_list_audio(void (*add)(const char *uri, const char *name));
+SDL_RWops *aw_android_open(const char *uri);
+#endif
+/* a name for the next file the chooser adds (NULL: from the file name) */
+extern const char *aw_choose_name;
+
 #endif

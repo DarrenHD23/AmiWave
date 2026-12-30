@@ -920,13 +920,16 @@ static void set_mode(int m)
 
 static void add_file_cb(const char *path)
 {
-    if (pl_find(&pl, path) < 0) pl_add(&pl, path, NULL);
+    if (pl_find(&pl, path) < 0) pl_add(&pl, path, aw_choose_name);
 }
 
 static void open_files(int play)
 {
     int before = pl.n;
-    aw_choose_files(add_file_cb);
+    if (aw_choose_files(add_file_cb) < 0) {
+        set_note("AmiWave needs \"Music and audio\" allowed: Settings, Apps, AmiWave, Permissions");
+        return;
+    }
     if (pl.n > before) {
         char t[64];
         list_save(&pl, "playlist.m3u");
@@ -935,7 +938,7 @@ static void open_files(int play)
         if (play && ps.state != PS_PLAYING) play_index(before);
     }
 #ifdef __ANDROID__
-    else set_note("No new MP3s in Music or Download");
+    else set_note("No new MP3s found on this device");
 #elif defined(AW_IOS)
     else set_note("Copy MP3s to AmiWave in the Files app first");
 #endif
