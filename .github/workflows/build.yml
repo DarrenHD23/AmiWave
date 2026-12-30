@@ -397,6 +397,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la
+          # a Mac or iOS job that GitHub couldn't give a runner: keep the last ones
+          ls AmiWave-mac.dmg >/dev/null 2>&1 || gh release download latest-build -R "$GITHUB_REPOSITORY" -p 'AmiWave-mac.*' || true
+          ls AmiWave-ios.ipa >/dev/null 2>&1 || gh release download latest-build -R "$GITHUB_REPOSITORY" -p 'AmiWave-ios.ipa' || true
           # whatever got built (a job that GitHub couldn't run leaves its file out)
           FILES=$(ls AmiWave-*.lha AmiWave-*.zip AmiWave-*.dmg AmiWave-*.apk AmiWave-*.ipa AmiWave-*.readme 2>/dev/null || true)
           [ -n "$FILES" ] || exit 1
