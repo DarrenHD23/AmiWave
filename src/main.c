@@ -62,6 +62,11 @@ long __oslibversion = 39;      /* auto-opened libraries: OS 3.0+ */
 #endif
 
 static const char version[] __attribute__((used)) = AW_VERSTAG("AmiWave") AW_BUILD;
+#if defined(__mc68000__) && !defined(__AROS__)
+/* libnix: at least this much stack, also when started from a Shell with
+   the usual 4 KB (the icon asks for 32 KB) */
+unsigned long __stack = 65536;
+#endif
 #ifdef __amigaos4__
 /* AmigaOS 4 gives at least this much stack, however it is started (the
    icon's 32 KB or the Shell's setting) */

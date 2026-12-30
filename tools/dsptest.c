@@ -34,6 +34,8 @@
 #include "dspmp3.h"
 
 static const char ver[] = "$VER: DSPTest 1.3 (" AW_DATE ")";
+/* libnix: a stack of its own this big, whatever the Shell's is */
+unsigned long __stack = 65536;
 
 /* what src/dspmp3.c takes from the rest of AmiWave */
 volatile const char *aw_player_where;
@@ -101,8 +103,10 @@ int main(void)
     int half, rc = 0, sps, nbands;
     ULONG total_errors = 0;
     char err[128];
-    struct mad_frame frame;
-    struct mad_synth synth;
+    /* 23 KB between them: not on the stack (the Shell's is often 4 KB,
+       and running past it writes over whatever lies below) */
+    static struct mad_frame frame;
+    static struct mad_synth synth;
     mad_fixed_t (*sb)[2][36][32] = NULL;      /* NJOB of them, for the DSP */
     WORD (*ref)[NSLOTS * 32 * 2] = NULL;       /* libmad's answers, per job */
 
