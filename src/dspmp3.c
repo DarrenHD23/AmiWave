@@ -138,6 +138,7 @@ BOOL dspmp3_reachable(const void *p, ULONG size)
    hold up the CPU's own RAM; anything else: the CPU card's RAM. Each block
    starts with { MemHeader, size } so dspmp3_free() can give it back. */
 static int use_board = -1;
+int dspmp3_ram = -1;                    /* see dspmp3.h */
 
 static struct MemHeader *board_mem(void)
 {
@@ -157,7 +158,14 @@ APTR dspmp3_alloc(ULONG size)
         use_board = GetVar((STRPTR)"AmiWave/DSPRAM", (STRPTR)v, sizeof(v), 0) > 0 &&
                     (v[0] == 'b' || v[0] == 'B');
     }
+    if (dspmp3_ram >= 0) use_board = dspmp3_ram == 1;
     size += 16;                                 /* the header, keeping 16-byte alignment */
+    if (dspmp3_ram == 2) {
+        p = AllocMem(size, MEMF_CHIP | MEMF_CLEAR);
+        if (!p) return NULL;
+        p[0] = 0; p[1] = size;
+        return p + 4;
+    }
     if (use_board) {
         struct MemHeader *mh;
         Forbid();

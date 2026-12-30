@@ -1,7 +1,12 @@
 /*
  * DSPTest - tries AmiWave's MP3 work on the DSP3210, outside AmiWave.
  *
- *   DSPTest [P=PASSES n] [FRAMES n] [HALF]
+ *   DSPTest [P=PASSES n] [FRAMES n] [HALF] [RAM=CARD|BOARD|CHIP]
+ *
+ * RAM chooses where the DSP's buffers go (its filter history, the frames
+ * it reads and the PCM it writes): the CPU card's RAM, the A3000's own
+ * 32-bit RAM on the motherboard, or Chip RAM. Default: as AmiWave
+ * (ENV:AmiWave/DSPRAM, else the card's).
  *
  * Opens the DSP through dsp3210.library the way AmiWave does (src/dspmp3.c,
  * PROGDIR:AmiWaveMP3.dsp, or AmiWaveMP3h.dsp with HALF), feeds it MP3
@@ -96,8 +101,8 @@ static WORD to16(mad_fixed_t s)           /* as AmiWave's 68k decoders */
 
 int main(void)
 {
-    static const char tmpl[] = "P=PASSES/K/N,FRAMES/K/N,HALF/S";
-    LONG args[3] = { 0, 0, 0 };
+    static const char tmpl[] = "P=PASSES/K/N,FRAMES/K/N,HALF/S,RAM/K";
+    LONG args[4] = { 0, 0, 0, 0 };
     struct RDArgs *ra;
     LONG passes = 10, frames = 100, pass;
     int half, rc = 0, sps, nbands;
@@ -115,6 +120,10 @@ int main(void)
     if (args[0]) passes = *(LONG *)args[0];
     if (args[1]) frames = *(LONG *)args[1];
     half = args[2] != 0;
+    if (args[3]) {
+        char c = *(char *)args[3] | 0x20;
+        dspmp3_ram = c == 'b' ? 1 : c == 'c' && (((char *)args[3])[1] | 0x20) == 'h' ? 2 : 0;
+    }
     FreeArgs(ra);
     if (passes < 1) passes = 1;
     if (frames < 1) frames = 1;
@@ -138,6 +147,11 @@ int main(void)
         goto out;
     }
     sps = dspmp3_slot_frames();
+    {
+        ULONG a = (ULONG)sb;
+        printf("The DSP's buffers: at %08lx, %s\n", (unsigned long)a,
+               a < 0x00200000UL ? "Chip RAM" : a < 0x08000000UL ? "the A3000's own RAM (motherboard)" : "the CPU card's RAM");
+    }
     nbands = half ? 16 : 32;
     printf("DSP3210: %s, %ld frames a pass (%ld.%ld s of music at %s kHz)\n",
            half ? "AmiWaveMP3h.dsp (half quality)" : "AmiWaveMP3.dsp",

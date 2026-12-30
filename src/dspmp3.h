@@ -20,6 +20,10 @@ BOOL dspmp3_open(char *err, int half);
 int  dspmp3_slot_frames(void);      /* 32, or 16 at half the rate */
 void dspmp3_close(void);
 
+/* where dspmp3_alloc() puts things: -1 as ENV:AmiWave/DSPRAM says, 0 the
+   CPU card's RAM, 1 the A3000's own 32-bit RAM, 2 Chip RAM (DSPTest) */
+extern int dspmp3_ram;
+
 /* memory the DSP can read and write (Chip RAM, or the A3000's and the
    CPU card's 32-bit RAM below 0x10000000); AllocVec'd, cleared */
 APTR dspmp3_alloc(ULONG size);
