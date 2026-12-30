@@ -146,16 +146,14 @@ jobs:
           echo "classic build, 64-bit multiply/divide instructions: $n"
           m68k-amigaos-objdump -m m68k:68040 -d build/classic/*.o | grep -E '(mul[su]l|div[su]l)[[:space:]]+[^[:space:]]+,%?d[0-7],%?d[0-7]' | head
           test "$n" = 0
+          # the link map, for the crash offsets in T:AmiWave.log
+          cp build/classic/AmiWave.map AmiWave-classic.map
 
       - uses: actions/upload-artifact@v4
         with:
           name: AmiWave-classic
           path: AmiWave-classic.*
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: AmiWave-classic-map
-          path: build/classic/AmiWave.map
 
   # The other systems, each from its own cross compiler image.
   ports:
@@ -333,7 +331,7 @@ jobs:
             [ -e "$n" ] || { cp "$f" .; echo "kept from the last build: $n"; }
           done
           # whatever got built (a job that GitHub couldn't run leaves its file out)
-          FILES=$(ls AmiWave-*.lha AmiWave-*.zip AmiWave-*.dmg AmiWave-*.readme 2>/dev/null || true)
+          FILES=$(ls AmiWave-*.lha AmiWave-*.zip AmiWave-*.dmg AmiWave-*.readme AmiWave-*.map 2>/dev/null || true)
           [ -n "$FILES" ] || exit 1
           gh release delete latest-build --cleanup-tag -y -R "$GITHUB_REPOSITORY" || true
           sleep 3
