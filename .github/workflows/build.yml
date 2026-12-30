@@ -397,9 +397,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la
+          # whatever got built (a job that GitHub couldn't run leaves its file out)
+          FILES=$(ls AmiWave-*.lha AmiWave-*.zip AmiWave-*.dmg AmiWave-*.apk AmiWave-*.ipa AmiWave-*.readme 2>/dev/null)
+          [ -n "$FILES" ] || exit 1
           gh release delete latest-build --cleanup-tag -y -R "$GITHUB_REPOSITORY" || true
           sleep 3
-          gh release create latest-build AmiWave-*.lha AmiWave-*.zip AmiWave-*.dmg AmiWave-*.apk AmiWave-*.ipa AmiWave-*.readme -R "$GITHUB_REPOSITORY" \
+          gh release create latest-build $FILES -R "$GITHUB_REPOSITORY" \
             --prerelease --target "$GITHUB_SHA" --title "AmiWave latest build" \
             --notes "Automatic build of ${GITHUB_SHA::7}.
 
