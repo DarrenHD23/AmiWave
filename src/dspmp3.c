@@ -129,18 +129,14 @@ static BYTE dev_cmd(UWORD cmd, APTR data)
     return req->io_Error;
 }
 
-/* Where the DSP's buffers go. DSPTest showed it on an AA3000+ with a
-   Z3660: the DSP reading and writing the CPU card's RAM over the bus now
-   and then gets a word wrong (bad samples, and memory of other programs
-   written over: the "IO after close" alerts). And Thomas Winischhofer's
-   notes on the AA3000+ (STATUS.doc in the dsp3210 archive): with an
-   accelerator the DSP may lock up or corrupt things in the motherboard's
-   FastRAM and in Zorro RAM; Chip RAM is what his "compatibility mode"
-   uses, and it is safe on every machine. So by default: Chip RAM; the
-   A3000's own RAM with ENV:AmiWave/DSPRAM = "board", the card's with
-   "card". Each block starts with { 0, size } so dspmp3_free() can give it
-   back. */
-static int use_board = -1;              /* 2 chip (default), 1 board, 0 card */
+/* Where the DSP's buffers go. By default the CPU card's RAM, as in every
+   build before 30.12.2026: on an AA3000+ with a Z3660 the A3000's own RAM
+   and Chip RAM, tried as defaults, crashed or hung the machine (the DSP as
+   bus master there, with the Z3660 and the A3000's SCSI DMA; Thomas
+   Winischhofer's STATUS.doc warns of the same with other accelerators).
+   ENV:AmiWave/DSPRAM = "board" or "chip" for testing (DSPTest RAM=).
+   Each block starts with { 0, size } so dspmp3_free() can give it back. */
+static int use_board = -1;              /* 0 card (default), 1 board, 2 chip */
 int dspmp3_ram = -1;                    /* see dspmp3.h */
 
 static struct MemHeader *board_mem(void)
@@ -158,10 +154,10 @@ static void choose_ram(void)
     if (dspmp3_ram >= 0) { use_board = dspmp3_ram == 1 ? 1 : dspmp3_ram == 2 ? 2 : 0; return; }
     if (use_board < 0) {
         char v[16];
-        use_board = 2;                                                  /* Chip RAM */
+        use_board = 0;                                                  /* the CPU card's */
         if (GetVar((STRPTR)"AmiWave/DSPRAM", (STRPTR)v, sizeof(v), 0) > 0) {
             char c = v[0] | 0x20;
-            if (c == 'c' && (v[1] | 0x20) == 'a') use_board = 0;        /* card */
+            if (c == 'c' && (v[1] | 0x20) == 'h') use_board = 2;        /* chip */
             else if (c == 'b' || c == 'a') use_board = 1;               /* board, A3000 */
         }
     }

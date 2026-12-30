@@ -21,14 +21,14 @@ int  dspmp3_slot_frames(void);      /* 32, or 16 at half the rate */
 void dspmp3_close(void);
 void dspmp3_describe(char *out, int n);
 
-/* where dspmp3_alloc() puts things: -1 as ENV:AmiWave/DSPRAM says (chip,
-   the default; board; card), 0 the CPU card's RAM, 1 the A3000's own 32-bit
+/* where dspmp3_alloc() puts things: -1 as ENV:AmiWave/DSPRAM says (card,
+   the default; board; chip), 0 the CPU card's RAM, 1 the A3000's own 32-bit
    RAM, 2 Chip RAM (DSPTest). dspmp3_reachable() follows it too: the DSP
    writes PCM straight into AHI's buffers only where it may */
 extern int dspmp3_ram;
 
-/* memory the DSP can read and write (Chip RAM; the A3000's own RAM or the
-   CPU card's only when asked, see dspmp3_ram); cleared */
+/* memory the DSP can read and write (the CPU card's RAM; the A3000's own
+   or Chip RAM when asked, see dspmp3_ram); cleared */
 APTR dspmp3_alloc(ULONG size);
 void dspmp3_free(APTR mem);
 BOOL dspmp3_reachable(const void *p, ULONG size);
