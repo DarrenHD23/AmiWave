@@ -259,10 +259,11 @@ don't exist there. Android and iPhone/iPad: see
   68k + DSP3210 splits each MP3 frame between the 68k and the DSP3210 (the DSP
   does the synthesis). It needs the DSP to itself, so the visualiser's FFT
   moves to the 68k meanwhile; DSP Monitor shows "In use by another program".
-  The DSP's buffers go in the CPU card's RAM. `setenv AmiWave/DSPRAM board`
-  (the A3000's own RAM) or `chip` are there for testing only: on an AA3000+
-  with a Z3660 both crashed or hung the machine. If the player crashes,
-  `T:AmiWave.log` says where.
+  The DSP's buffers go in the A3000's own 32-bit RAM (else Chip RAM): DSPTest
+  showed the DSP getting words wrong now and then in a Z3660's RAM, never
+  there. AmiWave copies to and from them without CopyMemQuick, whose MOVE16
+  on a 68060 the A3000's RAM and Chip RAM can't do. `setenv AmiWave/DSPRAM
+  chip` or `card` chooses. If the player crashes, `T:AmiWave.log` says where.
 - **mpega.library** (68k builds): Settings ▸ MP3 decoder ▸ mpega.library
   plays local files with Stéphane Tavenard's decoder, if it is in `LIBS:`.
 - **PowerPC decoding** on CyberStorm PPC / Blizzard PPC under **WarpOS**:
@@ -578,7 +579,7 @@ removes one again; delete the ENVARC: copy too.
 |---|---|---|
 | `AmiWave/Debug` | all | Any value: AmiWave prints each step of its start in the Shell it was run from (`AmiWave: prefs read`, `window open`, ...). On AmigaOS 4 two more lines show the start-up before AmiWave's own code. For when AmiWave won't start. |
 | `AmiWave/MHIBuf` | 68k | The size of the buffers AmiWave gives an MHI driver, in KB (4 to 64). Normally 16 KB, and 32 KB for `mhiz3660`. Try another size if a driver clicks or runs dry (`MHI ran dry n` under the buttons). |
-| `AmiWave/DSPRAM` | classic | Where the 68k + DSP3210 decoder keeps the DSP's buffers: the CPU card's RAM (default), or for testing `board` (the A3000's own RAM) or `chip` (both crashed a Z3660 system). |
+| `AmiWave/DSPRAM` | classic | Where the 68k + DSP3210 decoder keeps the DSP's buffers: the A3000's own RAM (default), `chip`, or `card` (the CPU card's RAM; the DSP gets words wrong there now and then on a Z3660). |
 | `MHIMDEV` | classic | Not AmiWave's own: mhimdev.library (dsp3210mpeg's MHI driver) reads it to know which device and unit to use, for example `dsp3210mpeg.device 0`. See [MHI hardware decoders](#mhi-hardware-decoders). |
 
 ## Building

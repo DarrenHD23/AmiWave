@@ -2125,6 +2125,17 @@ static int dsp_xr_hook(unsigned int gr, unsigned int ch, mad_fixed_t const xr[57
                        unsigned int bt_lo, unsigned int bt_hi,
                        unsigned int alias, unsigned int sblimit);
 
+/* copies to and from the DSP's buffers. Not CopyMemQuick: with a 68060
+   exec's CopyMemQuick moves 16 bytes at a time with MOVE16, a burst that
+   the A3000's own RAM and Chip RAM can't do (no burst mode: the access
+   fault in T:AmiWave.log, and hangs) */
+static void dsp_copy(ULONG *d, const ULONG *s, ULONG bytes)
+{
+    ULONG n = bytes >> 4;
+    while (n--) { d[0] = s[0]; d[1] = s[1]; d[2] = s[2]; d[3] = s[3]; d += 4; s += 4; }
+    for (n = (bytes >> 2) & 3; n; n--) *d++ = *s++;
+}
+
 static int dsp_xr_hook(unsigned int gr, unsigned int ch, mad_fixed_t const xr[576],
                        unsigned int bt_lo, unsigned int bt_hi,
                        unsigned int alias, unsigned int sblimit)
@@ -2137,7 +2148,7 @@ static int dsp_xr_hook(unsigned int gr, unsigned int ch, mad_fixed_t const xr[57
         if (alias > 16) alias = 16;
     }
     h[0] = bt_lo; h[1] = bt_hi; h[2] = alias; h[3] = sblimit;
-    CopyMemQuick((APTR)xr, b + 16 + (gr * 2 + ch) * 576, 576 * 4);
+    dsp_copy(b + 16 + (gr * 2 + ch) * 576, (const ULONG *)xr, 576 * 4);
     xr_used = 1;
     return 1;
 }
@@ -2173,7 +2184,7 @@ static int dsp_output(struct Player *pl, int wait)
     for (n = (nslots - ndirect) * pl->dsp_sps; n; ) {    /* the rest: copied */
         ULONG k = pl->afr - pl->fill;
         if (k > n) k = n;
-        CopyMemQuick((APTR)p, pl->buf[pl->cur] + pl->fill * 2, k * 4);
+        dsp_copy((ULONG *)(pl->buf[pl->cur] + pl->fill * 2), (const ULONG *)p, k * 4);
         p += k * 2;
         n -= k;
         pl->fill += k;

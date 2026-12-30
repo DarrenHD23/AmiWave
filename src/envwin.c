@@ -38,7 +38,7 @@ struct EnvVar {
 };
 
 static const char *const ch_dspimdct[] = { "(default)", "on", "off", NULL };
-static const char *const ch_dspram[]   = { "(default: CPU card RAM)", "board", "chip", NULL };
+static const char *const ch_dspram[]   = { "(default: A3000 RAM)", "chip", "card", NULL };
 static const char *const ch_onoff[]    = { "(not set: off)", "on", NULL };
 static const char *const ch_compat[]   = { "(not set)", "1", NULL };
 static const char *const ch_mhibuf[]   = { "(default)", "8", "16", "24", "32", "48", "64", NULL };
@@ -49,7 +49,7 @@ static const struct EnvVar vars[] = {
     { "AmiWave/DSPIMDCT", ch_dspimdct,
       "68k + DSP3210: the DSP does the IMDCT too. Default: on at half quality, off at full (next track)" },
     { "AmiWave/DSPRAM", ch_dspram,
-      "68k + DSP3210: where the DSP's buffers go: the CPU card's RAM, or for testing the A3000's own RAM or Chip RAM (these crashed a Z3660 system)" },
+      "68k + DSP3210: where the DSP's buffers go: the A3000's own RAM, Chip RAM, or the CPU card's (the DSP gets words wrong there on a Z3660)" },
     { "DSPCOMPAT", ch_compat,
       "dsp3210.library: compatibility mode, DSP code and data in Chip RAM (some accelerators need it)" },
     { "DSP3210MPEG", NULL,
