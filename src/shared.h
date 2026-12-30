@@ -69,6 +69,7 @@ struct PlayerShared {
     volatile int spec_off;      /* the visualiser is off: no MHI spectra needed */
     volatile ULONG mp3_err;     /* MP3 frames the 68k decoder had to skip (this track) */
     volatile ULONG ahi_dry;     /* times AHI played all it had before the next buffer came */
+    volatile ULONG ahi_restarts; /* times AHI stopped giving buffers back and was opened afresh */
     volatile ULONG net_kb;      /* a radio stream: KB waiting in AmiWave's buffer */
     volatile ULONG mhi_dry;     /* times the MHI driver had no buffer left (this track) */
     volatile ULONG mhi_back;    /* buffers the MHI driver has given back (this track) */

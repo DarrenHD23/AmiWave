@@ -204,6 +204,22 @@ static int take_cmd(struct Player *pl)
 volatile const char *aw_player_where;
 volatile ULONG aw_player_beat;
 
+/* T:AmiWave.log: what went wrong with the sound output, and when */
+static void aw_log(const char *what, struct Player *pl)
+{
+    BPTR f = Open((STRPTR)"T:AmiWave.log", MODE_READWRITE);
+    struct DateStamp ds;
+    char line[200];
+    if (!f) return;
+    Seek(f, 0, OFFSET_END);
+    DateStamp(&ds);
+    sprintf(line, "%02ld:%02ld:%02ld.%02ld  %lu s into the track: %s\n",
+            (long)(ds.ds_Minute / 60), (long)(ds.ds_Minute % 60), (long)(ds.ds_Tick / 50), (long)(ds.ds_Tick % 50 * 2),
+            (unsigned long)(pl ? pl->ps->elapsed : 0), what);
+    Write(f, line, (LONG)strlen(line));
+    Close(f);
+}
+
 /* ---- AHI ----------------------------------------------------------- */
 
 static BOOL ahi_open(struct Player *pl)
@@ -330,6 +346,49 @@ static void ahi_lost(struct Player *pl)
     pl->play_len = 0;
 }
 
+static BOOL ahi_open(struct Player *pl);
+
+/* AHI stopped answering: abort what is queued and close and open the
+   device again. If the driver won't even give the requests back, leave
+   them to it and open a new set; if that fails too, the track stops. */
+static void ahi_restart(struct Player *pl)
+{
+    int i, stuck = 0;
+    for (i = NBUF_MAX - 1; i >= 0; i--) {
+        if (pl->pending[i]) {
+            int n;
+            AbortIO((struct IORequest *)pl->req[i]);
+            for (n = 0; n < 50 && !CheckIO((struct IORequest *)pl->req[i]); n++) Delay(1);
+            if (!CheckIO((struct IORequest *)pl->req[i])) { stuck = 1; break; }
+            WaitIO((struct IORequest *)pl->req[i]);
+            pl->pending[i] = 0;
+        }
+    }
+    pl->fill = 0;
+    pl->cur = 0;
+    pl->play_len = 0;
+    pl->ps->ahi_restarts++;
+    if (!stuck) {
+        aw_log("all buffers back; closing AHI", pl);
+        CloseDevice((struct IORequest *)pl->req[0]);
+        pl->ahi_open = FALSE;
+        pl->ahi_susp = TRUE;
+        Delay(10);
+        aw_log("opening AHI again", pl);
+        if (ahi_resume(pl)) { aw_log("AHI open again: playing on", pl); return; }
+        aw_log("AHI wouldn't open again", pl);
+        pl->ahi_susp = FALSE;
+        ahi_lost(pl);
+        return;
+    }
+    aw_log("the driver kept the buffers; leaving them to it and opening a new set", pl);
+    ahi_lost(pl);
+    if (ahi_open(pl)) { aw_log("AHI open again: playing on", pl); return; }
+    aw_log("AHI wouldn't open again: the track stops", pl);
+    pl->ahi_open = FALSE;
+    pl->ahi_dead = TRUE;
+}
+
 static void ahi_wait(struct Player *pl, int idx)
 {
     if (pl->pending[idx]) {
@@ -338,18 +397,18 @@ static void ahi_wait(struct Player *pl, int idx)
             ULONG frames = 0, rate = pl->played_rate ? pl->played_rate : 44100, ticks, n = 0;
             int k;
             for (k = 0; k < NBUF_MAX; k++) if (pl->pending[k]) frames += pl->frames_in[k];
-            ticks = frames / (rate / 50 ? rate / 50 : 1) + 150;
+            ticks = frames / (rate / 50 ? rate / 50 : 1) + 50;
             aw_player_where = "AHI: waiting for a buffer to play";
             while (!CheckIO((struct IORequest *)pl->req[idx]) && n++ < ticks) Delay(1);
             if (!CheckIO((struct IORequest *)pl->req[idx])) {
+                /* The driver has stopped (its card goes on playing the last
+                   bit of sound over and over). Take everything back and
+                   open AHI afresh: that starts the driver again. */
                 aw_player_where = "AHI: stopped answering";
-                AbortIO((struct IORequest *)pl->req[idx]);
-                for (n = 0; n < 50 && !CheckIO((struct IORequest *)pl->req[idx]); n++) Delay(1);
-                if (!CheckIO((struct IORequest *)pl->req[idx])) {
-                    ahi_lost(pl);
-                    aw_player_where = NULL;
-                    return;
-                }
+                aw_log("AHI stopped giving buffers back; taking them back", pl);
+                ahi_restart(pl);
+                aw_player_where = NULL;
+                return;
             }
             aw_player_where = NULL;
         }
@@ -2312,6 +2371,7 @@ static int play(struct Player *pl)
     ps->seekable = 0;
     ps->finished = 0;
     ps->ahi_dry = 0;
+    ps->ahi_restarts = 0;
     ps->mp3_err = 0;
     ps->net_kb = 0;
     ps->is_stream = (strncmp(pl->url, "http", 4) == 0);
