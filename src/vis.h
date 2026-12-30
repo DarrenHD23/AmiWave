@@ -24,6 +24,8 @@ void vis_setup(struct VisState *v, int nbars, int nrows);
 void vis_update_spectrum(struct VisState *v, const short *samples);
 /* nonzero: the FFT only every other picture (set by main.c) */
 extern int vis_half_fft;
+/* pictures a second the bars move at: 25 (default) or 50 */
+extern int vis_rate;
 
 /* Band levels computed elsewhere (the DSP): log2(magnitude) * 8, on the
    same scale vis_update_spectrum uses internally */

@@ -1914,6 +1914,8 @@ static void main_move(int x, int y)
 
 /* ---- the visualiser, 25 times a second ------------------------------------------ */
 
+static unsigned long frame_no;          /* 50 a second */
+
 static void update_vis(void)
 {
     int bands[VIZ_BANDS], peaks[VIZ_BANDS], i;
@@ -1923,9 +1925,13 @@ static void update_vis(void)
         if (ps.state == PS_PAUSED || ps.state == PS_PLAYING) vis_update_fall(&vis);
         else vis_update_idle(&vis);
     }
-    viz_ms += 40;
-    if (seek_show > 0) seek_show--;
+    viz_ms += 20;
+    if (seek_show > 0 && (frame_no & 1)) seek_show--;
     if (!IS_BB(app.mode) && !(skin_mode && sk_vis >= SKV_STYLE)) return;
+    /* the other styles' motion (rings, particles, the waterfall) is set
+       per 25th of a second: moved on every other picture, from the newest
+       spectrum */
+    if (frame_no & 1) return;
     for (i = 0; i < VIZ_BANDS; i++) {
         long l = vis.level[i] * 4096 / (vis.nrows * 256L), p = vis.peak[i] * 4096 / (vis.nrows * 256L);
         bands[i] = l > 4096 ? 4096 : l < 0 ? 0 : (int)l;
@@ -2167,6 +2173,7 @@ int main(int argc, char **argv)
     SDL_SetWindowHitTest(win, skin_hit_test, NULL);
     SDL_EventState(SDL_DROPFILE, SDL_ENABLE);
     viz_init(&viz);
+    vis_rate = 50;
     layout_from_window();
     player_init();
     player_volume(app.volume);
@@ -2293,9 +2300,11 @@ int main(int argc, char **argv)
             } while (SDL_PollEvent(&e));
         }
         if ((long)(SDL_GetTicks() - next_tick) >= 0) {
-            next_tick += 40;
-            if ((long)(SDL_GetTicks() - next_tick) > 200) next_tick = SDL_GetTicks() + 40;
-            tick++;
+            /* 50 pictures a second: the visualiser follows the music
+               closely; the rest (notes, blinking) counts at 25 */
+            next_tick += 20;
+            if ((long)(SDL_GetTicks() - next_tick) > 200) next_tick = SDL_GetTicks() + 20;
+            if (++frame_no & 1) tick++;
             player_get(&ps);
             if (ps.finished) {
                 ps.finished = 0;

@@ -79,26 +79,34 @@ void vis_setup(struct VisState *v, int nbars, int nrows)
     }
 }
 
+/* how often a second the bars are moved on: 25 on the Amiga; the desktop
+   and phone versions draw 50 pictures a second and move them in half steps,
+   so they rise and fall at the same speed, just more finely */
+int vis_rate = 25;
+
 static void apply(struct VisState *v, int b, long target)
 {
     long max = (long)v->nrows << 8;
+    int fine = vis_rate >= 50;
     if (target > max) target = max;
     if (target < 0) target = 0;
 
-    if (target > v->level[b])
-        v->level[b] = (v->level[b] + target * 3) >> 2;      /* quick rise */
-    else {
-        v->level[b] -= 70 + (v->level[b] >> 4);              /* fall */
+    if (target > v->level[b]) {
+        if (fine) v->level[b] = (v->level[b] + target) >> 1;   /* two of these: the same rise */
+        else v->level[b] = (v->level[b] + target * 3) >> 2;      /* quick rise */
+    } else {
+        long fall = 70 + (v->level[b] >> 4);                     /* fall */
+        v->level[b] -= fine ? fall >> 1 : fall;
         if (v->level[b] < target) v->level[b] = target;
     }
 
     if (v->level[b] >= v->peak[b]) {
         v->peak[b] = v->level[b];
-        v->hold[b] = 14;
+        v->hold[b] = fine ? 28 : 14;
     } else if (v->hold[b] > 0) {
         v->hold[b]--;
     } else {
-        v->peak[b] -= 28;
+        v->peak[b] -= fine ? 14 : 28;
         if (v->peak[b] < v->level[b]) v->peak[b] = v->level[b];
     }
 }

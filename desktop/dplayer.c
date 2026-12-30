@@ -120,6 +120,8 @@ static int pending(void)
     return c != C_NONE;
 }
 
+static unsigned long dev_buf;       /* frames in the device's own buffer */
+
 static int open_audio(unsigned long rate)
 {
     SDL_AudioSpec want, have;
@@ -129,9 +131,10 @@ static int open_audio(unsigned long rate)
     want.freq = (int)rate;
     want.format = AUDIO_S16SYS;
     want.channels = 2;
-    want.samples = 2048;
-    dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, 0);
+    want.samples = 1024;            /* short: the visualiser stays close to what is heard */
+    dev = SDL_OpenAudioDevice(NULL, 0, &want, &have, SDL_AUDIO_ALLOW_SAMPLES_CHANGE);
     if (!dev) return 0;
+    dev_buf = have.samples;
     dev_rate = rate;
     SDL_PauseAudioDevice(dev, paused);
     return 1;
@@ -418,7 +421,9 @@ int player_vis(short *out)
     unsigned long end, q;
     int i;
     SDL_LockMutex(lk);
-    q = queued_frames();
+    /* what is being heard now: behind what was decoded by what is still
+       queued and by the device's own buffer */
+    q = queued_frames() + dev_buf;
     end = vis_written > q ? vis_written - q : 0;
     if (st.state != PS_PLAYING || end < 256) {
         SDL_UnlockMutex(lk);
