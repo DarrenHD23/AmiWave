@@ -522,6 +522,11 @@ change. If it still takes too much CPU:
   ENV: variable AmiWave reads (and the DSP3210 and MHI drivers' own), each
   with a line on what it does. Use sets them until the Amiga restarts, Save
   writes them to ENVARC: as well; an empty value or "(not set)" removes one.
+- **Settings ▸ Show log window** opens a window that shows, as they happen,
+  the lines written to `T:AmiWave.log` (AHI restarts, where the DSP's
+  buffers are, a crash report) and AmiWave's debug lines (what it is doing
+  while it starts, and the like). Its close gadget hides it until the next
+  line; untick the menu item to close it for good. Remembered between runs.
 - **Settings ▸ Show timings** (key `I`) puts the time per frame in the status
   line: `draw` (building the picture), `copy` (getting it to the screen),
   `fft` (the spectrum maths), all in milliseconds, the frames drawn per

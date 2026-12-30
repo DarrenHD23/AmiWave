@@ -123,6 +123,12 @@ void player_quit(struct PlayerShared *ps);
 /* small string helper used everywhere */
 void aw_strlcpy(char *dst, const char *src, LONG size);
 
+/* the log window (player.c): debug lines and what goes to T:AmiWave.log */
+BOOL aw_logwin_open(void);
+void aw_logwin_close(void);
+BOOL aw_logwin_is_open(void);
+void aw_logwin_put(const char *line);
+
 /* where the player process is, when it is in something that can wait
    (NULL: decoding); and a count it moves on every round of its loops. The
    GUI shows the place when the count stands still while playing. */

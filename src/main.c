@@ -248,6 +248,7 @@ static ULONG gui_ms(void)
    AROS, Emu68, and drawing on a PowerPC or the ZZ9000's ARM. A plain 68k
    shows its end now and then instead (every move redraws the text). */
 static int paula2ahi;            /* menu: dsp3210mpeg's Paula sound played through AHI */
+static int log_win;                 /* menu: Show log window */
 static int title_move = 1;      /* menu: long titles slide (or jump to their end) */
 
 static int title_slides(void)
@@ -2736,7 +2737,7 @@ enum {
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
-    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX, MI_TITLEMOVE, MI_PAULA2AHI, MI_DSPHALF, MI_ENVWIN, MI_SNAPSHOT, MI_FIG0, MI_FIG1, MI_FIG2, MI_FIG3, MI_FIG4, MI_FIG5, MI_FIG10,
+    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_LOGWIN, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX, MI_TITLEMOVE, MI_PAULA2AHI, MI_DSPHALF, MI_ENVWIN, MI_SNAPSHOT, MI_FIG0, MI_FIG1, MI_FIG2, MI_FIG3, MI_FIG4, MI_FIG5, MI_FIG10,
     MI_EQ0, MI_EQ_LAST = MI_EQ0 + NEQ - 1,
     MI_SKIN0, MI_SKIN_LAST = MI_SKIN0 + MAX_SKINS, MI_SKINSZ1, MI_SKINSZ15, MI_SKINSZ2, MI_SKINSMOOTH
 };
@@ -2838,6 +2839,7 @@ static struct NewMenu newmenu[] = {
     {   NM_SUB, (STRPTR)"Every 10 seconds",     0, CHECKIT, MX(7, 6), (APTR)MI_FIG10 },
     {  NM_ITEM, (STRPTR)"Move long titles",     0, CHECKIT | MENUTOGGLE, 0, (APTR)MI_TITLEMOVE },
     {  NM_ITEM, (STRPTR)"Show timings",         (STRPTR)"I", CHECKIT | MENUTOGGLE, 0, (APTR)MI_TIMINGS },
+    {  NM_ITEM, (STRPTR)"Show log window",      0, CHECKIT | MENUTOGGLE, 0, (APTR)MI_LOGWIN },
     {  NM_ITEM, (STRPTR)"Network receive window", 0, 0, 0, 0 },
     /* (8 and 16 KB gave recoverable alerts when an https stream started) */
     {   NM_SUB, (STRPTR)"32 KB (normal)",       0, CHECKIT, MX(3, 0), (APTR)MI_NET32 },
@@ -2882,6 +2884,7 @@ static void sync_menus(void)
     check_item(menustrip, MI_FPS_12, app.slowfps != 0);
     check_item(menustrip, MI_HQ_OFF, app.hq == 0);
     check_item(menustrip, MI_TIMINGS, app.timings != 0);
+    check_item(menustrip, MI_LOGWIN, log_win != 0);
     check_item(menustrip, MI_TITLEMOVE, title_move != 0);
     check_item(menustrip, MI_PAULA2AHI, paula2ahi != 0);
     check_item(menustrip, MI_DSPHALF, app.ps.dsp_half != 0);
@@ -3166,6 +3169,11 @@ static void menu_pick(UWORD code)
             break;
         case MI_TITLEMOVE: title_move = (it->Flags & CHECKED) ? 1 : 0; render(); break;
         case MI_TIMINGS: app.timings = (it->Flags & CHECKED) ? 1 : 0; render(); break;
+        case MI_LOGWIN:
+            log_win = (it->Flags & CHECKED) ? 1 : 0;
+            if (log_win && !aw_logwin_open()) log_win = 0;
+            if (!log_win) aw_logwin_close();
+            break;
         case MI_NET8: case MI_NET16: case MI_NET32: case MI_NET64: case MI_NET128:
             /* used from the next connection on */
             src_rcvbuf_kb = 8 << ((ULONG)(aw_uptr)GTMENUITEM_USERDATA(it) - MI_NET8);
@@ -4055,6 +4063,8 @@ static void load_prefs(void)
             }
         } else if (strncmp(line, "paula2ahi=", 10) == 0) {
             paula2ahi = atoi(line + 10) ? 1 : 0;
+        } else if (strncmp(line, "logwin=", 7) == 0) {
+            log_win = atoi(line + 7) ? 1 : 0;
         } else if (strncmp(line, "titlemove=", 10) == 0) {
             title_move = atoi(line + 10) ? 1 : 0;
         } else if (strncmp(line, "netwin=", 7) == 0) {
@@ -4101,6 +4111,8 @@ static void save_prefs(void)
         FPuts(fh, (STRPTR)line);
     }
     sprintf(line, "paula2ahi=%d\n", paula2ahi);
+    FPuts(fh, (STRPTR)line);
+    sprintf(line, "logwin=%d\n", log_win);
     FPuts(fh, (STRPTR)line);
     sprintf(line, "titlemove=%d\n", title_move);
     FPuts(fh, (STRPTR)line);
@@ -4310,6 +4322,11 @@ static void dbg(const char *what)
         char v[8];
         dbg_on = GetVar((STRPTR)"AmiWave/Debug", (STRPTR)v, sizeof(v), 0) >= 0;
     }
+    if (aw_logwin_is_open()) {          /* the log window shows them all */
+        char l[200];
+        sprintf(l, "AmiWave: %.180s\n", what);
+        aw_logwin_put(l);
+    }
     if (dbg_on && Output()) {
         PutStr((STRPTR)"AmiWave: ");
         PutStr((STRPTR)what);
@@ -4364,8 +4381,9 @@ int main(int argc, char **argv)
     InitSemaphore(&app.ps.lock);
     (void)version;
 
-    dbg("main started");
     load_prefs();
+    if (log_win && !aw_logwin_open()) log_win = 0;
+    dbg("main started");
     if (paula2ahi && !p2a_enable(1, NULL, 0)) paula2ahi = 0;
     dbg("prefs read");
     norm_w = pref_w;
@@ -4602,5 +4620,6 @@ out:
     pl_clear(&app.pl);
     pl_clear(&app.favs);
     if (sigbit >= 0) FreeSignal(sigbit);
+    aw_logwin_close();
     return rc;
 }

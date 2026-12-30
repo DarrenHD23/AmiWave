@@ -205,22 +205,66 @@ static int take_cmd(struct Player *pl)
 volatile const char *aw_player_where;
 volatile ULONG aw_player_beat;
 
+/* the log window (Settings > Show log window): what goes to T:AmiWave.log
+   and the debug lines, as they happen. Opened and closed by the GUI;
+   written from both tasks, one line at a time */
+static BPTR aw_logwin;
+static struct SignalSemaphore logwin_lock;
+static int logwin_init;
+
+void aw_logwin_put(const char *s)
+{
+    if (!logwin_init) return;
+    ObtainSemaphore(&logwin_lock);
+    if (aw_logwin) Write(aw_logwin, (APTR)s, (LONG)strlen(s));
+    ReleaseSemaphore(&logwin_lock);
+}
+
+BOOL aw_logwin_open(void)
+{
+    BPTR f;
+    if (!logwin_init) { InitSemaphore(&logwin_lock); logwin_init = 1; }
+    if (aw_logwin) return TRUE;
+    /* AUTO: its close gadget hides it until the next line */
+    f = Open((STRPTR)"CON:0/20/640/180/AmiWave log/AUTO/CLOSE", MODE_NEWFILE);
+    if (!f) return FALSE;
+    ObtainSemaphore(&logwin_lock);
+    aw_logwin = f;
+    ReleaseSemaphore(&logwin_lock);
+    aw_logwin_put("AmiWave " AW_VERSION " log: debug lines, and what goes to T:AmiWave.log\n");
+    return TRUE;
+}
+
+void aw_logwin_close(void)
+{
+    BPTR f;
+    if (!logwin_init || !aw_logwin) return;
+    ObtainSemaphore(&logwin_lock);
+    f = aw_logwin;
+    aw_logwin = 0;
+    ReleaseSemaphore(&logwin_lock);
+    Close(f);
+}
+
+BOOL aw_logwin_is_open(void) { return aw_logwin != 0; }
+
 /* T:AmiWave.log: what went wrong with the sound output, and when */
 static void aw_log(const char *what, struct Player *pl)
 {
     BPTR f = Open((STRPTR)"T:AmiWave.log", MODE_READWRITE);
     struct DateStamp ds;
-    char line[200];
+    char line[300];
+    DateStamp(&ds);
+    sprintf(line, "%02ld:%02ld:%02ld.%02ld  %lu s into the track: %s\n",
+            (long)(ds.ds_Minute / 60), (long)(ds.ds_Minute % 60), (long)(ds.ds_Tick / 50), (long)(ds.ds_Tick % 50 * 2),
+            (unsigned long)(pl ? pl->ps->elapsed : 0), what);
+    aw_logwin_put(line);
     if (!f) return;
 #ifdef __amigaos4__
     ChangeFilePosition(f, 0, OFFSET_END);
 #else
     Seek(f, 0, OFFSET_END);
 #endif
-    DateStamp(&ds);
-    sprintf(line, "%02ld:%02ld:%02ld.%02ld  %lu s into the track: %s\n",
-            (long)(ds.ds_Minute / 60), (long)(ds.ds_Minute % 60), (long)(ds.ds_Tick / 50), (long)(ds.ds_Tick % 50 * 2),
-            (unsigned long)(pl ? pl->ps->elapsed : 0), what);
     Write(f, line, (LONG)strlen(line));
     Close(f);
 }
@@ -262,7 +306,7 @@ __asm__(
     "   andi.w  #0xd8ff,(%sp)\n"        /* user mode, interrupts on, no trace */
     "   rte\n");
 
-static void crash_line(BPTR f, const char *s) { Write(f, (APTR)s, (LONG)strlen(s)); }
+static void crash_line(BPTR f, const char *s) { Write(f, (APTR)s, (LONG)strlen(s)); aw_logwin_put(s); }
 
 void aw_crash_land(void)
 {
