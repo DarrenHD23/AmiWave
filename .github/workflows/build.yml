@@ -154,6 +154,7 @@ jobs:
 
   # The other systems, each from its own cross compiler image.
   ports:
+    if: "!contains(github.event.head_commit.message, '[classic]')"
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -217,6 +218,7 @@ jobs:
 
   # AmiWave for Windows and macOS (SDL2 + libcurl, desktop/)
   desktop-windows:
+    if: "!contains(github.event.head_commit.message, '[classic]')"
     runs-on: windows-latest
     defaults:
       run:
@@ -258,6 +260,7 @@ jobs:
           path: AmiWave-windows.zip
 
   desktop-mac:
+    if: "!contains(github.event.head_commit.message, '[classic]')"
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -315,8 +318,15 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           ls -la
-          # a Mac job that GitHub couldn't give a runner: keep the last build
-          ls AmiWave-mac.dmg >/dev/null 2>&1 || gh release download latest-build -R "$GITHUB_REPOSITORY" -p 'AmiWave-mac.*' || true
+          # anything not built this time (a "[classic]" commit builds only the
+          # classic archive; a Mac job that got no runner): keep the last one
+          mkdir -p /tmp/prev
+          gh release download latest-build -R "$GITHUB_REPOSITORY" -D /tmp/prev || true
+          for f in /tmp/prev/AmiWave-*; do
+            [ -e "$f" ] || continue
+            n=$(basename "$f")
+            [ -e "$n" ] || { cp "$f" .; echo "kept from the last build: $n"; }
+          done
           # whatever got built (a job that GitHub couldn't run leaves its file out)
           FILES=$(ls AmiWave-*.lha AmiWave-*.zip AmiWave-*.dmg AmiWave-*.readme 2>/dev/null || true)
           [ -n "$FILES" ] || exit 1
