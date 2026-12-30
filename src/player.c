@@ -951,6 +951,36 @@ out:
 
 /* ---- MHI hardware decoding -------------------------------------------- */
 
+/* MHI's buffers. For dsp3210mpeg (mhimdev) the DSP may read them over the
+   bus: in the A3000's own RAM or Chip RAM, as our own DSP decoder's (the
+   DSP gets words wrong now and then in a Z3660's RAM; see dspmp3.c) */
+static APTR mhi_buf_alloc(ULONG n, int dsp)
+{
+#if !defined(AW_NO_DSP) && defined(__mc68000__)
+    if (dsp) {
+        ULONG *p = dspmp3_alloc(n);
+        if (p) return p;
+    }
+#endif
+    (void)dsp;
+    {
+        ULONG *q = AllocVec(n + 16, MEMF_PUBLIC);
+        if (!q) return NULL;
+        q[0] = 0xFFFFFFFFUL;                    /* ours, not dspmp3's */
+        return q + 4;
+    }
+}
+
+static void mhi_buf_free(APTR m)
+{
+    ULONG *p = m;
+    if (!p) return;
+    if (p[-4] == 0xFFFFFFFFUL) { FreeVec(p - 4); return; }
+#if !defined(AW_NO_DSP) && defined(__mc68000__)
+    dspmp3_free(p);
+#endif
+}
+
 #define MHI_NBUF   8
 #define MHI_BUFMAX 65536            /* allocated */
 /* the buffer size used: 16 KB, or ENV:AmiWave/MHIBuf in KB (4 .. 64), to
@@ -1011,7 +1041,7 @@ static void mhi_release(struct Player *pl)
     mhi_free_decoder(pl->mhi_base, pl->mhi_keep);
     pl->mhi_keep = NULL;
     FreeSignal(pl->mhi_keep_sig);
-    for (i = 0; i < 8; i++) { if (pl->mhi_keep_bufs[i]) FreeVec(pl->mhi_keep_bufs[i]); pl->mhi_keep_bufs[i] = NULL; }
+    for (i = 0; i < 8; i++) { mhi_buf_free(pl->mhi_keep_bufs[i]); pl->mhi_keep_bufs[i] = NULL; }
 }
 
 /* opens the MHI driver chosen in the settings (kept open between tracks) */
@@ -1209,7 +1239,11 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         mhi_drain(b, h);                        /* anything left from before */
         SetSignal(0, 1UL << sig);
     } else {
-    for (i = 0; i < MHI_NBUF; i++) { bufs[i] = AllocVec(MHI_BUFMAX, MEMF_PUBLIC); seq[i] = 0; sizes[i] = 0; }
+    {
+        int dspbufs = strstr(ps->mhi_driver, "mdev") || strstr(ps->mhi_driver, "MDEV") ||
+                      strstr(ps->mhi_driver, "dsp") || strstr(ps->mhi_driver, "DSP");
+        for (i = 0; i < MHI_NBUF; i++) { bufs[i] = mhi_buf_alloc(MHI_BUFMAX, dspbufs); seq[i] = 0; sizes[i] = 0; }
+    }
     sig = AllocSignal(-1);
     for (i = 0; i < MHI_NBUF; i++) if (!bufs[i]) break;
     }
@@ -1238,7 +1272,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         }
         mhi_failed(pl, why);
         if (sig >= 0) FreeSignal(sig);
-        for (i = 0; i < MHI_NBUF; i++) if (bufs[i]) FreeVec(bufs[i]);
+        for (i = 0; i < MHI_NBUF; i++) mhi_buf_free(bufs[i]);
         *failed = 1;
         return PC_NONE;
     }
@@ -1800,7 +1834,7 @@ out:
     if (!h) {                           /* the decoder couldn't be had again */
         FreeSignal(sig);
         mp3spec_free(spec);
-        for (i = 0; i < MHI_NBUF; i++) if (bufs[i]) FreeVec(bufs[i]);
+        for (i = 0; i < MHI_NBUF; i++) mhi_buf_free(bufs[i]);
         return result;
     }
     mhi_stop(b, h);
@@ -1820,7 +1854,7 @@ out:
     mhi_free_decoder(b, h);
     FreeSignal(sig);
     mp3spec_free(spec);
-    for (i = 0; i < MHI_NBUF; i++) if (bufs[i]) FreeVec(bufs[i]);
+    for (i = 0; i < MHI_NBUF; i++) mhi_buf_free(bufs[i]);
     return result;
 }
 

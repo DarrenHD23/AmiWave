@@ -211,7 +211,7 @@ don't exist there. Android and iPhone/iPad: see
   checks every sample against libmad's on the 68k. `DSPTest P=10` runs 10
   passes of 100 frames, one line each (`calculating synth, pass 1 - 0
   errors`); `FRAMES=n` sets the frames a pass, `HALF` tries the half quality
-  module. It must be in AmiWave's folder (it loads `AmiWaveMP3.dsp` from
+  module, `RAM=CARD`, `BOARD` or `CHIP` where the DSP's buffers go. It must be in AmiWave's folder (it loads `AmiWaveMP3.dsp` from
   there); Ctrl-C stops it.
 
 ![AmiWave main window (mock-up)](docs/preview.png)
@@ -259,8 +259,11 @@ don't exist there. Android and iPhone/iPad: see
   68k + DSP3210 splits each MP3 frame between the 68k and the DSP3210 (the DSP
   does the synthesis). It needs the DSP to itself, so the visualiser's FFT
   moves to the 68k meanwhile; DSP Monitor shows "In use by another program".
-  The DSP's buffers go in fast RAM the DSP can reach;
-  `setenv AmiWave/DSPRAM board` puts them in the A3000's own RAM instead.
+  The DSP's buffers go in the A3000's own 32-bit RAM (or Chip RAM when there
+  is none). Not the CPU card's: DSPTest showed the DSP getting words wrong
+  there on a Z3660 now and then (bad samples, other programs' memory
+  written over). `setenv AmiWave/DSPRAM card` still puts them there, `chip`
+  in Chip RAM.
 - **mpega.library** (68k builds): Settings ▸ MP3 decoder ▸ mpega.library
   plays local files with Stéphane Tavenard's decoder, if it is in `LIBS:`.
 - **PowerPC decoding** on CyberStorm PPC / Blizzard PPC under **WarpOS**:
@@ -576,7 +579,7 @@ removes one again; delete the ENVARC: copy too.
 |---|---|---|
 | `AmiWave/Debug` | all | Any value: AmiWave prints each step of its start in the Shell it was run from (`AmiWave: prefs read`, `window open`, ...). On AmigaOS 4 two more lines show the start-up before AmiWave's own code. For when AmiWave won't start. |
 | `AmiWave/MHIBuf` | 68k | The size of the buffers AmiWave gives an MHI driver, in KB (4 to 64). Normally 16 KB, and 32 KB for `mhiz3660`. Try another size if a driver clicks or runs dry (`MHI ran dry n` under the buttons). |
-| `AmiWave/DSPRAM` | classic | `board`: the 68k + DSP3210 decoder keeps its DSP buffers in the A3000's own RAM instead of fast RAM. |
+| `AmiWave/DSPRAM` | classic | Where the 68k + DSP3210 decoder keeps the DSP's buffers: the A3000's own RAM (default), `chip`, or `card` (the CPU card's RAM; the DSP gets it wrong now and then on a Z3660). |
 | `MHIMDEV` | classic | Not AmiWave's own: mhimdev.library (dsp3210mpeg's MHI driver) reads it to know which device and unit to use, for example `dsp3210mpeg.device 0`. See [MHI hardware decoders](#mhi-hardware-decoders). |
 
 ## Building

@@ -126,18 +126,15 @@ static BYTE dev_cmd(UWORD cmd, APTR data)
     return req->io_Error;
 }
 
-BOOL dspmp3_reachable(const void *p, ULONG size)
-{
-    ULONG a = (ULONG)p, b = a + size;
-    if (b <= 0x00200000UL) return TRUE;                         /* Chip RAM */
-    return a >= 0x07000000UL && b <= 0x10000000UL;              /* 32-bit RAM, not Zorro III */
-}
-
-/* Where the DSP's buffers go: ENV:AmiWave/DSPRAM = "board" puts them in the
-   A3000's own 32-bit RAM (0x07xxxxxx), so the DSP's slow bus cycles don't
-   hold up the CPU's own RAM; anything else: the CPU card's RAM. Each block
-   starts with { MemHeader, size } so dspmp3_free() can give it back. */
-static int use_board = -1;
+/* Where the DSP's buffers go. DSPTest showed it on an AA3000+ with a
+   Z3660: the DSP reading and writing the CPU card's RAM over the bus now
+   and then gets a word wrong (bad samples, and memory of other programs
+   written over: the "IO after close" alerts). The A3000's own 32-bit RAM
+   and Chip RAM are always right. So by default: the A3000's RAM, else Chip
+   RAM; the card's only with ENV:AmiWave/DSPRAM = "card".
+   Each block starts with { MemHeader, size } so dspmp3_free() can give it
+   back. */
+static int use_board = -1;              /* 1 board (default), 0 card, 2 chip */
 int dspmp3_ram = -1;                    /* see dspmp3.h */
 
 static struct MemHeader *board_mem(void)
@@ -150,33 +147,46 @@ static struct MemHeader *board_mem(void)
     return NULL;
 }
 
+static void choose_ram(void)
+{
+    if (dspmp3_ram >= 0) { use_board = dspmp3_ram == 1 ? 1 : dspmp3_ram == 2 ? 2 : 0; return; }
+    if (use_board < 0) {
+        char v[16];
+        use_board = 1;
+        if (GetVar((STRPTR)"AmiWave/DSPRAM", (STRPTR)v, sizeof(v), 0) > 0) {
+            char c = v[0] | 0x20;
+            if (c == 'c' && (v[1] | 0x20) == 'a') use_board = 0;        /* card */
+            else if (c == 'c') use_board = 2;                           /* chip */
+        }
+    }
+}
+
+BOOL dspmp3_reachable(const void *p, ULONG size)
+{
+    ULONG a = (ULONG)p, b = a + size;
+    choose_ram();
+    if (b <= 0x00200000UL) return TRUE;                         /* Chip RAM */
+    if (use_board == 0) return a >= 0x07000000UL && b <= 0x10000000UL;     /* asked for the card's */
+    return a >= 0x07000000UL && b <= 0x08000000UL;              /* the A3000's own 32-bit RAM */
+}
+
 APTR dspmp3_alloc(ULONG size)
 {
     ULONG *p = NULL;
-    if (use_board < 0) {
-        char v[16];
-        use_board = GetVar((STRPTR)"AmiWave/DSPRAM", (STRPTR)v, sizeof(v), 0) > 0 &&
-                    (v[0] == 'b' || v[0] == 'B');
-    }
-    if (dspmp3_ram >= 0) use_board = dspmp3_ram == 1;
+    choose_ram();
     size += 16;                                 /* the header, keeping 16-byte alignment */
-    if (dspmp3_ram == 2) {
-        p = AllocMem(size, MEMF_CHIP | MEMF_CLEAR);
-        if (!p) return NULL;
-        p[0] = 0; p[1] = size;
-        return p + 4;
-    }
-    if (use_board) {
+    if (use_board == 1) {
         struct MemHeader *mh;
         Forbid();
         mh = board_mem();
         if (mh) p = Allocate(mh, size);
         Permit();
         if (p) { p[0] = (ULONG)mh; p[1] = size; memset(p + 4, 0, size - 16); return p + 4; }
+    } else if (use_board == 0) {
+        p = AllocMem(size, MEMF_FAST | MEMF_CLEAR);
+        if (p && !dspmp3_reachable(p, size)) { FreeMem(p, size); p = NULL; }
     }
-    p = AllocMem(size, MEMF_FAST | MEMF_CLEAR);
-    if (p && !dspmp3_reachable(p, size)) { FreeMem(p, size); p = NULL; }
-    if (!p) p = AllocMem(size, MEMF_CHIP | MEMF_CLEAR);        /* slower, but the DSP reaches it */
+    if (!p) p = AllocMem(size, MEMF_CHIP | MEMF_CLEAR);        /* slower, but always right */
     if (!p) return NULL;
     p[0] = 0; p[1] = size;
     return p + 4;
@@ -270,9 +280,9 @@ BOOL dspmp3_open(char *err, int want_half)
     if (!lock) { aw_strlcpy(err, half ? "AmiWaveMP3h.dsp is missing" : "AmiWaveMP3.dsp is missing", 128); return FALSE; }
     UnLock(lock);
 
+    use_board = -1;                     /* ENV: read again for every track (the settings window) */
     hist = dspmp3_alloc(HIST_BYTES);
     for (i = 0; i < DSPMP3_QUEUE; i++) pcm[i] = dspmp3_alloc(PCM_BYTES);
-    use_board = -1;                     /* ENV: read again for every track (the settings window) */
     xr_env = -2;
     if (xr_env == -2) {                 /* ENV:AmiWave/DSPIMDCT: on, off, or not set (-1) */
         char v[16];
