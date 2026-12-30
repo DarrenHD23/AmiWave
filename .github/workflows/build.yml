@@ -398,7 +398,7 @@ jobs:
         run: |
           ls -la
           # whatever got built (a job that GitHub couldn't run leaves its file out)
-          FILES=$(ls AmiWave-*.lha AmiWave-*.zip AmiWave-*.dmg AmiWave-*.apk AmiWave-*.ipa AmiWave-*.readme 2>/dev/null)
+          FILES=$(ls AmiWave-*.lha AmiWave-*.zip AmiWave-*.dmg AmiWave-*.apk AmiWave-*.ipa AmiWave-*.readme 2>/dev/null || true)
           [ -n "$FILES" ] || exit 1
           gh release delete latest-build --cleanup-tag -y -R "$GITHUB_REPOSITORY" || true
           sleep 3
