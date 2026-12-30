@@ -9,6 +9,9 @@ Requires:     AHI; TCP/IP stack for radio; AmiSSL 5 for https
 AmiWave is a streaming radio and MP3 player. This archive is
 for AmigaOS 4.1, native PowerPC.
 
+This archive also has PPC Monitor: a load meter showing
+AmiWave's decoding and drawing on the PowerPC.
+
 Features
 --------
 - Internet radio: Shoutcast / Icecast MP3 streams over http:// (and

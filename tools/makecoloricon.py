@@ -401,11 +401,11 @@ if __name__ == "__main__":
     dprev.alpha_composite(render_drawer(48, True), (200, 8))
     dprev.save("extras/drawericons-preview.png")
     # the monitors ship with the classic builds only: GlowIcons
-    for name, label in (("DSPMonitor", "DSP"), ("ARMMonitor", "ARM")):
+    for name, label in (("DSPMonitor", "DSP"), ("ARMMonitor", "ARM"), ("PPCMonitor", "PPC")):
         write_glow("extras/%s.info" % name, "extras/%s-glow.info" % name,
                    draw=lambda sz, sel=False, l=label: render_chip(sz, l, sel))
-    mprev = Image.new("RGBA", (64 * 4 + 30, 64), (170, 170, 170, 255))
-    for i, (l, sel) in enumerate((("DSP", False), ("DSP", True), ("ARM", False), ("ARM", True))):
+    mprev = Image.new("RGBA", (64 * 6 + 50, 64), (170, 170, 170, 255))
+    for i, (l, sel) in enumerate((("DSP", False), ("DSP", True), ("ARM", False), ("ARM", True), ("PPC", False), ("PPC", True))):
         mprev.alpha_composite(render_chip(64, l, sel), (i * 74, 0))
     mprev.save("extras/monitoricons-preview.png")
     # a preview, for people

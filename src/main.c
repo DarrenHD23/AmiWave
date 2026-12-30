@@ -4438,7 +4438,7 @@ int main(int argc, char **argv)
 
     if (newargs > 0) app_play(first_new);
 
-    /* numbers for DSPMonitor and ARMMonitor */
+    /* numbers for DSPMonitor, ARMMonitor and PPCMonitor */
     meter = AllocVec(sizeof(*meter), MEMF_PUBLIC | MEMF_CLEAR);
     if (meter) {
         InitSemaphore(&meter->sem);
@@ -4505,6 +4505,16 @@ int main(int argc, char **argv)
                     meter->dec_mode = (app.ps.dsp_imdct ? AW_DEC_IMDCT : 0) |
                                       (strstr(disp_decoder, "half") ? AW_DEC_HALF : 0);
                     meter->arm_active = arm_gfx && app.armgfx && arm_scr_ok;
+#if defined(__amigaos4__) || defined(__MORPHOS__)
+                    meter->ppc_native = 1;
+                    meter->ppc_dec_pm = disp_state == PS_PLAYING ? (LONG)app.ps.dec_pm : -1;
+                    meter->ppc_draw_pm = (LONG)t_load * 10;
+#elif !defined(AW_NO_PPC)
+                    meter->ppc_dec_pm = disp_state == PS_PLAYING && strcmp(disp_decoder, "PPC") == 0 ? (LONG)app.ps.dec_pm : -1;
+                    meter->ppc_draw_pm = ppc_gfx && app.ppcgfx && hq_active ? (LONG)ppcgfx_busy_pm(ppc_gfx) : -1;
+#else
+                    meter->ppc_dec_pm = meter->ppc_draw_pm = -1;
+#endif
                 }
                 ppc_collect();          /* the frame the PPC drew since the last tick */
                 arm_collect();

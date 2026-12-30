@@ -165,13 +165,17 @@ endif
 $(EXE): $(OBJ)
 	$(CC) $(LDFLAGS) -o $@ $(OBJ) $(LIBS)
 
-# the load meters (classic builds)
+# the load meters (DSP and ARM: classic builds; PPC: classic, OS4, MorphOS)
 $(B)/DSPMonitor: tools/meter.c src/meter.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(LDFLAGS) -DMETER_DSP -o $@ tools/meter.c
 $(B)/ARMMonitor: tools/meter.c src/meter.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(AAR_INC) $(LDFLAGS) -DMETER_ARM -o $@ tools/meter.c
+
+$(B)/PPCMonitor: tools/meter.c src/meter.h
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(LDFLAGS) -DMETER_PPC -o $@ tools/meter.c $(LIBS)
 
 # MHITest: does an MHI driver start a decoder? (classic builds)
 $(B)/MHITest: tools/mhitest.c src/mhi.c src/mhi.h
@@ -209,6 +213,7 @@ dist: $(EXE)
 	  $(MAKE) TARGET=$(TARGET) $(B)/MHITest && cp $(B)/MHITest $(DIST)/AmiWave/ || echo "note: MHITest not built"; \
 	  $(MAKE) TARGET=$(TARGET) $(B)/MemSpeed && cp $(B)/MemSpeed $(DIST)/AmiWave/ || echo "note: MemSpeed not built"; \
 	  $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/DSPMonitor && cp $(B)/DSPMonitor $(DIST)/AmiWave/ || echo "note: DSPMonitor not built"; \
+	  $(MAKE) TARGET=$(TARGET) $(B)/PPCMonitor && cp $(B)/PPCMonitor $(DIST)/AmiWave/ || echo "note: PPCMonitor not built"; \
 	  if [ -n "$(AAR_INC)" ]; then $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/ARMMonitor && cp $(B)/ARMMonitor $(DIST)/AmiWave/ || echo "note: ARMMonitor not built"; fi; \
 	  cp AmiWave.ppc $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.ppc not built (make ppc)"; \
 	  cp AmiWave.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.dsp not built (dsp/build.sh)"; \
@@ -217,12 +222,16 @@ dist: $(EXE)
 	  cp AmiWaveMP3h.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWaveMP3h.dsp not built (dsp/build.sh)"; \
 	  cp AmiWave.arm $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.arm not built (arm/Makefile)"; \
 	fi
+	if [ "$(TARGET)" = os4 ] || [ "$(TARGET)" = morphos ]; then \
+	  $(MAKE) TARGET=$(TARGET) $(B)/PPCMonitor && cp $(B)/PPCMonitor $(DIST)/AmiWave/ || echo "note: PPCMonitor not built"; \
+	fi
 	mkdir -p $(DIST)/AmiWave/skins && cp skins/*.wsz $(DIST)/AmiWave/skins/
 	cp $(DRAWER_ICON) $(DIST)/AmiWave/skins.info 2>/dev/null || true
 	cp README.md $(DIST)/AmiWave/AmiWave.readme
 	cp $(ICON) $(DIST)/AmiWave/AmiWave.info 2>/dev/null || true
 	[ ! -f $(DIST)/AmiWave/DSPMonitor ] || cp extras/DSPMonitor-glow.info $(DIST)/AmiWave/DSPMonitor.info
 	[ ! -f $(DIST)/AmiWave/ARMMonitor ] || cp extras/ARMMonitor-glow.info $(DIST)/AmiWave/ARMMonitor.info
+	[ ! -f $(DIST)/AmiWave/PPCMonitor ] || cp extras/PPCMonitor-glow.info $(DIST)/AmiWave/PPCMonitor.info
 	cp $(DRAWER_ICON) $(DIST)/AmiWave.info 2>/dev/null || true
 	# files only, no directory entries: Unix lha writes those as -lhd-
 	# headers, which some Amiga LhA versions unpack as an empty file named

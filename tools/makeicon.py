@@ -8,6 +8,7 @@ FONT = {   # 3x5 letters
     'D': ["110", "101", "101", "101", "110"], 'S': ["011", "100", "010", "001", "110"],
     'P': ["110", "101", "110", "100", "100"], 'A': ["010", "101", "111", "101", "101"],
     'R': ["110", "101", "110", "101", "101"], 'M': ["101", "111", "111", "101", "101"],
+    'C': ["011", "100", "100", "100", "011"],
 }
 
 def chip(label, selected=False):
@@ -123,3 +124,5 @@ KIND = "DSP"
 open("extras/DSPMonitor.info", "wb").write(diskobject(3, False))
 KIND = "ARM"
 open("extras/ARMMonitor.info", "wb").write(diskobject(3, False))
+KIND = "PPC"
+open("extras/PPCMonitor.info", "wb").write(diskobject(3, False))

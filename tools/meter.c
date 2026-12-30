@@ -6,8 +6,11 @@
  *             "in use" when another program has the DSP.
  *   ARMMonitor: the ZZ9000's app core (BlitterStudio firmware 3): the CPU time
  *             of every ARM app on the card, from aar.library.
+ *   PPCMonitor: the PowerPC: AmiWave's decoding and drawing there (WarpOS on
+ *             a CyberStorm or Blizzard PPC; on AmigaOS 4 and MorphOS, AmiWave
+ *             itself runs on it). AmiWave publishes the shares.
  *
- * Built twice from this file: -DMETER_DSP or -DMETER_ARM.
+ * Built from this file with -DMETER_DSP, -DMETER_ARM or -DMETER_PPC.
  * Start from Workbench or a Shell; close the window to quit.
  */
 #include <exec/types.h>
@@ -34,6 +37,11 @@
 #include <stdio.h>
 #include "meter.h"
 
+#if !defined(__mc68000__)
+#include <cybergraphx/cybergraphics.h>
+#include <proto/cybergraphics.h>
+#endif
+
 #ifdef METER_ARM
 #include <proto/aar.h>
 #include <libraries/aar_zz9000.h>
@@ -42,6 +50,10 @@ static aar_client_ext_zz9000 *ext;
 #define TITLE "ARM Monitor"
 #define VERNAME "ARMMonitor"
 #define SNAPVAR "AmiWave/ARMMonitor.win"
+#elif defined(METER_PPC)
+#define TITLE "PPC Monitor"
+#define VERNAME "PPCMonitor"
+#define SNAPVAR "AmiWave/PPCMonitor.win"
 #else
 #define TITLE "DSP Monitor"
 #define VERNAME "DSPMonitor"
@@ -239,6 +251,49 @@ static int measure(char *text)
 }
 #endif
 
+#ifdef METER_PPC
+static int measure(char *text)
+{
+    struct AWMeter *m;
+    LONG dec = -1, draw = -1;
+    ULONG native = 0, ver = 0;
+    int pct = 0;
+    Forbid();
+    m = (struct AWMeter *)FindSemaphore((STRPTR)AW_METER_NAME);
+    if (m) {
+        ver = m->version;
+        if (ver >= 3) { dec = m->ppc_dec_pm; draw = m->ppc_draw_pm; native = m->ppc_native; }
+    }
+    Permit();
+    label[0] = 0;
+    source = 0;
+    if (!m) { strcpy(text, "AmiWave isn't running"); return 0; }
+    if (ver < 3) { strcpy(text, "Needs a newer AmiWave"); return 0; }
+    if (dec < 0 && draw < 0) {
+#ifdef __mc68000__
+        strcpy(text, FindName(&SysBase->LibList, (STRPTR)"warp.library") ?
+               "Idle: AmiWave isn't using the PPC" : "Idle (no WarpOS)");
+#else
+        strcpy(text, "Idle");
+#endif
+        return 0;
+    }
+    strcpy(label, "AmiWave");
+    source = 1 + (dec >= 0) + 2 * (draw >= 0);
+    pct = (int)(((dec > 0 ? dec : 0) + (draw > 0 ? draw : 0) + 5) / 10);
+    if (pct > 100) pct = 100;
+    /* the bottom line: what the PPC is doing, each share to a tenth */
+    if (dec >= 0 && draw >= 0)
+        sprintf(text, "PPC MP3 decoding %ld.%ld%%, drawing %ld.%ld%%",
+                (long)(dec / 10), (long)(dec % 10), (long)(draw / 10), (long)(draw % 10));
+    else if (dec >= 0)
+        sprintf(text, "PPC MP3 decoding %ld.%ld%%", (long)(dec / 10), (long)(dec % 10));
+    else
+        sprintf(text, native ? "Drawing %ld.%ld%%" : "PPC drawing %ld.%ld%%", (long)(draw / 10), (long)(draw % 10));
+    return pct;
+}
+#endif
+
 /* ---- drawing ---------------------------------------------------------- */
 
 /* the colours: a ramp from deep blue (low) through cyan, green and yellow
@@ -303,12 +358,22 @@ static void ramp_pen(struct RastPort *rp, UWORD *pens, int level, int n)
 /* ---- RTG screens of 15 bits or more: the graph drawn as true-colour
    pixels, a smooth ramp, with one WritePixelArray ---- */
 struct Library *CyberGfxBase;
-#define CYBRMATTR_DEPTH      0x80000003UL
-#define CYBRMATTR_ISCYBERGFX 0x80000007UL
-#define RECTFMT_ARGB         2
+#ifdef __amigaos4__
+struct CyberGfxIFace *ICyberGfx;
+#endif
 static ULONG *pix;
 static int pix_w, pix_h, rtg;
 
+#if !defined(__mc68000__)
+static ULONG cgx_attr(struct BitMap *bm, ULONG attr) { return GetCyberMapAttr(bm, attr); }
+static void cgx_write(APTR src, UWORD mod, struct RastPort *rp, UWORD dx, UWORD dy, UWORD w, UWORD h)
+{
+    WritePixelArray(src, 0, 0, mod, rp, dx, dy, w, h, RECTFMT_ARGB);
+}
+#else
+#define CYBRMATTR_DEPTH      0x80000003UL
+#define CYBRMATTR_ISCYBERGFX 0x80000007UL
+#define RECTFMT_ARGB         2
 static ULONG cgx_attr(struct BitMap *bm, ULONG attr)
 {
     register ULONG d0 __asm("d0") = attr;
@@ -336,10 +401,15 @@ static void cgx_write(APTR src, UWORD mod, struct RastPort *rp, UWORD dx, UWORD 
                     : "r"(d2), "r"(d3), "r"(d4), "r"(d5), "r"(d6), "r"(d7), "r"(a6)
                     : "cc", "memory");
 }
+#endif
 
 static void check_rtg(struct Screen *scr)
 {
     CyberGfxBase = OpenLibrary((STRPTR)"cybergraphics.library", 40);
+#ifdef __amigaos4__
+    if (CyberGfxBase) ICyberGfx = (struct CyberGfxIFace *)GetInterface(CyberGfxBase, "main", 1, NULL);
+    if (!ICyberGfx) return;
+#endif
     if (CyberGfxBase && cgx_attr(scr->RastPort.BitMap, CYBRMATTR_ISCYBERGFX) &&
         cgx_attr(scr->RastPort.BitMap, CYBRMATTR_DEPTH) >= 15) rtg = 1;
 }
@@ -682,6 +752,9 @@ int main(void)
     mpeg_meter_stop();
 #endif
     if (pix) FreeVec(pix);
+#ifdef __amigaos4__
+    if (ICyberGfx) DropInterface((struct Interface *)ICyberGfx);
+#endif
     if (CyberGfxBase) CloseLibrary(CyberGfxBase);
     FreeScreenDrawInfo(scr, dri);
 #ifdef METER_ARM
