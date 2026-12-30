@@ -211,7 +211,11 @@ static void aw_log(const char *what, struct Player *pl)
     struct DateStamp ds;
     char line[200];
     if (!f) return;
+#ifdef __amigaos4__
+    ChangeFilePosition(f, 0, OFFSET_END);
+#else
     Seek(f, 0, OFFSET_END);
+#endif
     DateStamp(&ds);
     sprintf(line, "%02ld:%02ld:%02ld.%02ld  %lu s into the track: %s\n",
             (long)(ds.ds_Minute / 60), (long)(ds.ds_Minute % 60), (long)(ds.ds_Tick / 50), (long)(ds.ds_Tick % 50 * 2),
