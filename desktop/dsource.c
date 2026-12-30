@@ -8,6 +8,31 @@
 #include <stdio.h>
 #include <curl/curl.h>
 #include "aw.h"
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+#ifdef __ANDROID__
+#include <unistd.h>
+#endif
+
+/* where https finds the certificates it trusts */
+static void set_ca(CURL *h)
+{
+#if defined(_WIN32) && defined(CURLSSLOPT_NATIVE_CA)       /* Windows: the system's */
+    curl_easy_setopt(h, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
+#elif defined(__ANDROID__)                                  /* the system's folder */
+    static const char *dir;
+    if (!dir) dir = access("/apex/com.android.conscrypt/cacerts", R_OK) == 0 ?
+                    "/apex/com.android.conscrypt/cacerts" : "/system/etc/security/cacerts";
+    curl_easy_setopt(h, CURLOPT_CAPATH, dir);
+#elif defined(__APPLE__) && TARGET_OS_IPHONE                /* our own copy, in the app */
+    static char ca[1200];
+    if (!ca[0]) snprintf(ca, sizeof(ca), "%scacert.pem", aw_base_dir());
+    curl_easy_setopt(h, CURLOPT_CAINFO, ca);
+#else
+    (void)h;
+#endif
+}
 
 #define RING_SIZE (256 * 1024)
 
@@ -386,9 +411,7 @@ static CURL *new_easy(const char *url, struct NetCtx *c)
     curl_easy_setopt(h, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
     /* Shoutcast v1 answers "ICY 200 OK" */
     curl_easy_setopt(h, CURLOPT_HTTP09_ALLOWED, 1L);
-#if defined(_WIN32) && defined(CURLSSLOPT_NATIVE_CA)   /* Windows: the system's certificates */
-    curl_easy_setopt(h, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
-#endif
+    set_ca(h);
     return h;
 }
 
@@ -574,9 +597,7 @@ char *aw_http_get(const char *url, long *len)
     curl_easy_setopt(h, CURLOPT_TIMEOUT, 20L);
     curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, mem_put);
     curl_easy_setopt(h, CURLOPT_WRITEDATA, &m);
-#if defined(_WIN32) && defined(CURLSSLOPT_NATIVE_CA)   /* Windows: the system's certificates */
-    curl_easy_setopt(h, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
-#endif
+    set_ca(h);
     r = curl_easy_perform(h);
     curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &code);
     curl_easy_cleanup(h);

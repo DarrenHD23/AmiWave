@@ -1,0 +1,48 @@
+apply plugin: 'com.android.application'
+
+android {
+    namespace "io.github.darrenhd23.amiwave"
+    compileSdkVersion 34
+    if (project.hasProperty('awNdk')) {
+        ndkVersion project.awNdk
+    }
+    defaultConfig {
+        applicationId "io.github.darrenhd23.amiwave"
+        minSdkVersion 21
+        targetSdkVersion 34
+        versionCode((project.findProperty('awVersionCode') ?: '1') as int)
+        versionName "1.3"
+        externalNativeBuild {
+            ndkBuild {
+                arguments "APP_PLATFORM=android-21"
+                abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86_64'
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            // signed with the debug key the CI keeps, so builds update each other
+            signingConfig signingConfigs.debug
+        }
+    }
+    applicationVariants.all { variant ->
+        tasks["merge${variant.name.capitalize()}Assets"]
+            .dependsOn("externalNativeBuild${variant.name.capitalize()}")
+    }
+    sourceSets.main {
+        jniLibs.srcDir 'libs'
+    }
+    externalNativeBuild {
+        ndkBuild {
+            path 'jni/Android.mk'
+        }
+    }
+    lint {
+        abortOnError false
+    }
+}
+
+dependencies {
+    implementation fileTree(include: ['*.jar'], dir: 'libs')
+}

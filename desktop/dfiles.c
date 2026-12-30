@@ -7,6 +7,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "aw.h"
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -88,6 +91,64 @@ int aw_list_dir(const char *dir, void (*found)(const char *name, int is_dir))
     closedir(d);
     return n;
 }
+
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+/* Phones have no file chooser here: "Open files" adds every MP3 in the
+   music folders (Android: Music and Download; iOS: AmiWave's own folder
+   in the Files app, where music can be copied in) */
+static int scan_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
+
+static int scan_dir(const char *dir, int depth, void (*add)(const char *), int count)
+{
+    DIR *d = opendir(dir);
+    struct dirent *e;
+    char *names[512];
+    int n = 0, i;
+    if (!d) return count;
+    while ((e = readdir(d)) != NULL && n < 512) {
+        if (e->d_name[0] == '.' || !strcmp(e->d_name, "Android")) continue;
+        names[n] = strdup(e->d_name);
+        if (names[n]) n++;
+    }
+    closedir(d);
+    qsort(names, (size_t)n, sizeof(names[0]), scan_cmp);
+    for (i = 0; i < n; i++) {
+        char p[2048];
+        struct stat st;
+        long l = (long)strlen(names[i]);
+        snprintf(p, sizeof(p), "%s/%s", dir, names[i]);
+        if (count < 3000 && stat(p, &st) == 0) {
+            if (S_ISDIR(st.st_mode)) { if (depth < 5) count = scan_dir(p, depth + 1, add, count); }
+            else if (l > 4 && (!aw_strnicmp(names[i] + l - 4, ".mp3", 4) || !aw_strnicmp(names[i] + l - 4, ".mp2", 4))) {
+                add(p);
+                count++;
+            }
+        }
+        free(names[i]);
+    }
+    return count;
+}
+
+int aw_choose_files(void (*add)(const char *utf8_path))
+{
+    int n = 0;
+#ifdef __ANDROID__
+    const char *ext;
+    if (SDL_GetAndroidSDKVersion() >= 33) SDL_AndroidRequestPermission("android.permission.READ_MEDIA_AUDIO");
+    else SDL_AndroidRequestPermission("android.permission.READ_EXTERNAL_STORAGE");
+    n = scan_dir("/storage/emulated/0/Music", 0, add, n);
+    n = scan_dir("/storage/emulated/0/Download", 0, add, n);
+    ext = SDL_AndroidGetExternalStoragePath();
+    if (ext) n = scan_dir(ext, 0, add, n);
+#else
+    char docs[1024];
+    const char *home = getenv("HOME");
+    snprintf(docs, sizeof(docs), "%s/Documents", home ? home : ".");
+    n = scan_dir(docs, 0, add, n);
+#endif
+    return n;
+}
+#endif
 
 #if !defined(__APPLE__) && !defined(__ANDROID__)
 /* Linux and the like: zenity or kdialog, when there */

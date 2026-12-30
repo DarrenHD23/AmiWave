@@ -14,6 +14,15 @@
 #include "skin.h"
 #include "skinwin.h"
 #include "fontdata.h"
+#ifdef __APPLE__
+#include <TargetConditionals.h>
+#endif
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE) || defined(AW_FAKE_MOBILE)
+#define AW_MOBILE 1
+#endif
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+#define AW_IOS 1
+#endif
 
 /* native file dialogs (dfiles.c / dmac.m): calls add() for each chosen file */
 int aw_choose_files(void (*add)(const char *utf8_path));
@@ -285,6 +294,15 @@ static char note[160];                  /* a short message for a few seconds */
 static unsigned long note_until;
 static int seeking, seek_pm, seek_show, vol_drag, pressed = -1, hover_press = -1, vol_before_mute = 48;
 static float px_scale = 1;              /* window points to pixels (HiDPI) */
+static float ui_scale = 1;              /* menus and lists: pixels per point */
+/* everything is put together in one picture the size of the window's
+   pixels: the player (or the skin), the list panel on phones, the menu */
+static uint32_t *scr;
+static long scr_size;
+static int scr_w, scr_h;
+static SDL_Rect main_dst, panel_dst, sk_dst;
+static int panel_on;
+static int in_background;
 
 static void set_note(const char *s)
 {
@@ -403,7 +421,11 @@ static void build_texts(const char **title, const char **artist, char *status, c
     *artist = a;
     if (ps.state == PS_ERROR || ps.message[0]) *artist = ps.message;
     else if (!ps.title[0] && !ps.artist[0] && ps.state == PS_STOPPED && !name[0])
+#ifdef AW_MOBILE
+        *artist = pl.n ? "Press play" : "Hold a finger on the screen for the menu";
+#else
         *artist = pl.n ? "Press play" : "Right-click for the menu, or drop MP3s here";
+#endif
     status[0] = 0;
     perf[0] = 0;
     if (note[0] && tick < note_until) { aw_strlcpy(status, note, 160); }
@@ -446,15 +468,63 @@ static int ensure_fb(int w, int h)
         fb_size = fb ? need : 0;
         hq_force_full = 1;
     }
-    if (!fb) return 0;
+    return fb != NULL;
+}
+
+static int ensure_scr(int w, int h)
+{
+    long need = (long)w * h * 4;
+    if (need > scr_size) {
+        free(scr);
+        scr = malloc((size_t)need);
+        scr_size = scr ? need : 0;
+    }
+    if (!scr) return 0;
+    scr_w = w;
+    scr_h = h;
     if (!tex || tex_w != w || tex_h != h) {
         if (tex) SDL_DestroyTexture(tex);
         tex = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
         tex_w = w;
         tex_h = h;
-        hq_force_full = 1;
     }
     return tex != NULL;
+}
+
+/* src (sw x sh) into the screen at d, scaled (nearest pixel) */
+static void blit_scaled(const uint32_t *src, int sw, int sh, const SDL_Rect *d)
+{
+    int x, y;
+    if (d->w <= 0 || d->h <= 0) return;
+    if (d->w == sw && d->h == sh) {
+        for (y = 0; y < sh; y++) {
+            int dy = d->y + y;
+            if (dy < 0 || dy >= scr_h) continue;
+            memcpy(scr + (long)dy * scr_w + d->x, src + (long)y * sw, (size_t)sw * 4);
+        }
+        return;
+    }
+    {
+        static int *xmap;
+        static int xmap_n;
+        if (xmap_n < d->w) { free(xmap); xmap = malloc(sizeof(int) * (size_t)d->w); xmap_n = xmap ? d->w : 0; }
+        if (!xmap) return;
+        for (x = 0; x < d->w; x++) xmap[x] = (int)((long)x * sw / d->w);
+        for (y = 0; y < d->h; y++) {
+            int dy = d->y + y;
+            const uint32_t *s = src + (long)((long)y * sh / d->h) * sw;
+            uint32_t *o;
+            if (dy < 0 || dy >= scr_h) continue;
+            o = scr + (long)dy * scr_w + d->x;
+            for (x = 0; x < d->w; x++) o[x] = s[xmap[x]];
+        }
+    }
+}
+
+static void fill_scr(uint32_t c)
+{
+    long i, n = (long)scr_w * scr_h;
+    for (i = 0; i < n; i++) scr[i] = c;
 }
 
 static void draw_overlays(struct RBuf *b);
@@ -465,7 +535,6 @@ static void render_hq(void)
     static char status[320], perf[200];
     struct HQState st;
     const char *title, *artist;
-    struct RBuf rb;
     int i;
     if (!ensure_fb(lay.w, lay.h)) return;
     memset(&st, 0, sizeof(st));
@@ -521,12 +590,7 @@ static void render_hq(void)
     st.shuffle = app.shuffle;
     st.repeat = app.repeat;
     if (!hq_render(&st, fb)) return;
-    rb.px = fb; rb.w = lay.w; rb.h = lay.h; rb.cx0 = rb.cy0 = 0; rb.cx1 = rb.cy1 = 0;
-    draw_overlays(&rb);
-    SDL_UpdateTexture(tex, NULL, fb, lay.w * 4);
-    SDL_RenderClear(ren);
-    SDL_RenderCopy(ren, tex, NULL, NULL);
-    SDL_RenderPresent(ren);
+    blit_scaled(fb, lay.w, lay.h, &main_dst);
 }
 
 /* ---- Winamp skins -------------------------------------------------------- */
@@ -571,6 +635,13 @@ static void skin_scan(void)
     char d[1200];
     int i, j;
     nskins = 0;
+#ifdef __ANDROID__
+    {   /* inside the APK (assets/skins), where no folder can be listed */
+        static const char *const builtin[] = { "Classic Amiga.wsz", "Dark.wsz", "Graphite.wsz", "LCD.wsz", "Modern.wsz", "Neon.wsz" };
+        int k;
+        for (k = 0; k < 6; k++) skin_found(builtin[k], 0);
+    }
+#endif
     path_in(d, sizeof(d), aw_base_dir(), "skins");
     skin_scan_dir(d);
     path_in(d, sizeof(d), aw_pref_dir(), "skins");
@@ -648,7 +719,12 @@ static void skin_resize(void)
 {
     int w = SKW_SIZE(SKW_W, app.skin_half), h = SKW_SIZE(skin_h(), app.skin_half);
     skinwin_setup(&skw, &skin, app.skin_half, app.skin_eq, app.skin_pl);
+#ifndef AW_MOBILE
     SDL_SetWindowSize(win, w, h);
+#else
+    (void)w; (void)h;
+#endif
+    scr_w = 0;
     hq_force_full = 1;
 }
 
@@ -725,21 +801,38 @@ static void skin_state(struct SkinState *s)
     s->status = status;
 }
 
+static int skin_w(void) { return SKW_SIZE(SKW_W, app.skin_half); }
+static int skin_hh(void) { return SKW_SIZE(skin_h(), app.skin_half); }
+
+/* where the skin goes: as big as fits in main_dst, the same shape */
+static void skin_fit(void)
+{
+    int w = skin_w(), h = skin_hh();
+    long dw = main_dst.w, dh = (long)main_dst.w * h / w;
+    if (dh > main_dst.h) { dh = main_dst.h; dw = (long)main_dst.h * w / h; }
+    sk_dst.w = (int)dw;
+    sk_dst.h = (int)dh;
+    sk_dst.x = main_dst.x + (main_dst.w - sk_dst.w) / 2;
+    sk_dst.y = main_dst.y + (main_dst.h - sk_dst.h) / 2;
+}
+
+/* screen pixels to the skin's */
+static void to_skin(int x, int y, int *sx, int *sy)
+{
+    *sx = sk_dst.w ? (int)((long)(x - sk_dst.x) * skin_w() / sk_dst.w) : x;
+    *sy = sk_dst.h ? (int)((long)(y - sk_dst.y) * skin_hh() / sk_dst.h) : y;
+}
+
 static void render_skin(void)
 {
     struct SkinState s;
     struct SkinRect r[SKW_MAX_RECTS];
-    struct RBuf rb;
-    int w = SKW_SIZE(SKW_W, app.skin_half), h = SKW_SIZE(skin_h(), app.skin_half);
+    int w = skin_w(), h = skin_hh();
     if (!ensure_fb(w, h)) return;
     skin_state(&s);
     skinwin_draw(&skw, &s, fb, w, h, r, 1);
-    rb.px = fb; rb.w = w; rb.h = h; rb.cx0 = rb.cy0 = 0; rb.cx1 = rb.cy1 = 0;
-    draw_overlays(&rb);
-    SDL_UpdateTexture(tex, NULL, fb, w * 4);
-    SDL_RenderClear(ren);
-    SDL_RenderCopy(ren, tex, NULL, NULL);
-    SDL_RenderPresent(ren);
+    skin_fit();
+    blit_scaled(fb, w, h, &sk_dst);
 }
 
 /* the window is dragged by the skin's title bar */
@@ -747,9 +840,11 @@ static SDL_HitTestResult skin_hit_test(SDL_Window *w, const SDL_Point *p, void *
 {
     struct SkinState s;
     (void)w; (void)ud;
+    int x, y;
     if (!skin_mode) return SDL_HITTEST_NORMAL;
     skin_state(&s);
-    return skinwin_hit(&skw, &s, p->x, p->y) == SKH_DRAG ? SDL_HITTEST_DRAGGABLE : SDL_HITTEST_NORMAL;
+    to_skin((int)(p->x * px_scale), (int)(p->y * px_scale), &x, &y);
+    return skinwin_hit(&skw, &s, x, y) == SKH_DRAG ? SDL_HITTEST_DRAGGABLE : SDL_HITTEST_NORMAL;
 }
 
 /* ---- playing --------------------------------------------------------------- */
@@ -825,7 +920,7 @@ static void set_mode(int m)
 
 static void add_file_cb(const char *path)
 {
-    pl_add(&pl, path, NULL);
+    if (pl_find(&pl, path) < 0) pl_add(&pl, path, NULL);
 }
 
 static void open_files(int play)
@@ -833,9 +928,17 @@ static void open_files(int play)
     int before = pl.n;
     aw_choose_files(add_file_cb);
     if (pl.n > before) {
+        char t[64];
         list_save(&pl, "playlist.m3u");
-        if (play) play_index(before);
+        snprintf(t, sizeof(t), "%d added to the playlist", pl.n - before);
+        set_note(t);
+        if (play && ps.state != PS_PLAYING) play_index(before);
     }
+#ifdef __ANDROID__
+    else set_note("No new MP3s in Music or Download");
+#elif defined(AW_IOS)
+    else set_note("Copy MP3s to AmiWave in the Files app first");
+#endif
 }
 
 /* ---- text entry (Open URL, radio search) ---------------------------------- */
@@ -907,7 +1010,11 @@ static void menu_build(void)
     nmitems = 0;
     switch (menu_page) {
     case MP_MAIN:
+#ifdef AW_MOBILE
+        madd("Add the music on this device", M_OPEN, -1);
+#else
         madd("Open files...", M_OPEN, -1);
+#endif
         madd("Open a stream address...", M_URL, -1);
         madd("Playlist", M_LIST, -1);
         madd("Radio stations", M_RADIO, -1);
@@ -923,7 +1030,9 @@ static void menu_build(void)
         madd("Move long titles", M_TITLEMOVE, app.title_move);
         madd("", 0, -1);
         madd("About AmiWave", M_ABOUT, -1);
+#ifndef AW_IOS
         madd("Quit", M_QUIT, -1);
+#endif
         break;
     case MP_VIS:
         madd("<  Back", M_BACK, -1);
@@ -982,13 +1091,13 @@ static int menu_h;
    into more columns */
 static void menu_geometry(int fbw, int fbh)
 {
-    int i, wmax = 0, px = (int)(13 * px_scale), pad = (int)(4 * px_scale);
+    int i, wmax = 0, px = (int)(13 * ui_scale), pad = (int)(4 * ui_scale);
     int cols = 1, colh, x, y, col_w;
     if (menu_font_px != px) { rf_close(menu_font); menu_font = rf_open(&font_book, px); menu_font_px = px; }
     if (!menu_font) return;
-    menu_row_h = rf_height(menu_font) + (int)(5 * px_scale);
+    menu_row_h = rf_height(menu_font) + (int)(5 * ui_scale);
     for (i = 0; i < nmitems; i++) { int w = rf_width(menu_font, mitems[i].label); if (w > wmax) wmax = w; }
-    col_w = wmax + (int)(40 * px_scale);
+    col_w = wmax + (int)(40 * ui_scale);
     for (;;) {
         int h = 0, maxh = 0;
         for (i = 0; i < nmitems; i++) {
@@ -1062,9 +1171,9 @@ static void draw_menu(struct RBuf *b)
         if (i == menu_hot)
             rg_rrect(b, TOFX(x0 + 4), TOFX(y0), TOFX(x1 - 4), TOFX(y1), TOFX(5), RGB(220, 80, 150), 220);
         if (mitems[i].check > 0)
-            rg_disc(b, TOFX(x0 + (int)(14 * px_scale)), TOFX((y0 + y1) / 2), TOFX((int)(3 * px_scale + 1)), RGB(255, 255, 255), 255);
-        rf_text(b, menu_font, x0 + (int)(24 * px_scale), y0 + (y1 - y0 - rf_height(menu_font)) / 2 + rf_ascent(menu_font),
-                mitems[i].label, x1 - x0 - (int)(28 * px_scale), RGB(240, 240, 250), 255);
+            rg_disc(b, TOFX(x0 + (int)(14 * ui_scale)), TOFX((y0 + y1) / 2), TOFX((int)(3 * ui_scale + 1)), RGB(255, 255, 255), 255);
+        rf_text(b, menu_font, x0 + (int)(24 * ui_scale), y0 + (y1 - y0 - rf_height(menu_font)) / 2 + rf_ascent(menu_font),
+                mitems[i].label, x1 - x0 - (int)(28 * ui_scale), RGB(240, 240, 250), 255);
     }
 }
 
@@ -1110,29 +1219,57 @@ static void menu_pick(int id)
     else menu_open = 0;
 }
 
+static int te_ok[4], te_cancel[4];
+
+/* 1 OK, 2 Cancel, 0 elsewhere */
+static int te_hit(int x, int y)
+{
+    if (x >= te_ok[0] && x < te_ok[2] && y >= te_ok[1] && y < te_ok[3]) return 1;
+    if (x >= te_cancel[0] && x < te_cancel[2] && y >= te_cancel[1] && y < te_cancel[3]) return 2;
+    return 0;
+}
+
 static void draw_text_entry(struct RBuf *b)
 {
-    int px = (int)(15 * px_scale), w, h, x, y;
-    struct RFont *f = rf_open(&font_book, px);
+    static struct RFont *f;
+    static int fpx;
+    int px = (int)(15 * ui_scale), w, h, x, y, lh, bw;
     char shown[600];
+    if (fpx != px) { rf_close(f); f = rf_open(&font_book, px); fpx = px; }
     if (!f) return;
-    w = b->w - (int)(30 * px_scale);
-    h = rf_height(f) * 3 + (int)(24 * px_scale);
+    lh = rf_height(f);
+    w = b->w - (int)(24 * ui_scale);
+    if (w > (int)(560 * ui_scale)) w = (int)(560 * ui_scale);
+    h = lh * 4 + px * 3;
     x = (b->w - w) / 2;
+#ifdef AW_MOBILE
+    y = b->h / 12;              /* above the on-screen keyboard */
+#else
     y = (b->h - h) / 2;
-    rg_rrect(b, TOFX(x), TOFX(y), TOFX(x + w), TOFX(y + h), TOFX(10), RGB(20, 20, 32), 245);
+#endif
+    rg_rrect(b, TOFX(x + 3), TOFX(y + 4), TOFX(x + w + 3), TOFX(y + h + 4), TOFX(10), RGB(0, 0, 0), 90);
+    rg_rrect(b, TOFX(x), TOFX(y), TOFX(x + w), TOFX(y + h), TOFX(10), RGB(20, 20, 32), 248);
     rf_text(b, f, x + px, y + px / 2 + rf_ascent(f), te_prompt, w - 2 * px, RGB(200, 200, 220), 255);
-    rg_rrect(b, TOFX(x + px / 2), TOFX(y + rf_height(f) + px), TOFX(x + w - px / 2), TOFX(y + rf_height(f) * 2 + px + px / 2),
+    rg_rrect(b, TOFX(x + px / 2), TOFX(y + lh + px), TOFX(x + w - px / 2), TOFX(y + lh * 2 + px + px / 2),
              TOFX(5), RGB(50, 50, 70), 255);
     aw_utf8_to_latin1(shown, (unsigned char *)te_text, (long)strlen(te_text), sizeof(shown) - 2);
     strcat(shown, (tick / 12) % 2 ? "_" : " ");
     {   /* the end of a long line */
-        const char *s = shown;
-        while (rf_width(f, s) > w - 2 * px && *s) s++;
-        rf_text(b, f, x + px, y + rf_height(f) + px + px / 4 + rf_ascent(f), s, w - 2 * px, RGB(255, 255, 255), 255);
+        const char *t = shown;
+        while (rf_width(f, t) > w - 2 * px && *t) t++;
+        rf_text(b, f, x + px, y + lh + px + px / 4 + rf_ascent(f), t, w - 2 * px, RGB(255, 255, 255), 255);
     }
-    rf_text(b, f, x + px, y + h - px / 2 - rf_height(f) + rf_ascent(f), "Enter: OK    Esc: cancel", w - 2 * px, RGB(150, 150, 170), 255);
-    rf_close(f);
+    bw = (w - px * 3) / 2;
+    te_cancel[0] = x + px; te_cancel[2] = x + px + bw;
+    te_ok[0] = x + w - px - bw; te_ok[2] = x + w - px;
+    te_ok[1] = te_cancel[1] = y + h - px / 2 - lh - px;
+    te_ok[3] = te_cancel[3] = y + h - px / 2;
+    rg_rrect(b, TOFX(te_cancel[0]), TOFX(te_cancel[1]), TOFX(te_cancel[2]), TOFX(te_cancel[3]), TOFX(7), RGB(255, 255, 255), 40);
+    rg_rrect(b, TOFX(te_ok[0]), TOFX(te_ok[1]), TOFX(te_ok[2]), TOFX(te_ok[3]), TOFX(7), RGB(220, 80, 150), 230);
+    rf_text(b, f, te_cancel[0] + (bw - rf_width(f, "Cancel")) / 2, te_cancel[1] + (te_cancel[3] - te_cancel[1] - lh) / 2 + rf_ascent(f),
+            "Cancel", bw, RGB(255, 255, 255), 255);
+    rf_text(b, f, te_ok[0] + (bw - rf_width(f, "OK")) / 2, te_ok[1] + (te_ok[3] - te_ok[1] - lh) / 2 + rf_ascent(f),
+            "OK", bw, RGB(255, 255, 255), 255);
 }
 
 static void draw_overlays(struct RBuf *b)
@@ -1206,6 +1343,11 @@ static void list_window_open(int tab)
     lsel = -1;
     ltop = 0;
     if (tab == 1 && !nstations && !radio_th) radio_search("");
+#ifdef AW_MOBILE
+    panel_on = 1;               /* phones: a panel in the one window */
+    scr_w = 0;                  /* lay out again */
+    return;
+#endif
     if (lwin) { SDL_RaiseWindow(lwin); return; }
     lwin = SDL_CreateWindow("AmiWave Playlist", app.lx >= 0 ? app.lx : SDL_WINDOWPOS_CENTERED,
                             app.ly >= 0 ? app.ly : SDL_WINDOWPOS_CENTERED, app.lw, app.lh,
@@ -1218,6 +1360,10 @@ static void list_window_open(int tab)
 
 static void list_window_close(void)
 {
+#ifdef AW_MOBILE
+    panel_on = 0;
+    scr_w = 0;
+#endif
     if (!lwin) return;
     SDL_GetWindowPosition(lwin, &app.lx, &app.ly);
     SDL_GetWindowSize(lwin, &app.lw, &app.lh);
@@ -1247,7 +1393,12 @@ static void list_layout(int w, int h)
 {
     int i, bx, bh;
     const struct { const char *l; int id; } *set;
-    static const struct { const char *l; int id; } s0[] = { {"Add files", LB_ADD}, {"Add address", LB_URL}, {"Remove", LB_REM}, {"Clear", LB_CLEAR}, {NULL, 0} };
+#ifdef AW_MOBILE
+    static const struct { const char *l; int id; } s0[] = { {"Add music", LB_ADD},
+#else
+    static const struct { const char *l; int id; } s0[] = { {"Add files", LB_ADD},
+#endif
+        {"Add address", LB_URL}, {"Remove", LB_REM}, {"Clear", LB_CLEAR}, {NULL, 0} };
     static const struct { const char *l; int id; } s1[] = { {"Top", LB_TOP}, {"Search...", LB_SEARCH}, {"Play", LB_PLAY}, {"To playlist", LB_TOLIST}, {"Favourite", LB_FAV}, {NULL, 0} };
     static const struct { const char *l; int id; } s2[] = { {"Play", LB_PLAY}, {"To playlist", LB_TOLIST}, {"Remove", LB_FAVREM}, {NULL, 0} };
     int px = (int)(14 * lscale);
@@ -1278,25 +1429,18 @@ static void list_layout(int w, int h)
     }
 }
 
-static void list_render(void)
+static int list_buf(int w, int h)
 {
-    int w, h, i, rows;
+    if ((long)w * h * 4 > lfb_size) { free(lfb); lfb = malloc((size_t)w * h * 4); lfb_size = lfb ? (long)w * h * 4 : 0; }
+    return lfb != NULL;
+}
+
+/* the list, into lfb (w x h) */
+static void list_draw(int w, int h)
+{
+    int i, rows;
     struct RBuf b;
     char t[600];
-    if (!lwin || !lren) return;
-    SDL_GetRendererOutputSize(lren, &w, &h);
-    {
-        int ww, wh;
-        SDL_GetWindowSize(lwin, &ww, &wh);
-        lscale = ww ? (float)w / ww : 1;
-    }
-    if ((long)w * h * 4 > lfb_size) { free(lfb); lfb = malloc((size_t)w * h * 4); lfb_size = lfb ? (long)w * h * 4 : 0; }
-    if (!lfb) return;
-    if (!ltex || ltex_w != w || ltex_h != h) {
-        if (ltex) SDL_DestroyTexture(ltex);
-        ltex = SDL_CreateTexture(lren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
-        ltex_w = w; ltex_h = h;
-    }
     list_layout(w, h);
     if (!lfont) return;
     b.px = lfb; b.w = w; b.h = h; b.cx0 = b.cy0 = 0; b.cx1 = b.cy1 = 0;
@@ -1321,7 +1465,11 @@ static void list_render(void)
                 tn[i], x1 - x0, RGB(255, 255, 255), 255);
     }
     /* the line under the tabs */
+#ifdef AW_MOBILE
+    if (ltab == 0) snprintf(t, sizeof(t), "%d tracks and stations   (tap twice to play)", pl.n);
+#else
     if (ltab == 0) snprintf(t, sizeof(t), "%d tracks and stations   (double-click to play; drop files here)", pl.n);
+#endif
     else if (ltab == 1) aw_strlcpy(t, radio_msg, sizeof(t));
     else snprintf(t, sizeof(t), "%d favourites   (the star in the main window adds one)", favs.n);
     rf_text(&b, lfont, lpad, lpad + lrow_h + lpad / 2 + rf_ascent(lfont), t, w - 2 * lpad, RGB(190, 190, 210), 255);
@@ -1348,10 +1496,37 @@ static void list_render(void)
         rf_text(&b, lfont, q->x0 + (q->x1 - q->x0 - rf_width(lfont, q->label)) / 2, q->y0 + (q->y1 - q->y0 - rf_height(lfont)) / 2 + rf_ascent(lfont),
                 q->label, q->x1 - q->x0 - 4, RGB(255, 255, 255), 255);
     }
+}
+
+/* the desktop's own list window */
+static void list_render(void)
+{
+    int w, h, ww, wh;
+    if (!lwin || !lren) return;
+    SDL_GetRendererOutputSize(lren, &w, &h);
+    SDL_GetWindowSize(lwin, &ww, &wh);
+    lscale = ww ? (float)w / ww : 1;
+    if (!list_buf(w, h)) return;
+    if (!ltex || ltex_w != w || ltex_h != h) {
+        if (ltex) SDL_DestroyTexture(ltex);
+        ltex = SDL_CreateTexture(lren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+        ltex_w = w; ltex_h = h;
+    }
+    list_draw(w, h);
     SDL_UpdateTexture(ltex, NULL, lfb, w * 4);
     SDL_RenderClear(lren);
     SDL_RenderCopy(lren, ltex, NULL, NULL);
     SDL_RenderPresent(lren);
+}
+
+/* phones: the list as a panel of the main picture */
+static void panel_render(void)
+{
+    if (!panel_on || panel_dst.w <= 0 || panel_dst.h <= 0) return;
+    lscale = ui_scale;
+    if (!list_buf(panel_dst.w, panel_dst.h)) return;
+    list_draw(panel_dst.w, panel_dst.h);
+    blit_scaled(lfb, panel_dst.w, panel_dst.h, &panel_dst);
 }
 
 static void list_play(int k)
@@ -1406,50 +1581,83 @@ static void list_button(int id)
     }
 }
 
+/* the pointer in the list, in its own pixels; a drag scrolls it */
+static int l_down, l_down_y, l_down_top, l_dragged;
+
+static void list_down(int x, int y)
+{
+    int i;
+    l_down = 0;
+    if (y >= lpad && y < lpad + lrow_h) {
+        for (i = 0; i < 3; i++) if (x >= ltab_x[i] && x < ltab_x[i] + ltab_w) {
+            ltab = i; lsel = -1; ltop = 0;
+            if (i == 1 && !nstations && !radio_th) radio_search("");
+        }
+    } else if (y >= llist_y0 && y < llist_y1) {
+        l_down = 1;
+        l_down_y = y;
+        l_down_top = ltop;
+        l_dragged = 0;
+    } else {
+        for (i = 0; i < nlbtn; i++)
+            if (x >= lbtn[i].x0 && x < lbtn[i].x1 && y >= lbtn[i].y0 && y < lbtn[i].y1) list_button(lbtn[i].id);
+    }
+}
+
+static void list_move(int x, int y)
+{
+    (void)x;
+    if (!l_down || !lrow_h) return;
+    if (!l_dragged && abs(y - l_down_y) > lrow_h / 2) l_dragged = 1;
+    if (l_dragged) ltop = l_down_top - (y - l_down_y) / lrow_h;
+}
+
+static void list_up(int x, int y)
+{
+    (void)x;
+    if (l_down && !l_dragged && lrow_h) {
+        int k = ltop + (l_down_y - llist_y0) / lrow_h;
+        if (k < list_count()) {
+            if (k == l_dc_row && SDL_GetTicks() - l_dc_t < 450) { list_play(k); l_dc_row = -1; }
+            else { l_dc_row = k; l_dc_t = SDL_GetTicks(); }
+            lsel = k;
+        }
+    }
+    l_down = 0;
+    (void)y;
+}
+
+static void list_key(SDL_Keycode k)
+{
+    int rows;
+    if (k == SDLK_DOWN && lsel < list_count() - 1) lsel++;
+    else if (k == SDLK_UP && lsel > 0) lsel--;
+    else if (k == SDLK_RETURN) list_play(lsel);
+    else if (k == SDLK_DELETE && ltab == 0) list_button(LB_REM);
+    else if (k == SDLK_ESCAPE) { list_window_close(); return; }
+    rows = (llist_y1 - llist_y0) / (lrow_h ? lrow_h : 1);
+    if (lsel >= 0 && lsel < ltop) ltop = lsel;
+    if (lsel >= ltop + rows) ltop = lsel - rows + 1;
+}
+
+/* events for the desktop's list window */
 static void list_event(SDL_Event *e)
 {
-    int w, h;
     if (!lwin) return;
     if (e->type == SDL_WINDOWEVENT && e->window.event == SDL_WINDOWEVENT_CLOSE) { list_window_close(); return; }
-    SDL_GetRendererOutputSize(lren, &w, &h);
-    if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_LEFT) {
-        int x = (int)(e->button.x * lscale), y = (int)(e->button.y * lscale), i;
-        if (y >= lpad && y < lpad + lrow_h) {
-            for (i = 0; i < 3; i++) if (x >= ltab_x[i] && x < ltab_x[i] + ltab_w) {
-                ltab = i; lsel = -1; ltop = 0;
-                if (i == 1 && !nstations && !radio_th) radio_search("");
-            }
-        } else if (y >= llist_y0 && y < llist_y1) {
-            int k = ltop + (y - llist_y0) / lrow_h;
-            if (k < list_count()) {
-                if (k == l_dc_row && SDL_GetTicks() - l_dc_t < 450) { list_play(k); l_dc_row = -1; }
-                else { l_dc_row = k; l_dc_t = SDL_GetTicks(); }
-                lsel = k;
-            }
-        } else {
-            for (i = 0; i < nlbtn; i++)
-                if (x >= lbtn[i].x0 && x < lbtn[i].x1 && y >= lbtn[i].y0 && y < lbtn[i].y1) list_button(lbtn[i].id);
-        }
-    } else if (e->type == SDL_MOUSEWHEEL) {
-        ltop -= e->wheel.y * 3;
-    } else if (e->type == SDL_KEYDOWN) {
-        SDL_Keycode k = e->key.keysym.sym;
-        if (k == SDLK_DOWN && lsel < list_count() - 1) lsel++;
-        else if (k == SDLK_UP && lsel > 0) lsel--;
-        else if (k == SDLK_RETURN) list_play(lsel);
-        else if (k == SDLK_DELETE && ltab == 0) list_button(LB_REM);
-        else if (k == SDLK_ESCAPE) list_window_close();
-        if (lwin) {
-            int rows = (llist_y1 - llist_y0) / (lrow_h ? lrow_h : 1);
-            if (lsel >= 0 && lsel < ltop) ltop = lsel;
-            if (lsel >= ltop + rows) ltop = lsel - rows + 1;
-        }
-    } else if (e->type == SDL_DROPFILE) {
+    if (e->type == SDL_MOUSEBUTTONDOWN && e->button.button == SDL_BUTTON_LEFT)
+        list_down((int)(e->button.x * lscale), (int)(e->button.y * lscale));
+    else if (e->type == SDL_MOUSEBUTTONUP && e->button.button == SDL_BUTTON_LEFT)
+        list_up((int)(e->button.x * lscale), (int)(e->button.y * lscale));
+    else if (e->type == SDL_MOUSEMOTION)
+        list_move((int)(e->motion.x * lscale), (int)(e->motion.y * lscale));
+    else if (e->type == SDL_MOUSEWHEEL) ltop -= e->wheel.y * 3;
+    else if (e->type == SDL_KEYDOWN) list_key(e->key.keysym.sym);
+    else if (e->type == SDL_DROPFILE) {
         pl_add(&pl, e->drop.file, NULL);
         list_save(&pl, "playlist.m3u");
         SDL_free(e->drop.file);
     }
-    (void)w; (void)h;
 }
 
 /* ---- skins: choosing one ---------------------------------------------------- */
@@ -1460,20 +1668,26 @@ static void apply_window_mode(void)
 {
     int want = app.skin[0] && skin_loaded;
     if (want && !skin_mode) {
-        SDL_GetWindowSize(win, &norm_w, &norm_h);
         skin_mode = 1;
+#ifndef AW_MOBILE
+        SDL_GetWindowSize(win, &norm_w, &norm_h);
         SDL_SetWindowBordered(win, SDL_FALSE);
         SDL_SetWindowResizable(win, SDL_FALSE);
+#endif
         skinwin_smooth = app.skin_smooth;
         skin_resize();
         sk_vis = app.visoff ? 2 : IS_BB(app.mode) ? SKV_STYLE + BB_STYLE(app.mode) - 1 : app.mode == MODE_SCOPE ? 1 : 0;
     } else if (!want && skin_mode) {
         skin_mode = 0;
         skinwin_free(&skw);
+#ifndef AW_MOBILE
         SDL_SetWindowBordered(win, SDL_TRUE);
         SDL_SetWindowResizable(win, SDL_TRUE);
         SDL_SetWindowSize(win, norm_w ? norm_w : app.w, norm_h ? norm_h : app.h);
+#endif
     } else if (want) skin_resize();
+    scr_w = 0;
+    lay.w = 0;
     setup_vis();
     hq_force_full = 1;
 }
@@ -1653,7 +1867,7 @@ static void press(int b)
     case B_STAR: toggle_fav(); break;
     case B_MODE: set_mode(app.visoff ? app.mode : app.mode + 1); break;
     case B_THEME: app.theme = (app.theme + 1) % NTHEMES; hq_force_full = 1; break;
-    case B_LIST: if (lwin) list_window_close(); else list_window_open(0); break;
+    case B_LIST: if (lwin || panel_on) list_window_close(); else list_window_open(0); break;
     case B_SHUF: app.shuffle = !app.shuffle; set_note(app.shuffle ? "Shuffle on" : "Shuffle off"); break;
     case B_REP: app.repeat = !app.repeat; set_note(app.repeat ? "Repeat on: the playlist starts again at its end" : "Repeat off"); break;
     }
@@ -1729,16 +1943,79 @@ static void about(void)
 
 /* ---- the main loop -------------------------------------------------------------- */
 
+/* where the player and (phones) the list panel go in the window */
 static void layout_from_window(void)
 {
     int w, h, ww, wh;
     SDL_GetRendererOutputSize(ren, &w, &h);
     SDL_GetWindowSize(win, &ww, &wh);
     px_scale = ww ? (float)w / ww : 1;
+    ui_scale = px_scale;
+#ifdef __ANDROID__
+    {   /* Android gives pixels: size the menus by the screen's density */
+        float ddpi = 0;
+        if (SDL_GetDisplayDPI(0, &ddpi, NULL, NULL) == 0 && ddpi > 0) ui_scale = ddpi / 160.0f;
+        if (ui_scale < 1) ui_scale = 1;
+    }
+#endif
+    main_dst.x = main_dst.y = 0;
+    main_dst.w = w;
+    main_dst.h = h;
+    panel_dst.w = panel_dst.h = 0;
+#ifdef AW_MOBILE
+    {
+        int top = 0, side = 0;
+#ifdef AW_IOS
+        /* round corners and the camera: keep clear of them */
+        if (h > w) top = h * 55 / 1000; else side = w * 45 / 1000;
+#endif
+        main_dst.x = side;
+        main_dst.y = top;
+        main_dst.w = w - 2 * side;
+        main_dst.h = h - top;
+        if (!skin_mode && panel_on) {
+            if (h > w) {        /* upright: the player on top, the list under it */
+                int ph = main_dst.w * 56 / 100;
+                if (ph > main_dst.h / 2) ph = main_dst.h / 2;
+                panel_dst.x = main_dst.x; panel_dst.w = main_dst.w;
+                panel_dst.y = main_dst.y + ph; panel_dst.h = main_dst.h - ph - (int)(10 * ui_scale);
+                main_dst.h = ph;
+            } else {            /* on its side: next to each other */
+                int pw = main_dst.w * 58 / 100;
+                panel_dst.x = main_dst.x + pw; panel_dst.w = main_dst.w - pw;
+                panel_dst.y = main_dst.y; panel_dst.h = main_dst.h;
+                main_dst.w = pw;
+            }
+        }
+    }
+#endif
     if (!skin_mode) {
-        if (w != lay.w || h != lay.h) do_layout(w, h);
+        if (main_dst.w != lay.w || main_dst.h != lay.h) do_layout(main_dst.w, main_dst.h);
         app.w = ww; app.h = wh;
     }
+}
+
+/* the whole picture: player or skin, the panel, the menu */
+static void render_frame(void)
+{
+    int w, h;
+    struct RBuf rb;
+    SDL_GetRendererOutputSize(ren, &w, &h);
+    if (w != scr_w || h != scr_h) layout_from_window();
+    if (!ensure_scr(w, h)) return;
+    {
+        const unsigned char *c = themes[app.theme].bg[0];
+        if (skin_mode || panel_on || main_dst.w != w || main_dst.h != h)
+            fill_scr(0xFF000000u | (uint32_t)c[0] << 16 | (uint32_t)c[1] << 8 | c[2]);
+    }
+    if (skin_mode) render_skin(); else render_hq();
+    if (!skin_mode) panel_render();
+    rb.px = scr; rb.w = w; rb.h = h; rb.cx0 = rb.cy0 = 0; rb.cx1 = rb.cy1 = 0;
+    draw_overlays(&rb);
+    SDL_UpdateTexture(tex, NULL, scr, w * 4);
+    SDL_RenderClear(ren);
+    SDL_RenderCopy(ren, tex, NULL, NULL);
+    SDL_RenderPresent(ren);
 }
 
 static void title_update(void)
@@ -1759,6 +2036,90 @@ static void title_update(void)
     }
 }
 
+/* ---- the pointer (mouse or finger), in the window's pixels ----------------- */
+
+enum { CAP_NONE, CAP_MAIN, CAP_SKIN, CAP_PANEL };
+static int capture, ptr_down, ptr_x0, ptr_y0, long_done;
+static unsigned long ptr_t0;
+
+static int in_rect(const SDL_Rect *r, int x, int y)
+{
+    return x >= r->x && x < r->x + r->w && y >= r->y && y < r->y + r->h;
+}
+
+static void cancel_press(void)
+{
+    pressed = hover_press = -1;
+    sk_btn = 0;
+    skw.pressed = 0;
+    l_down = 0;
+    capture = CAP_NONE;
+}
+
+static void pointer_down(int x, int y, int button)
+{
+    if (te_kind) {
+        int r = te_hit(x, y);
+        if (r) text_done(r == 1);
+        return;
+    }
+    if (menu_open) {
+        int r = menu_row_at(x, y);
+        if (r >= 0 && mitems[r].id) menu_pick(mitems[r].id);
+        else if (!menu_inside(x, y)) menu_open = 0;
+        return;
+    }
+    if (button == SDL_BUTTON_RIGHT) { menu_show(x, y); return; }
+    if (button != SDL_BUTTON_LEFT) return;
+    ptr_down = 1; ptr_x0 = x; ptr_y0 = y; ptr_t0 = SDL_GetTicks(); long_done = 0;
+    if (!skin_mode && panel_on && in_rect(&panel_dst, x, y)) {
+        capture = CAP_PANEL;
+        list_down(x - panel_dst.x, y - panel_dst.y);
+    } else if (skin_mode) {
+        int sx, sy;
+        capture = CAP_SKIN;
+        to_skin(x, y, &sx, &sy);
+        skin_down(sx, sy, (SDL_GetModState() & KMOD_SHIFT) != 0);
+    } else {
+        capture = CAP_MAIN;
+        main_down(x - main_dst.x, y - main_dst.y);
+    }
+}
+
+static void pointer_move(int x, int y)
+{
+    if (menu_open) { menu_hot = menu_row_at(x, y); return; }
+    if (capture == CAP_PANEL) list_move(x - panel_dst.x, y - panel_dst.y);
+    else if (capture == CAP_SKIN || (skin_mode && !capture)) { int sx, sy; to_skin(x, y, &sx, &sy); skin_move(sx, sy); }
+    else if (capture == CAP_MAIN) main_move(x - main_dst.x, y - main_dst.y);
+}
+
+static void pointer_up(int x, int y)
+{
+    ptr_down = 0;
+    if (long_done) { long_done = 0; capture = CAP_NONE; return; }
+    if (capture == CAP_PANEL) list_up(x - panel_dst.x, y - panel_dst.y);
+    else if (capture == CAP_SKIN) { int sx, sy; to_skin(x, y, &sx, &sy); skin_up(sx, sy); }
+    else if (capture == CAP_MAIN) main_up(x - main_dst.x, y - main_dst.y);
+    capture = CAP_NONE;
+}
+
+/* phones: holding a finger still for half a second opens the menu */
+static void check_long_press(void)
+{
+#ifdef AW_MOBILE
+    int mx, my;
+    if (!ptr_down || long_done || menu_open || te_kind || seeking || vol_drag || sk_drag || l_dragged) return;
+    if (SDL_GetTicks() - ptr_t0 < 550) return;
+    SDL_GetMouseState(&mx, &my);
+    mx = (int)(mx * px_scale); my = (int)(my * px_scale);
+    if (abs(mx - ptr_x0) > 14 * ui_scale || abs(my - ptr_y0) > 14 * ui_scale) return;
+    cancel_press();
+    long_done = 1;
+    menu_show(ptr_x0, ptr_y0);
+#endif
+}
+
 int main(int argc, char **argv)
 {
     unsigned long next_tick;
@@ -1767,14 +2128,33 @@ int main(int argc, char **argv)
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
     SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON, "1");
     SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON_SMALL, "1");
+#ifdef AW_MOBILE
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+    SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0");          /* keeps playing in the background */
+    SDL_SetHint("SDL_ANDROID_BLOCK_ON_PAUSE_PAUSEAUDIO", "0");
+    SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");            /* iOS: plays with the switch on silent */
+    SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "1");
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
+#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER) != 0) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
     }
     prefs_load();
     srand(SDL_GetTicks() ^ 0x5a5a);
+#ifdef AW_MOBILE
+    panel_on = 1;
+    {
+        SDL_DisplayMode dm;
+        int dw = 1080, dh = 1920;
+        if (SDL_GetDesktopDisplayMode(0, &dm) == 0) { dw = dm.w; dh = dm.h; }
+        win = SDL_CreateWindow("AmiWave", 0, 0, dw, dh, SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+    }
+#else
     win = SDL_CreateWindow("AmiWave", app.x >= 0 ? app.x : SDL_WINDOWPOS_CENTERED, app.y >= 0 ? app.y : SDL_WINDOWPOS_CENTERED,
                            app.w, app.h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+#endif
     if (!win) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
     SDL_SetWindowMinimumSize(win, 300, 150);
     ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
@@ -1815,10 +2195,22 @@ int main(int argc, char **argv)
                              e.type == SDL_MOUSEMOTION ? e.motion.windowID : e.type == SDL_MOUSEWHEEL ? e.wheel.windowID :
                              e.type == SDL_KEYDOWN ? e.key.windowID : e.type == SDL_DROPFILE ? e.drop.windowID : mwin;
                 if (e.type == SDL_QUIT) { quit = 1; break; }
+                if (e.type == SDL_APP_WILLENTERBACKGROUND) { prefs_save(); in_background = 1; continue; }
+                if (e.type == SDL_APP_DIDENTERFOREGROUND) { in_background = 0; layout_from_window(); continue; }
+                if (e.type == SDL_APP_TERMINATING) { prefs_save(); continue; }
+                if (e.type == SDL_KEYDOWN && e.key.keysym.sym == SDLK_AC_BACK) {
+                    /* Android's back: close what is open, or open the menu */
+                    if (te_kind) text_done(0);
+                    else if (menu_open && menu_page != MP_MAIN) { menu_page = MP_MAIN; menu_hot = -1; menu_build(); }
+                    else if (menu_open) menu_open = 0;
+                    else { int w, h; SDL_GetRendererOutputSize(ren, &w, &h); menu_show(w / 2, h / 3); }
+                    continue;
+                }
                 if (lw && wid == lw) { list_event(&e); continue; }
                 if (e.type == SDL_WINDOWEVENT) {
                     if (e.window.event == SDL_WINDOWEVENT_CLOSE) quit = 1;
                     if (e.window.event == SDL_WINDOWEVENT_SIZE_CHANGED) layout_from_window();
+                    if (e.window.event == SDL_WINDOWEVENT_LEAVE && !ptr_down) { pressed = hover_press = -1; }
                     if (e.window.event == SDL_WINDOWEVENT_MOVED && !skin_mode) { app.x = e.window.data1; app.y = e.window.data2; }
                 } else if (e.type == SDL_TEXTINPUT && te_kind) {
                     if (strlen(te_text) + strlen(e.text.text) < sizeof(te_text) - 1) strcat(te_text, e.text.text);
@@ -1840,6 +2232,8 @@ int main(int argc, char **argv)
                         continue;
                     }
                     if (menu_open && k == SDLK_ESCAPE) { menu_open = 0; continue; }
+                    if (panel_on && !skin_mode && (k == SDLK_DOWN || k == SDLK_UP || k == SDLK_RETURN || k == SDLK_DELETE) &&
+                        (SDL_GetModState() & KMOD_ALT)) { list_key(k); continue; }
                     switch (k) {
                     case SDLK_SPACE: play_pause(); break;
                     case SDLK_n: next_track(1); break;
@@ -1848,7 +2242,7 @@ int main(int argc, char **argv)
                     case SDLK_l: app.repeat = !app.repeat; set_note(app.repeat ? "Repeat on" : "Repeat off"); break;
                     case SDLK_v: set_mode(app.mode + ((e.key.keysym.mod & KMOD_SHIFT) ? -1 : 1)); break;
                     case SDLK_c: app.theme = (app.theme + 1) % NTHEMES; break;
-                    case SDLK_p: if (lwin) list_window_close(); else list_window_open(0); break;
+                    case SDLK_p: if (lwin || panel_on) list_window_close(); else list_window_open(0); break;
                     case SDLK_r: list_window_open(1); break;
                     case SDLK_o: open_files(1); break;
                     case SDLK_u: text_entry(TE_URL, "Stream address (http:// or https://)"); break;
@@ -1865,36 +2259,25 @@ int main(int argc, char **argv)
                     default: break;
                     }
                 } else if (e.type == SDL_MOUSEBUTTONDOWN) {
-                    int x = (int)(e.button.x * (skin_mode ? 1 : px_scale)), y = (int)(e.button.y * (skin_mode ? 1 : px_scale));
-                    int mx = (int)(e.button.x * px_scale), my = (int)(e.button.y * px_scale);
-                    if (skin_mode) { mx = e.button.x; my = e.button.y; }
-                    if (te_kind) { if (e.button.button == SDL_BUTTON_LEFT) text_done(0); continue; }
-                    if (menu_open) {
-                        int r = menu_row_at(mx, my);
-                        if (r >= 0 && mitems[r].id) menu_pick(mitems[r].id);
-                        else if (!menu_inside(mx, my)) menu_open = 0;
-                        continue;
-                    }
-                    if (e.button.button == SDL_BUTTON_RIGHT) { menu_show(mx, my); continue; }
-                    if (e.button.button != SDL_BUTTON_LEFT) continue;
-                    if (skin_mode) skin_down(x, y, (SDL_GetModState() & KMOD_SHIFT) != 0);
-                    else main_down(x, y);
+                    pointer_down((int)(e.button.x * px_scale), (int)(e.button.y * px_scale), e.button.button);
                 } else if (e.type == SDL_MOUSEBUTTONUP && e.button.button == SDL_BUTTON_LEFT) {
-                    int x = (int)(e.button.x * (skin_mode ? 1 : px_scale)), y = (int)(e.button.y * (skin_mode ? 1 : px_scale));
-                    if (skin_mode) skin_up(x, y); else main_up(x, y);
+                    pointer_up((int)(e.button.x * px_scale), (int)(e.button.y * px_scale));
                 } else if (e.type == SDL_MOUSEMOTION) {
-                    int x = (int)(e.motion.x * (skin_mode ? 1 : px_scale)), y = (int)(e.motion.y * (skin_mode ? 1 : px_scale));
-                    if (menu_open) menu_hot = menu_row_at(x, y);
-                    else if (skin_mode) skin_move(x, y);
-                    else main_move(x, y);
+                    pointer_move((int)(e.motion.x * px_scale), (int)(e.motion.y * px_scale));
                 } else if (e.type == SDL_MOUSEWHEEL) {
-                    if (skin_mode && app.skin_pl) {
-                        int mx, my, h;
-                        struct SkinState s;
+                    {
+                        int mx, my;
                         SDL_GetMouseState(&mx, &my);
-                        skin_state(&s);
-                        h = skinwin_hit(&skw, &s, mx, my);
-                        if (h == SKH_PL_LIST || h == SKH_PL_SCROLL) { sk_top -= e.wheel.y * 3; continue; }
+                        mx = (int)(mx * px_scale); my = (int)(my * px_scale);
+                        if (skin_mode && app.skin_pl) {
+                            int sx, sy, h;
+                            struct SkinState s;
+                            skin_state(&s);
+                            to_skin(mx, my, &sx, &sy);
+                            h = skinwin_hit(&skw, &s, sx, sy);
+                            if (h == SKH_PL_LIST || h == SKH_PL_SCROLL) { sk_top -= e.wheel.y * 3; continue; }
+                        }
+                        if (!skin_mode && panel_on && in_rect(&panel_dst, mx, my)) { ltop -= e.wheel.y * 3; continue; }
                     }
                     set_volume(app.volume + e.wheel.y * 2);
                 } else if (e.type == SDL_DROPFILE) {
@@ -1921,7 +2304,8 @@ int main(int argc, char **argv)
             title_update();
             update_vis();
             radio_poll();
-            if (skin_mode) render_skin(); else render_hq();
+            check_long_press();
+            if (!in_background) render_frame();
             if (lwin) list_render();
             fps_count++;
             if (SDL_GetTicks() - fps_t >= 1000) { fps = fps_count; fps_count = 0; fps_t = SDL_GetTicks(); }

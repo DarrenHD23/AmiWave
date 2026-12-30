@@ -299,10 +299,88 @@ jobs:
           name: AmiWave-mac
           path: AmiWave-mac.*
 
+  # AmiWave for Android (an APK) and iPhone/iPad (an unsigned .ipa)
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Sources (SDL2, mbedTLS, curl)
+        run: |
+          git clone -q --depth 1 -b release-2.32.10 https://github.com/libsdl-org/SDL.git /tmp/SDL
+          mkdir -p /tmp/dsrc && cd /tmp/dsrc
+          git clone -q --depth 1 -b v3.6.2 --recurse-submodules https://github.com/Mbed-TLS/mbedtls.git mbedtls-3.6.2
+          git clone -q --depth 1 -b curl-8_11_1 https://github.com/curl/curl.git curl-8.11.1
+      - name: curl and mbedTLS for each ABI
+        run: |
+          NDK=$ANDROID_NDK_LATEST_HOME
+          echo "NDK $NDK"
+          for abi in armeabi-v7a arm64-v8a x86_64; do
+            sh tools/build-curl.sh /tmp/dsrc android/app/jni/deps/$abi \
+              -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=$abi -DANDROID_PLATFORM=android-21 > /tmp/deps-$abi.log 2>&1 \
+              || { tail -60 /tmp/deps-$abi.log; exit 1; }
+            ls android/app/jni/deps/$abi/lib
+          done
+      - name: Project
+        run: |
+          P=/tmp/ap
+          cp -r /tmp/SDL/android-project $P
+          rm -rf $P/app/jni $P/app/src/main/res/mipmap-* $P/app/build.gradle $P/app/src/main/AndroidManifest.xml
+          cp -r android/app/. $P/app/
+          cp -r /tmp/SDL $P/app/jni/SDL
+          rm -rf $P/app/jni/SDL/.git $P/app/jni/SDL/android-project
+          mkdir -p $P/app/jni/src/aw $P/app/src/main/assets
+          cp -r desktop src libmad $P/app/jni/src/aw/
+          cp -r skins $P/app/src/main/assets/
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: amiwave-android-debug-keystore
+      - name: Build
+        run: |
+          cd /tmp/ap
+          chmod +x gradlew
+          ./gradlew --no-daemon -q -PawVersionCode=${{ github.run_number }} -PawNdk=$(basename $ANDROID_NDK_LATEST_HOME) assembleRelease
+          ls -la app/build/outputs/apk/release/
+          cp app/build/outputs/apk/release/*.apk $GITHUB_WORKSPACE/AmiWave-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AmiWave-android
+          path: AmiWave-android.apk
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Sources (SDL2, mbedTLS, curl) and certificates
+        run: |
+          git clone -q --depth 1 -b release-2.32.10 https://github.com/libsdl-org/SDL.git /tmp/SDL
+          mkdir -p /tmp/dsrc && cd /tmp/dsrc
+          git clone -q --depth 1 -b v3.6.2 --recurse-submodules https://github.com/Mbed-TLS/mbedtls.git mbedtls-3.6.2
+          git clone -q --depth 1 -b curl-8_11_1 https://github.com/curl/curl.git curl-8.11.1
+          mkdir -p $GITHUB_WORKSPACE/ios/build
+          curl -sSL -o $GITHUB_WORKSPACE/ios/build/cacert.pem https://curl.se/ca/cacert.pem
+          python3 -m pip install --quiet --break-system-packages pillow || python3 -m pip install --quiet pillow
+      - name: curl and mbedTLS
+        run: |
+          sh tools/build-curl.sh /tmp/dsrc /tmp/iosdeps -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 > /tmp/deps.log 2>&1 || { tail -60 /tmp/deps.log; exit 1; }
+      - name: Build the app
+        run: |
+          sh ios/build-ios.sh /tmp/SDL /tmp/iosdeps ${{ github.run_number }}
+          cp ios/build/AmiWave.ipa AmiWave-ios.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AmiWave-ios
+          path: AmiWave-ios.ipa
+
   # Keeps one rolling pre-release, "latest-build", with the newest files from
   # main, so there is always a direct download link.
   publish:
-    needs: [build, ports, desktop-windows, desktop-mac]
+    needs: [build, ports, desktop-windows, desktop-mac, android, ios]
     if: always() && needs.build.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
@@ -317,7 +395,7 @@ jobs:
           ls -la
           gh release delete latest-build --cleanup-tag -y -R "$GITHUB_REPOSITORY" || true
           sleep 3
-          gh release create latest-build AmiWave-*.lha AmiWave-*.zip AmiWave-*.dmg AmiWave-*.readme -R "$GITHUB_REPOSITORY" \
+          gh release create latest-build AmiWave-*.lha AmiWave-*.zip AmiWave-*.dmg AmiWave-*.apk AmiWave-*.ipa AmiWave-*.readme -R "$GITHUB_REPOSITORY" \
             --prerelease --target "$GITHUB_SHA" --title "AmiWave latest build" \
             --notes "Automatic build of ${GITHUB_SHA::7}.
 
@@ -330,12 +408,14 @@ jobs:
           - AmiWave-aros: AROS x86-64
           - AmiWave-windows.zip: Windows 10/11 (64-bit), unzip and run AmiWave.exe
           - AmiWave-mac.dmg / .zip: macOS 10.13 or later, Intel and Apple silicon
+          - AmiWave-android.apk: Android 5 or later (allow installs from this source)
+          - AmiWave-ios.ipa: iPhone/iPad, iOS 14 or later, unsigned: sideload with AltStore or Sideloadly
 
           The Amiga versions need AHI; radio needs a TCP/IP stack."
 
   # Tagged releases get every archive too.
   release:
-    needs: [build, ports, desktop-windows, desktop-mac]
+    needs: [build, ports, desktop-windows, desktop-mac, android, ios]
     if: always() && needs.build.result == 'success' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -350,4 +430,6 @@ jobs:
             AmiWave-*.lha
             AmiWave-*.zip
             AmiWave-*.dmg
+            AmiWave-*.apk
+            AmiWave-*.ipa
             AmiWave-*.readme
