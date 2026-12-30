@@ -176,7 +176,12 @@ int main(void)
             while (sent < frames && dspmp3_pending() < DSPMP3_QUEUE) {
                 int j = (int)(sent % NJOB), ch, i;
                 make_frame(frame.sbsample, nbands, (ULONG)sent);
-                CopyMem(frame.sbsample, sb[j], sizeof(sb[j]));
+                {   /* a plain copy, as AmiWave's: exec's copies may use MOVE16
+                       on a 68060, which the A3000's RAM and Chip RAM can't do */
+                    const ULONG *f = (const ULONG *)frame.sbsample;
+                    ULONG *t = (ULONG *)sb[j], n = sizeof(sb[j]) / 4;
+                    while (n--) *t++ = *f++;
+                }
                 mad_synth_frame(&synth, &frame);
                 for (i = 0; i < (int)synth.pcm.length; i++)
                     for (ch = 0; ch < 2; ch++) ref[j][i * 2 + ch] = to16(synth.pcm.samples[ch][i]);
