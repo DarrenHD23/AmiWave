@@ -11,24 +11,12 @@
 #ifdef __APPLE__
 #include <TargetConditionals.h>
 #endif
-#ifdef __ANDROID__
-#include <unistd.h>
-#endif
 
 /* where https finds the certificates it trusts */
 static void set_ca(CURL *h)
 {
 #if defined(_WIN32) && defined(CURLSSLOPT_NATIVE_CA)       /* Windows: the system's */
     curl_easy_setopt(h, CURLOPT_SSL_OPTIONS, (long)CURLSSLOPT_NATIVE_CA);
-#elif defined(__ANDROID__)                                  /* the system's folder */
-    static const char *dir;
-    if (!dir) dir = access("/apex/com.android.conscrypt/cacerts", R_OK) == 0 ?
-                    "/apex/com.android.conscrypt/cacerts" : "/system/etc/security/cacerts";
-    curl_easy_setopt(h, CURLOPT_CAPATH, dir);
-#elif defined(__APPLE__) && TARGET_OS_IPHONE                /* our own copy, in the app */
-    static char ca[1200];
-    if (!ca[0]) snprintf(ca, sizeof(ca), "%scacert.pem", aw_base_dir());
-    curl_easy_setopt(h, CURLOPT_CAINFO, ca);
 #else
     (void)h;
 #endif
@@ -106,10 +94,6 @@ static int file_open(struct DSource *s, const char *path)
 {
     unsigned char h[10];
     long start = 0, end;
-#ifdef __ANDROID__
-    if (!strncmp(path, "content://", 10)) s->f = aw_android_open(path);
-    else
-#endif
     s->f = SDL_RWFromFile(path, "rb");
     if (!s->f) { snprintf(s->error, sizeof(s->error), "Can't open %s", aw_display_name(path)); return -1; }
     if (SDL_RWread(s->f, h, 1, 10) == 10 && h[0] == 'I' && h[1] == 'D' && h[2] == '3') {

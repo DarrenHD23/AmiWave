@@ -28,7 +28,7 @@ ifdef MAC
   MADFLAGS += -mmacosx-version-min=10.13
 endif
 
-SRC  = dmain.c dplayer.c dsource.c dradio.c dtext.c dfiles.c dandroid.c
+SRC  = dmain.c dplayer.c dsource.c dradio.c dtext.c dfiles.c
 SHARED = hqrender.c rgbgfx.c viz.c vis.c skin.c skinwin.c inflate.c fontdata.c mp3info.c
 MAD  = bit.c fixed.c frame.c huffman.c layer12.c layer3.c stream.c synth.c timer.c version.c
 OBJ  = $(SRC:%.c=$(B)/%.o) $(SHARED:%.c=$(B)/s_%.o) $(MAD:%.c=$(B)/mad_%.o) $(MOBJ) $(RES)

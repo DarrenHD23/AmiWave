@@ -14,15 +14,6 @@
 #include "skin.h"
 #include "skinwin.h"
 #include "fontdata.h"
-#ifdef __APPLE__
-#include <TargetConditionals.h>
-#endif
-#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE) || defined(AW_FAKE_MOBILE)
-#define AW_MOBILE 1
-#endif
-#if defined(__APPLE__) && TARGET_OS_IPHONE
-#define AW_IOS 1
-#endif
 
 /* native file dialogs (dfiles.c / dmac.m): calls add() for each chosen file */
 int aw_choose_files(void (*add)(const char *utf8_path));
@@ -421,11 +412,7 @@ static void build_texts(const char **title, const char **artist, char *status, c
     *artist = a;
     if (ps.state == PS_ERROR || ps.message[0]) *artist = ps.message;
     else if (!ps.title[0] && !ps.artist[0] && ps.state == PS_STOPPED && !name[0])
-#ifdef AW_MOBILE
-        *artist = pl.n ? "Press play" : "Hold a finger on the screen for the menu";
-#else
         *artist = pl.n ? "Press play" : "Right-click for the menu, or drop MP3s here";
-#endif
     status[0] = 0;
     perf[0] = 0;
     if (note[0] && tick < note_until) { aw_strlcpy(status, note, 160); }
@@ -635,13 +622,6 @@ static void skin_scan(void)
     char d[1200];
     int i, j;
     nskins = 0;
-#ifdef __ANDROID__
-    {   /* inside the APK (assets/skins), where no folder can be listed */
-        static const char *const builtin[] = { "Classic Amiga.wsz", "Dark.wsz", "Graphite.wsz", "LCD.wsz", "Modern.wsz", "Neon.wsz" };
-        int k;
-        for (k = 0; k < 6; k++) skin_found(builtin[k], 0);
-    }
-#endif
     path_in(d, sizeof(d), aw_base_dir(), "skins");
     skin_scan_dir(d);
     path_in(d, sizeof(d), aw_pref_dir(), "skins");
@@ -719,11 +699,7 @@ static void skin_resize(void)
 {
     int w = SKW_SIZE(SKW_W, app.skin_half), h = SKW_SIZE(skin_h(), app.skin_half);
     skinwin_setup(&skw, &skin, app.skin_half, app.skin_eq, app.skin_pl);
-#ifndef AW_MOBILE
     SDL_SetWindowSize(win, w, h);
-#else
-    (void)w; (void)h;
-#endif
     scr_w = 0;
     hq_force_full = 1;
 }
@@ -937,11 +913,6 @@ static void open_files(int play)
         set_note(t);
         if (play && ps.state != PS_PLAYING) play_index(before);
     }
-#ifdef __ANDROID__
-    else set_note("No new MP3s found on this device");
-#elif defined(AW_IOS)
-    else set_note("Copy MP3s to AmiWave in the Files app first");
-#endif
 }
 
 /* ---- text entry (Open URL, radio search) ---------------------------------- */
@@ -1013,11 +984,7 @@ static void menu_build(void)
     nmitems = 0;
     switch (menu_page) {
     case MP_MAIN:
-#ifdef AW_MOBILE
-        madd("Add the music on this device", M_OPEN, -1);
-#else
         madd("Open files...", M_OPEN, -1);
-#endif
         madd("Open a stream address...", M_URL, -1);
         madd("Playlist", M_LIST, -1);
         madd("Radio stations", M_RADIO, -1);
@@ -1033,9 +1000,7 @@ static void menu_build(void)
         madd("Move long titles", M_TITLEMOVE, app.title_move);
         madd("", 0, -1);
         madd("About AmiWave", M_ABOUT, -1);
-#ifndef AW_IOS
         madd("Quit", M_QUIT, -1);
-#endif
         break;
     case MP_VIS:
         madd("<  Back", M_BACK, -1);
@@ -1245,11 +1210,7 @@ static void draw_text_entry(struct RBuf *b)
     if (w > (int)(560 * ui_scale)) w = (int)(560 * ui_scale);
     h = lh * 4 + px * 3;
     x = (b->w - w) / 2;
-#ifdef AW_MOBILE
-    y = b->h / 12;              /* above the on-screen keyboard */
-#else
     y = (b->h - h) / 2;
-#endif
     rg_rrect(b, TOFX(x + 3), TOFX(y + 4), TOFX(x + w + 3), TOFX(y + h + 4), TOFX(10), RGB(0, 0, 0), 90);
     rg_rrect(b, TOFX(x), TOFX(y), TOFX(x + w), TOFX(y + h), TOFX(10), RGB(20, 20, 32), 248);
     rf_text(b, f, x + px, y + px / 2 + rf_ascent(f), te_prompt, w - 2 * px, RGB(200, 200, 220), 255);
@@ -1346,11 +1307,6 @@ static void list_window_open(int tab)
     lsel = -1;
     ltop = 0;
     if (tab == 1 && !nstations && !radio_th) radio_search("");
-#ifdef AW_MOBILE
-    panel_on = 1;               /* phones: a panel in the one window */
-    scr_w = 0;                  /* lay out again */
-    return;
-#endif
     if (lwin) { SDL_RaiseWindow(lwin); return; }
     lwin = SDL_CreateWindow("AmiWave Playlist", app.lx >= 0 ? app.lx : SDL_WINDOWPOS_CENTERED,
                             app.ly >= 0 ? app.ly : SDL_WINDOWPOS_CENTERED, app.lw, app.lh,
@@ -1363,10 +1319,6 @@ static void list_window_open(int tab)
 
 static void list_window_close(void)
 {
-#ifdef AW_MOBILE
-    panel_on = 0;
-    scr_w = 0;
-#endif
     if (!lwin) return;
     SDL_GetWindowPosition(lwin, &app.lx, &app.ly);
     SDL_GetWindowSize(lwin, &app.lw, &app.lh);
@@ -1396,11 +1348,7 @@ static void list_layout(int w, int h)
 {
     int i, bx, bh;
     const struct { const char *l; int id; } *set;
-#ifdef AW_MOBILE
-    static const struct { const char *l; int id; } s0[] = { {"Add music", LB_ADD},
-#else
     static const struct { const char *l; int id; } s0[] = { {"Add files", LB_ADD},
-#endif
         {"Add address", LB_URL}, {"Remove", LB_REM}, {"Clear", LB_CLEAR}, {NULL, 0} };
     static const struct { const char *l; int id; } s1[] = { {"Top", LB_TOP}, {"Search...", LB_SEARCH}, {"Play", LB_PLAY}, {"To playlist", LB_TOLIST}, {"Favourite", LB_FAV}, {NULL, 0} };
     static const struct { const char *l; int id; } s2[] = { {"Play", LB_PLAY}, {"To playlist", LB_TOLIST}, {"Remove", LB_FAVREM}, {NULL, 0} };
@@ -1468,11 +1416,7 @@ static void list_draw(int w, int h)
                 tn[i], x1 - x0, RGB(255, 255, 255), 255);
     }
     /* the line under the tabs */
-#ifdef AW_MOBILE
-    if (ltab == 0) snprintf(t, sizeof(t), "%d tracks and stations   (tap twice to play)", pl.n);
-#else
     if (ltab == 0) snprintf(t, sizeof(t), "%d tracks and stations   (double-click to play; drop files here)", pl.n);
-#endif
     else if (ltab == 1) aw_strlcpy(t, radio_msg, sizeof(t));
     else snprintf(t, sizeof(t), "%d favourites   (the star in the main window adds one)", favs.n);
     rf_text(&b, lfont, lpad, lpad + lrow_h + lpad / 2 + rf_ascent(lfont), t, w - 2 * lpad, RGB(190, 190, 210), 255);
@@ -1672,22 +1616,18 @@ static void apply_window_mode(void)
     int want = app.skin[0] && skin_loaded;
     if (want && !skin_mode) {
         skin_mode = 1;
-#ifndef AW_MOBILE
         SDL_GetWindowSize(win, &norm_w, &norm_h);
         SDL_SetWindowBordered(win, SDL_FALSE);
         SDL_SetWindowResizable(win, SDL_FALSE);
-#endif
         skinwin_smooth = app.skin_smooth;
         skin_resize();
         sk_vis = app.visoff ? 2 : IS_BB(app.mode) ? SKV_STYLE + BB_STYLE(app.mode) - 1 : app.mode == MODE_SCOPE ? 1 : 0;
     } else if (!want && skin_mode) {
         skin_mode = 0;
         skinwin_free(&skw);
-#ifndef AW_MOBILE
         SDL_SetWindowBordered(win, SDL_TRUE);
         SDL_SetWindowResizable(win, SDL_TRUE);
         SDL_SetWindowSize(win, norm_w ? norm_w : app.w, norm_h ? norm_h : app.h);
-#endif
     } else if (want) skin_resize();
     scr_w = 0;
     lay.w = 0;
@@ -1960,44 +1900,10 @@ static void layout_from_window(void)
     SDL_GetWindowSize(win, &ww, &wh);
     px_scale = ww ? (float)w / ww : 1;
     ui_scale = px_scale;
-#ifdef __ANDROID__
-    {   /* Android gives pixels: size the menus by the screen's density */
-        float ddpi = 0;
-        if (SDL_GetDisplayDPI(0, &ddpi, NULL, NULL) == 0 && ddpi > 0) ui_scale = ddpi / 160.0f;
-        if (ui_scale < 1) ui_scale = 1;
-    }
-#endif
     main_dst.x = main_dst.y = 0;
     main_dst.w = w;
     main_dst.h = h;
     panel_dst.w = panel_dst.h = 0;
-#ifdef AW_MOBILE
-    {
-        int top = 0, side = 0;
-#ifdef AW_IOS
-        /* round corners and the camera: keep clear of them */
-        if (h > w) top = h * 55 / 1000; else side = w * 45 / 1000;
-#endif
-        main_dst.x = side;
-        main_dst.y = top;
-        main_dst.w = w - 2 * side;
-        main_dst.h = h - top;
-        if (!skin_mode && panel_on) {
-            if (h > w) {        /* upright: the player on top, the list under it */
-                int ph = main_dst.w * 56 / 100;
-                if (ph > main_dst.h / 2) ph = main_dst.h / 2;
-                panel_dst.x = main_dst.x; panel_dst.w = main_dst.w;
-                panel_dst.y = main_dst.y + ph; panel_dst.h = main_dst.h - ph - (int)(10 * ui_scale);
-                main_dst.h = ph;
-            } else {            /* on its side: next to each other */
-                int pw = main_dst.w * 58 / 100;
-                panel_dst.x = main_dst.x + pw; panel_dst.w = main_dst.w - pw;
-                panel_dst.y = main_dst.y; panel_dst.h = main_dst.h;
-                main_dst.w = pw;
-            }
-        }
-    }
-#endif
     if (!skin_mode) {
         if (main_dst.w != lay.w || main_dst.h != lay.h) do_layout(main_dst.w, main_dst.h);
         app.w = ww; app.h = wh;
@@ -2116,17 +2022,6 @@ static void pointer_up(int x, int y)
 /* phones: holding a finger still for half a second opens the menu */
 static void check_long_press(void)
 {
-#ifdef AW_MOBILE
-    int mx, my;
-    if (!ptr_down || long_done || menu_open || te_kind || seeking || vol_drag || sk_drag || l_dragged) return;
-    if (SDL_GetTicks() - ptr_t0 < 550) return;
-    SDL_GetMouseState(&mx, &my);
-    mx = (int)(mx * px_scale); my = (int)(my * px_scale);
-    if (abs(mx - ptr_x0) > 14 * ui_scale || abs(my - ptr_y0) > 14 * ui_scale) return;
-    cancel_press();
-    long_done = 1;
-    menu_show(ptr_x0, ptr_y0);
-#endif
 }
 
 int main(int argc, char **argv)
@@ -2137,33 +2032,14 @@ int main(int argc, char **argv)
     SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");
     SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON, "1");
     SDL_SetHint(SDL_HINT_WINDOWS_INTRESOURCE_ICON_SMALL, "1");
-#ifdef AW_MOBILE
-    SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait LandscapeLeft LandscapeRight");
-    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
-    SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "0");          /* keeps playing in the background */
-    SDL_SetHint("SDL_ANDROID_BLOCK_ON_PAUSE_PAUSEAUDIO", "0");
-    SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, "playback");            /* iOS: plays with the switch on silent */
-    SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "1");
-    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "1");
-#endif
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_TIMER) != 0) {
         fprintf(stderr, "SDL: %s\n", SDL_GetError());
         return 1;
     }
     prefs_load();
     srand(SDL_GetTicks() ^ 0x5a5a);
-#ifdef AW_MOBILE
-    panel_on = 1;
-    {
-        SDL_DisplayMode dm;
-        int dw = 1080, dh = 1920;
-        if (SDL_GetDesktopDisplayMode(0, &dm) == 0) { dw = dm.w; dh = dm.h; }
-        win = SDL_CreateWindow("AmiWave", 0, 0, dw, dh, SDL_WINDOW_FULLSCREEN_DESKTOP | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
-    }
-#else
     win = SDL_CreateWindow("AmiWave", app.x >= 0 ? app.x : SDL_WINDOWPOS_CENTERED, app.y >= 0 ? app.y : SDL_WINDOWPOS_CENTERED,
                            app.w, app.h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
-#endif
     if (!win) { fprintf(stderr, "SDL: %s\n", SDL_GetError()); return 1; }
     SDL_SetWindowMinimumSize(win, 300, 150);
     ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);

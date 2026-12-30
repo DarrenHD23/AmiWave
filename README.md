@@ -2,7 +2,8 @@
 
 A streaming radio and MP3 player for **AmigaOS 3.2** (works on 3.0/3.1 too),
 with a big LED-wall spectrum analyser and 18 more visualisers. There are builds for classic 68k Amigas, the Vampire,
-Emu68 (PiStorm), AmigaOS 4, MorphOS and AROS, and the same player for Windows, macOS, Android and iPhone/iPad.
+Emu68 (PiStorm), AmigaOS 4, MorphOS and AROS, and the same player for Windows and macOS. The Android and
+iPhone/iPad versions are [AmiWave Mobile](https://github.com/DarrenHD23/AmiWave-Mobile).
 
 ## Which archive?
 
@@ -16,39 +17,34 @@ Emu68 (PiStorm), AmigaOS 4, MorphOS and AROS, and the same player for Windows, m
 | `AmiWave-aros` | AROS x86-64 (ABIv11) |
 | `AmiWave-windows.zip` | Windows 10/11, 64-bit. Unzip anywhere and run `AmiWave.exe` |
 | `AmiWave-mac.dmg` / `.zip` | macOS 10.13 or later, Intel and Apple silicon. Not signed by Apple: the first time, Control-click it and choose Open |
-| `AmiWave-android.apk` | Android 5 or later. Allow installing apps from your browser or file manager when it asks |
-| `AmiWave-ios.ipa` | iPhone and iPad, iOS 14 or later. Unsigned: install it with AltStore or Sideloadly (a free Apple ID has to re-sign it every 7 days) |
 
 Only the classic build has the PPC and DSP options; elsewhere those menu items
 are greyed out. Emu68 runs all Amiga programs as translated 68k code; there is
 no way for a program to hand its own ARM code to the Pi, so the Emu68 build is
 68k code chosen to translate well.
 
-## Windows, macOS, Android and iOS
+## Windows and macOS
 
-The desktop and phone versions (in `desktop/`, built with SDL2, libcurl and
-libmad) share the Amiga version's drawing code, so they look and work the
-same: the LED visualisers and the 18 others, the four colour themes, the
-equaliser and its presets, favourites, the radio-browser.info directory,
-shuffle and repeat, and Winamp 2.x skins (the six built-in ones, or your own
-`.wsz` files in a `skins` folder next to the program or in its settings
-folder). Shoutcast and Icecast streams show the song titles as they change.
+The desktop versions (in `desktop/`, built with SDL2, libcurl and libmad)
+share the Amiga version's drawing code, so they look and work the same: the
+LED visualisers and the 18 others (50 pictures a second, following the
+sound you hear), the four colour themes, the equaliser and its presets,
+favourites, the radio-browser.info directory, shuffle and repeat, and
+Winamp 2.x skins (the six built-in ones, or your own `.wsz` files in a
+`skins` folder next to the program or in its settings folder). Shoutcast
+and Icecast streams show the song titles as they change.
 
-- **Menu**: right-click the window (phones: hold a finger still on the screen
-  for half a second; Android's back button opens it too).
-- **Playlist, radio stations, favourites**: their own window on a computer,
-  a panel under the player on a phone held upright (beside it when sideways).
-  The note button shows and hides it.
-- **Adding music**: drop files on the window, or *Open files*. On Android,
-  *Add the music on this device* adds the MP3s in Music and Download. On
-  iPhone/iPad, copy MP3s into AmiWave's folder in the Files app first.
-- **Keys** (computers): Space play/pause, N/B next/previous, Left/Right seek,
+- **Menu**: right-click the window.
+- **Playlist, radio stations, favourites**: their own window; the note
+  button shows and hides it.
+- **Adding music**: drop files on the window, or *Open files*.
+- **Keys**: Space play/pause, N/B next/previous, Left/Right seek,
   Up/Down volume, V visualiser, C colours, P playlist, R radio, O open,
   U address, F favourite, S shuffle, L repeat.
 
-Things the Amiga hardware options (DSP3210, PPC, ZZ9000, MHI, Paula
-redirect) don't exist there. On phones, playback goes on with the screen off,
-but Android may stop an app that has been in the background for a long time.
+The Amiga hardware options (DSP3210, PPC, ZZ9000, MHI, Paula redirect)
+don't exist there. Android and iPhone/iPad: see
+[AmiWave Mobile](https://github.com/DarrenHD23/AmiWave-Mobile).
 
 ## What's new in 1.3
 
