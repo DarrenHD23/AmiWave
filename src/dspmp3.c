@@ -132,11 +132,15 @@ static BYTE dev_cmd(UWORD cmd, APTR data)
 /* Where the DSP's buffers go. DSPTest showed it on an AA3000+ with a
    Z3660: the DSP reading and writing the CPU card's RAM over the bus now
    and then gets a word wrong (bad samples, and memory of other programs
-   written over: the "IO after close" alerts). The A3000's own 32-bit RAM
-   and Chip RAM are always right. So by default: the A3000's RAM, else Chip
-   RAM; the card's only with ENV:AmiWave/DSPRAM = "card".
-   Each block starts with { 0, size } so dspmp3_free() can give it back. */
-static int use_board = -1;              /* 1 board (default), 0 card, 2 chip */
+   written over: the "IO after close" alerts). And Thomas Winischhofer's
+   notes on the AA3000+ (STATUS.doc in the dsp3210 archive): with an
+   accelerator the DSP may lock up or corrupt things in the motherboard's
+   FastRAM and in Zorro RAM; Chip RAM is what his "compatibility mode"
+   uses, and it is safe on every machine. So by default: Chip RAM; the
+   A3000's own RAM with ENV:AmiWave/DSPRAM = "board", the card's with
+   "card". Each block starts with { 0, size } so dspmp3_free() can give it
+   back. */
+static int use_board = -1;              /* 2 chip (default), 1 board, 0 card */
 int dspmp3_ram = -1;                    /* see dspmp3.h */
 
 static struct MemHeader *board_mem(void)
@@ -154,11 +158,11 @@ static void choose_ram(void)
     if (dspmp3_ram >= 0) { use_board = dspmp3_ram == 1 ? 1 : dspmp3_ram == 2 ? 2 : 0; return; }
     if (use_board < 0) {
         char v[16];
-        use_board = 1;
+        use_board = 2;                                                  /* Chip RAM */
         if (GetVar((STRPTR)"AmiWave/DSPRAM", (STRPTR)v, sizeof(v), 0) > 0) {
             char c = v[0] | 0x20;
             if (c == 'c' && (v[1] | 0x20) == 'a') use_board = 0;        /* card */
-            else if (c == 'c') use_board = 2;                           /* chip */
+            else if (c == 'b' || c == 'a') use_board = 1;               /* board, A3000 */
         }
     }
 }
