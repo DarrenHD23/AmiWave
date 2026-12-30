@@ -337,13 +337,17 @@ jobs:
           cp -r skins $P/app/src/main/assets/
       - uses: actions/cache@v4
         with:
-          path: ~/.android/debug.keystore
-          key: amiwave-android-debug-keystore
+          path: ~/amiwave-sideload.keystore
+          key: amiwave-android-keystore-v1
       - name: Build
         run: |
+          K=$HOME/amiwave-sideload.keystore
+          [ -f $K ] || keytool -genkeypair -keystore $K -storepass amiwave -keypass amiwave -alias amiwave \
+                         -keyalg RSA -keysize 2048 -validity 20000 -dname "CN=AmiWave sideload"
           cd /tmp/ap
           chmod +x gradlew
-          ./gradlew --no-daemon -q -PawVersionCode=${{ github.run_number }} -PawNdk=$(basename $ANDROID_NDK_LATEST_HOME) assembleRelease
+          ./gradlew --no-daemon -q -PawVersionCode=${{ github.run_number }} -PawNdk=$(basename $ANDROID_NDK_LATEST_HOME) \
+            -PawKeystore=$K assembleRelease
           ls -la app/build/outputs/apk/release/
           cp app/build/outputs/apk/release/*.apk $GITHUB_WORKSPACE/AmiWave-android.apk
       - uses: actions/upload-artifact@v4

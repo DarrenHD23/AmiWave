@@ -19,11 +19,21 @@ android {
             }
         }
     }
+    signingConfigs {
+        // the CI keeps one key, so each new APK installs over the last
+        aw {
+            if (project.hasProperty('awKeystore')) {
+                storeFile file(project.awKeystore)
+                storePassword 'amiwave'
+                keyAlias 'amiwave'
+                keyPassword 'amiwave'
+            }
+        }
+    }
     buildTypes {
         release {
             minifyEnabled false
-            // signed with the debug key the CI keeps, so builds update each other
-            signingConfig signingConfigs.debug
+            signingConfig project.hasProperty('awKeystore') ? signingConfigs.aw : signingConfigs.debug
         }
     }
     applicationVariants.all { variant ->
