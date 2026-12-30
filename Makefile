@@ -183,9 +183,13 @@ $(B)/MHITest: tools/mhitest.c src/mhi.c src/mhi.h
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/mhitest.c src/mhi.c
 
 # DSPTest: AmiWave's MP3 synthesis on the DSP3210, checked against libmad (classic)
-$(B)/DSPTest: tools/dsptest.c $(B)/dspmp3.o $(B)/mad_synth.o
+# (libmad's synthesis here the accurate kind, 64-bit sums, to check against)
+$(B)/mad_synth_ref.o: libmad/synth.c
 	@mkdir -p $(B)
-	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/dsptest.c $(B)/dspmp3.o $(B)/mad_synth.o
+	$(CC) $(MADCOMMON) $(MADCPU) $(SYS) -DFPM_64BIT -DOPT_ACCURACY -c -o $@ $<
+$(B)/DSPTest: tools/dsptest.c $(B)/dspmp3.o $(B)/mad_synth_ref.o
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/dsptest.c $(B)/dspmp3.o $(B)/mad_synth_ref.o
 
 # MemSpeed: how fast Chip, Fast and motherboard RAM are (classic builds)
 $(B)/MemSpeed: tools/memspeed.c

@@ -53,6 +53,12 @@ static struct Library *DSP3210Base;
 static struct MsgPort *port;
 static struct IOStdReq *req;
 static BOOL dev_open, running;
+/* the request as OpenDevice left it: checked before every command, since
+   AmigaOS 3.2 stops with "IO after close" (0100000C) when it is not */
+static struct Device *req_dev;
+static struct Unit *req_unit;
+ULONG dspmp3_req_damage;                /* times it wasn't (see dspmp3.h) */
+ULONG dspmp3_req_bad_dev, dspmp3_req_bad_unit;
 static APTR module;
 static struct GlobSymHeader symtab;
 static volatile struct JobBlock *jb;
@@ -101,6 +107,17 @@ static void DSPFreeAllSymbolTables(struct GlobSymHeader *gs)
 
 static BYTE dev_cmd(UWORD cmd, APTR data)
 {
+    if (req->io_Device != req_dev || req->io_Unit != req_unit) {
+        /* something wrote over it (or closed it): put it back rather than
+           hand exec a dead request, and count it */
+        if (!dspmp3_req_damage) {
+            dspmp3_req_bad_dev = (ULONG)req->io_Device;
+            dspmp3_req_bad_unit = (ULONG)req->io_Unit;
+        }
+        dspmp3_req_damage++;
+        req->io_Device = req_dev;
+        req->io_Unit = req_unit;
+    }
     req->io_Command = cmd; req->io_Flags = IOF_QUICK; req->io_Data = data;
     req->io_Offset = 0; req->io_Length = 0;
     aw_player_where = "dsp3210.device: a command";
@@ -285,6 +302,8 @@ BOOL dspmp3_open(char *err, int want_half)
         return FALSE;
     }
     dev_open = TRUE;
+    req_dev = req->io_Device;
+    req_unit = req->io_Unit;
     DSP3210Base = OpenLibrary((STRPTR)"dsp3210.library", 7);
     if (!DSP3210Base) { aw_strlcpy(err, "dsp3210.library 7+ is missing", 128); dspmp3_close(); return FALSE; }
     if (dev_cmd(DSP_INIT, NULL) != 0) { aw_strlcpy(err, "DSP_INIT failed", 128); dspmp3_close(); return FALSE; }

@@ -12,7 +12,11 @@
  *
  * One line a pass:  calculating synth, pass 1 - 0 errors
  * An error is a sample more than 2 off libmad's (the DSP works in floats,
- * libmad in fixed point: 1 off is normal). Ctrl-C stops it. Returns 0 when
+ * libmad in fixed point: 1 off is normal). libmad here is the accurate
+ * kind (64-bit sums, as AmiWave's PPC and Vampire builds), not the classic
+ * build's quick one, which is itself a few steps off. It also watches the
+ * DSP's device request: if anything has written over it (the cause of an
+ * "IO after close" alert, 0100000C), it says so. Ctrl-C stops it. Returns 0 when
  * every pass was clean, 10 (ERROR) otherwise, 20 when the DSP couldn't be
  * opened or stopped answering.
  */
@@ -192,6 +196,11 @@ int main(void)
             break;
         }
         if (rc) break;
+        if (dspmp3_req_damage) {
+            printf("  the DSP's device request had been written over (%lu times; io_Device %08lx, io_Unit %08lx)\n",
+                   (unsigned long)dspmp3_req_damage, (unsigned long)dspmp3_req_bad_dev, (unsigned long)dspmp3_req_bad_unit);
+            dspmp3_req_damage = 0;
+        }
         t = now_ms() - t0;
         if (!t) t = 1;
         printf("calculating synth, pass %ld - %lu errors (largest difference %lu, %lu.%lux real time)\n",

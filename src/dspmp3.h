@@ -70,6 +70,11 @@ void dspmp3_reset(void);
    or -1 when it isn't decoding */
 int dspmp3_busy(void);
 
+/* times the device request had been changed (io_Device / io_Unit not as
+   OpenDevice left them) when a command was about to go: put back each time;
+   the first wrong values kept */
+extern ULONG dspmp3_req_damage, dspmp3_req_bad_dev, dspmp3_req_bad_unit;
+
 /* the DSP crashed (ST_DEAD) */
 BOOL dspmp3_dead(void);
 
