@@ -340,12 +340,20 @@ static int measure(char *text)
     return (int)t;
 }
 
-/* the temperature now, or for 5 seconds in 10 the lowest and highest */
-static void top_line(char *d, int t)
+/* the temperature now, or for 5 seconds in 10 the lowest and highest;
+   shorter from level to level (0 to T_LEVELS - 1), for narrow windows */
+#define T_LEVELS 5
+static void top_line(char *d, int t, int level)
 {
-    if (t < 0) strcpy(d, "Z3660 FPGA Current Temp: --");
-    else if ((t_secs - 1) / 5 % 2 == 0) sprintf(d, "Z3660 FPGA Current Temp: %d.%d\260C", t / 10, t % 10);
-    else sprintf(d, "Z3660 FPGA Min: %d.%d\260C, Max: %d.%d\260C", t_low / 10, t_low % 10, t_high / 10, t_high % 10);
+    static const char *const now[T_LEVELS] = {
+        "Z3660 FPGA Current Temp: ", "Z3660 FPGA Temp: ", "FPGA Temp: ", "FPGA: ", "" };
+    static const char *const mm[T_LEVELS] = {
+        "Z3660 FPGA Min: %d.%d\260C, Max: %d.%d\260C", "Z3660 FPGA Min: %d.%d, Max: %d.%d",
+        "FPGA Min: %d.%d, Max: %d.%d", "Min %d.%d, Max %d.%d", "%d.%d-%d.%d\260C" };
+    if (t >= 0 && (t_secs - 1) / 5 % 2)
+        sprintf(d, mm[level], t_low / 10, t_low % 10, t_high / 10, t_high % 10);
+    else if (t < 0) sprintf(d, "%s--", now[level]);
+    else sprintf(d, "%s%d.%d\260C", now[level], t / 10, t % 10);
 }
 
 static int t_column(int t)
@@ -602,9 +610,9 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
     /* the top line: who, at the left; the figure in the middle. Words are
        drawn with their background (JAM2) and only the gaps filled */
 #ifdef METER_TEMP
-    top_line(num, pct);
-    if (TextLength(rp, (STRPTR)num, strlen(num)) > x1 - x0) {       /* a narrow window */
-        if (pct < 0) strcpy(num, "--"); else sprintf(num, "%d.%d\260C", pct / 10, pct % 10);
+    for (i = 0; i < T_LEVELS; i++) {        /* the longest that fits */
+        top_line(num, pct, i);
+        if (TextLength(rp, (STRPTR)num, strlen(num)) <= x1 - x0 + 1) break;
     }
 #else
     if (pct < 0) strcpy(num, "busy"); else sprintf(num, "%d%%", pct);    /* busy: another program, no figure to be had */
