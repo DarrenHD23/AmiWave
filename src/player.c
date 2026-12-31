@@ -481,15 +481,52 @@ static BOOL ahi_open(struct Player *pl);
    driver isn't called any more and gives no buffers back (firmware 1.03
    beta 21, interrupt.c). Taking those back, as the drivers do after each
    interrupt, makes the next one raise the line again. Sound
-   comes 50 times a second, and the network asks again.
-   TRUE: that was it, req idx has come back. */
-static BOOL z3660_wake(struct Player *pl, int idx)
+   comes 50 times a second, and the network asks again. */
+static volatile UBYTE *z3660_regs(void)
 {
     static volatile UBYTE *regs;
     static BYTE looked;
-    char line[120];
-    int i, k;
     if (!looked) { regs = z3660_find(); looked = 1; }
+    return regs;
+}
+
+static void z3660_take_back(volatile UBYTE *regs, ULONG stuck, struct Player *pl)
+{
+    char line[120];
+    sprintf(line, "Z3660: interrupts stuck: %s%s%s%s", stuck & 2 ? "sound " : "", stuck & 1 ? "network " : "",
+            stuck & 4 ? "USB " : "", stuck ? "- taking them back" : "none");
+    if (stuck) *(volatile ULONG *)(regs + Z_CONFIG) = 8 | stuck << 4;
+    aw_log(line, pl);
+}
+
+/* called for every frame and every tick of waiting: sees to it before the
+   sound has stopped for long. The driver takes the sound's interrupt back
+   at once, before any program gets to run: one still there after 80 ms,
+   each time we looked, is stuck */
+static void z3660_check(struct Player *pl)
+{
+    static ULONG since;
+    static UBYTE seen;
+    volatile UBYTE *regs = z3660_regs();
+    ULONG st, now;
+    if (!regs) return;
+    st = *(volatile ULONG *)(regs + Z_INT_STATUS) & 7;
+    if (!(st & 2)) { seen = 0; return; }
+    now = pl_eclock();
+    if (!seen) { seen = 1; since = now; return; }
+    if (seen < 4) seen++;
+    if (seen < 4 || now - since < pl_eclock_hz / 1000 * 80) return;
+    seen = 0;
+    z3660_take_back(regs, st, pl);      /* the line is down: whatever waits now is stuck too */
+    pl->ps->ahi_restarts++;
+}
+
+/* AHI has given nothing back for too long all the same.
+   TRUE: that was it, req idx has come back. */
+static BOOL z3660_wake(struct Player *pl, int idx)
+{
+    volatile UBYTE *regs = z3660_regs();
+    int i, k;
     if (!regs) return FALSE;
     for (k = 0; k < 3; k++) {           /* (again if another one came in just then) */
         ULONG stuck = 7;
@@ -497,10 +534,7 @@ static BOOL z3660_wake(struct Player *pl, int idx)
             stuck &= *(volatile ULONG *)(regs + Z_INT_STATUS);
             Delay(1);
         }
-        sprintf(line, "Z3660: interrupts stuck: %s%s%s%s", stuck & 2 ? "sound " : "", stuck & 1 ? "network " : "",
-                stuck & 4 ? "USB " : "", stuck ? "- taking them back" : "none");
-        aw_log(line, pl);
-        if (stuck) *(volatile ULONG *)(regs + Z_CONFIG) = 8 | stuck << 4;
+        z3660_take_back(regs, stuck, pl);
         for (i = 0; i < 50; i++) {
             if (CheckIO((struct IORequest *)pl->req[idx])) { aw_log("the Z3660's sound goes on", pl); return TRUE; }
             Delay(1);
@@ -535,7 +569,7 @@ static void ahi_restart(struct Player *pl)
 #ifdef Z_INT_STATUS
     /* not closed with a Z3660: its AHI driver waits without a limit for its
        own process there, and AmiWave hung with it. The track stops instead */
-    if (z3660_find()) {
+    if (z3660_regs()) {
         aw_log("the sound driver has stopped; the track stops (AHI left as it is)", pl);
         ahi_lost(pl);
         return;
@@ -572,7 +606,12 @@ static void ahi_wait(struct Player *pl, int idx)
             for (k = 0; k < NBUF_MAX; k++) if (pl->pending[k]) frames += pl->frames_in[k];
             ticks = frames / (rate / 50 ? rate / 50 : 1) + 50;
             aw_player_where = "AHI: waiting for a buffer to play";
-            while (!CheckIO((struct IORequest *)pl->req[idx]) && n++ < ticks) Delay(1);
+            while (!CheckIO((struct IORequest *)pl->req[idx]) && n++ < ticks) {
+#ifdef Z_INT_STATUS
+                z3660_check(pl);
+#endif
+                Delay(1);
+            }
             if (!CheckIO((struct IORequest *)pl->req[idx])) {
                 /* The driver has stopped (its card goes on playing the last
                    bit of sound over and over). Take everything back and
@@ -2882,6 +2921,9 @@ static int play(struct Player *pl)
 
         t_a = pl_eclock();
         aw_player_beat++;
+#ifdef Z_INT_STATUS
+        if (pl->ahi_open) z3660_check(pl);
+#endif
         if (pl->ahi_dead) {
             set_state(pl, PS_ERROR, "The sound output (AHI) stopped answering");
             goto done_err;
