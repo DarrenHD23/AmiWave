@@ -70,6 +70,12 @@ static aar_client_ext_zz9000 *ext;
 #define SNAPVAR "AmiWave/DSPMonitor.win"
 #endif
 
+#ifdef METER_TEMP
+#define INNER_W 352             /* room for its longer lines, 8 pixels a letter */
+#else
+#define INNER_W 300
+#endif
+
 static const char version[] __attribute__((used)) = AW_VERSTAG(VERNAME) " part of AmiWave";
 
 #define HIST 640                /* seconds kept: as wide as the window can show */
@@ -77,10 +83,9 @@ static const char version[] __attribute__((used)) = AW_VERSTAG(VERNAME) " part o
 /* a temperature: in tenths of a degree above T_BASE, the graph's bottom */
 #define T_BASE 200              /* 20.0 C */
 #define T_SPAN 800              /* up to 100.0 C */
-#define T_GREEN 400             /* green up to here, red from T_RED on, whatever the scale */
-#define T_RED   850
 static UWORD hist[HIST];
 static int t_high, t_low;       /* since the start; 0 none yet */
+static char text_short[64];     /* the bottom line for a narrow window; "" the same */
 #else
 static UBYTE hist[HIST];
 #endif
@@ -328,8 +333,8 @@ static int measure(char *text)
     char cpu[32];
     label[0] = 0;
     source = 0;
+    text_short[0] = 0;
     if (!zregs) { strcpy(text, "No Z3660 found"); return -1; }
-    strcpy(label, "Z3660");
     t = zreg(Z_TEMPERATURE);
     if (t == 0 || t > 1500) { strcpy(text, "No reading from the card"); return -1; }
     if (!t_high || (int)t > t_high) t_high = (int)t;
@@ -337,7 +342,8 @@ static int measure(char *text)
     c = (zreg(Z_060_TEMP) + 5) / 10;
     if (c == 0 || c >= 2000) strcpy(cpu, "--");
     else sprintf(cpu, "%d.%d\260C", (int)(c / 10), (int)(c % 10));
-    sprintf(text, "68060 %s, FPGA %d.%d to %d.%d", cpu, t_low / 10, t_low % 10, t_high / 10, t_high % 10);
+    sprintf(text, "68060: %s, FPGA Min: %d.%d, Max: %d.%d", cpu, t_low / 10, t_low % 10, t_high / 10, t_high % 10);
+    sprintf(text_short, "68060 %s, Min %d.%d, Max %d.%d", cpu, t_low / 10, t_low % 10, t_high / 10, t_high % 10);
     return (int)t;
 }
 
@@ -352,18 +358,10 @@ static int t_column(int t)
 /* ---- drawing ---------------------------------------------------------- */
 
 /* the colour for height i of n in the graph, 0..4096 along the ramp: the
-   whole ramp over the scale, so a light load still shows green to red; a
-   temperature has its own colour whatever the scale */
+   whole ramp over the scale, so a light load still shows green to red */
 static int heat(int i, int n)
 {
-#ifdef METER_TEMP
-    int t = T_BASE + (n > 1 ? i * scale / (n - 1) : 0);
-    if (t <= T_GREEN) return 0;
-    if (t >= T_RED) return 4096;
-    return (t - T_GREEN) * 4096 / (T_RED - T_GREEN);
-#else
     return i * 4096 / (n > 1 ? n - 1 : 1);
-#endif
 }
 
 /* the colours: a ramp from deep blue (low) through cyan, green and yellow
@@ -590,7 +588,7 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
     int x1 = w->Width - w->BorderRight - 5, y1 = w->Height - w->BorderBottom - 4;
     int fh = rp->TxHeight, ty0 = y0, gy0 = y0 + fh + 4, gy1 = y1 - fh - 4, i;
     ULONG bg = ground >= 0 && have_ramp ? (ULONG)ground : pens[BACKGROUNDPEN];
-    char num[16];
+    char num[48];
 
     if (x1 <= x0 + 8 || y1 <= y0 + 8) return;
     /* nothing is cleared before it is drawn again (that blinked): the
@@ -603,7 +601,12 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
     /* the top line: who, at the left; the figure in the middle. Words are
        drawn with their background (JAM2) and only the gaps filled */
 #ifdef METER_TEMP
-    if (pct < 0) strcpy(num, "--"); else sprintf(num, "%d.%d\260C", pct / 10, pct % 10);
+    if (pct < 0) strcpy(num, "Z3660 FPGA Current Temp: --");
+    else sprintf(num, "Z3660 FPGA Current Temp: %d.%d\260C", pct / 10, pct % 10);
+    if (TextLength(rp, (STRPTR)num, strlen(num)) > x1 - x0) {       /* a narrow window */
+        if (pct < 0) strcpy(num, "--"); else sprintf(num, "%d.%d\260C", pct / 10, pct % 10);
+    }
+    if (text_short[0] && TextLength(rp, (STRPTR)text, strlen(text)) > x1 - x0) text = text_short;
 #else
     if (pct < 0) strcpy(num, "busy"); else sprintf(num, "%d%%", pct);    /* busy: another program, no figure to be had */
 #endif
@@ -629,7 +632,7 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
             char sc[16];
             int sw, sx;
 #ifdef METER_TEMP
-            sprintf(sc, "%d-%d\260C", T_BASE / 10, (T_BASE + scale) / 10);
+            sc[0] = 0;
 #else
             if (scale < 100) sprintf(sc, "scale %d%%", scale); else sc[0] = 0;
 #endif
@@ -760,7 +763,7 @@ int main(void)
         WA_PubScreen, (ULONG)scr,
         sx >= 0 ? WA_Left : TAG_IGNORE, sx,
         sx >= 0 ? WA_Top : TAG_IGNORE, sy,
-        sx >= 0 ? WA_Width : WA_InnerWidth, sx >= 0 ? sw : 300,
+        sx >= 0 ? WA_Width : WA_InnerWidth, sx >= 0 ? sw : INNER_W,
         sx >= 0 ? WA_Height : WA_InnerHeight, sx >= 0 ? sh : scr->RastPort.TxHeight * 2 + 64,
         WA_MinWidth, 160,
         WA_MinHeight, scr->RastPort.TxHeight * 3 + 40,

@@ -347,9 +347,9 @@ the classic archive; PPC Monitor with the classic, OS4 and MorphOS archives:
   the Z3660's FPGA in degrees Celsius, the same figure as in ZTop, with the
   lowest and highest since it was started, and the 68060's temperature
   (ZTop's "060 THERM"; only as good as its calibration in the card's
-  settings, `--` when there is no reading). The graph is the FPGA's, from 20 °C up to
-  40, 60, 80 or 100 °C; its columns are green up to 40 °C and turn from
-  yellow to red towards 85 °C. It doesn't need AmiWave or ZTop running.
+  settings, `--` when there is no reading). The graph is the FPGA's, from
+  20 °C up to 40, 60, 80 or 100 °C, whichever holds it. It doesn't need
+  AmiWave or ZTop running.
 
 All of them show the recent past as a graph that fits its scale to what it
 shows, and keep their place with Snapshot window (Amiga-S).
