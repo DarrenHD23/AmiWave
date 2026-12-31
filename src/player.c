@@ -31,6 +31,7 @@
 #include "mp3spec.h"
 #include "paula2ahi.h"
 #include "awversion.h"
+#include "z3660.h"
 
 /* ---- minimal ahi.device definitions (from AHI's devices/ahi.h) ---- */
 #define AHI_DEVNAME      "ahi.device"
@@ -471,6 +472,46 @@ static void ahi_lost(struct Player *pl)
 
 static BOOL ahi_open(struct Player *pl);
 
+#ifdef Z_INT_STATUS
+/* A Z3660's sound (and network) can stop because its interrupt has got
+   stuck: its firmware raises INT6 only when no interrupt was waiting before,
+   and when its sound interrupt comes just as the line is being dropped for
+   the last one, the new one is noted but the line stays down. From then on
+   something is always waiting, so the line never goes up again: the AHI
+   driver isn't called any more and gives no buffers back (firmware 1.03
+   beta 21, interrupt.c). Taking those back, as the drivers do after each
+   interrupt, makes the next one raise the line again. Sound
+   comes 50 times a second, and the network asks again.
+   TRUE: that was it, req idx has come back. */
+static BOOL z3660_wake(struct Player *pl, int idx)
+{
+    static volatile UBYTE *regs;
+    static BYTE looked;
+    char line[120];
+    int i, k;
+    if (!looked) { regs = z3660_find(); looked = 1; }
+    if (!regs) return FALSE;
+    for (k = 0; k < 3; k++) {           /* (again if another one came in just then) */
+        ULONG stuck = 7;
+        for (i = 0; i < 5; i++) {       /* normally each is taken back at once */
+            stuck &= *(volatile ULONG *)(regs + Z_INT_STATUS);
+            Delay(1);
+        }
+        sprintf(line, "Z3660: interrupts stuck: %s%s%s%s", stuck & 2 ? "sound " : "", stuck & 1 ? "network " : "",
+                stuck & 4 ? "USB " : "", stuck ? "- taking them back" : "none");
+        aw_log(line, pl);
+        if (stuck) *(volatile ULONG *)(regs + Z_CONFIG) = 8 | stuck << 4;
+        for (i = 0; i < 50; i++) {
+            if (CheckIO((struct IORequest *)pl->req[idx])) { aw_log("the Z3660's sound goes on", pl); return TRUE; }
+            Delay(1);
+        }
+        if (!stuck) break;
+    }
+    aw_log("that didn't help", pl);
+    return FALSE;
+}
+#endif
+
 /* AHI stopped answering: abort what is queued and close and open the
    device again. If the driver won't even give the requests back, leave
    them to it and open a new set; if that fails too, the track stops. */
@@ -491,6 +532,15 @@ static void ahi_restart(struct Player *pl)
     pl->cur = 0;
     pl->play_len = 0;
     pl->ps->ahi_restarts++;
+#ifdef Z_INT_STATUS
+    /* not closed with a Z3660: its AHI driver waits without a limit for its
+       own process there, and AmiWave hung with it. The track stops instead */
+    if (z3660_find()) {
+        aw_log("the sound driver has stopped; the track stops (AHI left as it is)", pl);
+        ahi_lost(pl);
+        return;
+    }
+#endif
     if (!stuck) {
         aw_log("all buffers back; closing AHI", pl);
         CloseDevice((struct IORequest *)pl->req[0]);
@@ -528,10 +578,16 @@ static void ahi_wait(struct Player *pl, int idx)
                    bit of sound over and over). Take everything back and
                    open AHI afresh: that starts the driver again. */
                 aw_player_where = "AHI: stopped answering";
-                aw_log("AHI stopped giving buffers back; taking them back", pl);
-                ahi_restart(pl);
-                aw_player_where = NULL;
-                return;
+                aw_log("AHI stopped giving buffers back", pl);
+#ifdef Z_INT_STATUS
+                if (z3660_wake(pl, idx)) pl->ps->ahi_restarts++;
+                else
+#endif
+                {
+                    ahi_restart(pl);
+                    aw_player_where = NULL;
+                    return;
+                }
             }
             aw_player_where = NULL;
         }

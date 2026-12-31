@@ -60,7 +60,7 @@ static aar_client_ext_zz9000 *ext;
 #define VERNAME "PPCMonitor"
 #define SNAPVAR "AmiWave/PPCMonitor.win"
 #elif defined(METER_TEMP)
-#include <libraries/configvars.h>
+#include "z3660.h"
 #define TITLE "FPGA Temp Monitor"
 #define VERNAME "FPGATempMonitor"
 #define SNAPVAR "AmiWave/FPGATempMonitor.win"
@@ -89,12 +89,14 @@ static int source;               /* what the figures are of: the graph starts ag
 static int scale = 100;          /* the graph's top, in %: fitted to what it shows */
 static int hpos;
 
+#if defined(METER_DSP) || defined(METER_ARM)
 static ULONG now_ms(void)
 {
     struct DateStamp ds;
     DateStamp(&ds);
     return (ULONG)ds.ds_Minute * 60000UL + (ULONG)ds.ds_Tick * 20UL;   /* wraps daily: fine for deltas */
 }
+#endif
 
 /* ---- what to show: pct 0..100, or -1 for "busy, unknown"; text ---- */
 
@@ -315,65 +317,15 @@ static int measure(char *text)
 #endif
 
 #ifdef METER_TEMP
-#define Z3660_MANU 0x144B
-#define Z3660_PROD 1
-#define Z3660_FIXED 0x10000000UL        /* where it is with its autoconfig off */
-#define Z_FW_VERSION  0x1A0             /* major in the bits from 8 up: 1 */
-#define Z_TEMPERATURE 0x1D4             /* tenths of a degree C */
-#define Z_060_TEMP    0x22C             /* hundredths: the 68060's own thermal resistor, as calibrated in
-                                           the card's settings; 0 or 200 C: no sensible reading */
 static volatile UBYTE *zregs;
 
-static struct ConfigDev *find_config_dev(struct Library *base, struct ConfigDev *old, LONG manu, LONG prod)
-{
-    register struct ConfigDev *d0 __asm("d0") = (struct ConfigDev *)manu;
-    register LONG d1 __asm("d1") = prod;
-    register struct ConfigDev *a0 __asm("a0") = old;
-    register struct Library *a6 __asm("a6") = base;
-    __asm volatile ("jsr a6@(-72:W)" : "+r"(d0), "+r"(d1), "+r"(a0) : "r"(a6) : "a1", "cc", "memory");
-    return d0;
-}
-
 static ULONG zreg(ULONG off) { return *(volatile ULONG *)(zregs + off); }
-
-/* is some Z3660 driver loaded? */
-static int z3660_software(struct List *l)
-{
-    struct Node *n;
-    for (n = l->lh_Head; n->ln_Succ; n = n->ln_Succ)
-        if (n->ln_Name && (n->ln_Name[0] | 0x20) == 'z' && !strncmp(n->ln_Name + 1, "3660", 4)) return 1;
-    return 0;
-}
-
-/* the card, from the list of expansion boards. With its autoconfig switched
-   off it isn't there; it is at a fixed address then, but that is only
-   looked at when a Z3660 driver is loaded: on another Amiga there may be
-   nothing at all at that address, or something else */
-static void z3660_find(void)
-{
-    struct Library *exp = OpenLibrary((STRPTR)"expansion.library", 0);
-    struct ConfigDev *cd = NULL;
-    if (exp) {
-        cd = find_config_dev(exp, NULL, Z3660_MANU, Z3660_PROD);
-        CloseLibrary(exp);
-    }
-    if (cd) zregs = (volatile UBYTE *)cd->cd_BoardAddr;
-    else {
-        int there;
-        Forbid();
-        there = z3660_software(&SysBase->DeviceList) || z3660_software(&SysBase->LibList) ||
-                z3660_software(&SysBase->ResourceList);
-        Permit();
-        if (there) zregs = (volatile UBYTE *)Z3660_FIXED;
-    }
-    if (zregs && zreg(Z_FW_VERSION) >> 8 != 1) zregs = NULL;    /* as ZTop checks it */
-}
 
 /* tenths of a degree C, or -1; the 68060's in the text */
 static int measure(char *text)
 {
     ULONG t, c;
-    char cpu[12];
+    char cpu[32];
     label[0] = 0;
     source = 0;
     if (!zregs) { strcpy(text, "No Z3660 found"); return -1; }
@@ -793,7 +745,7 @@ int main(void)
     mpeg_meter_start();
 #endif
 #ifdef METER_TEMP
-    z3660_find();
+    zregs = z3660_find();
 #endif
     check_rtg(scr);
     {   /* where it was snapshotted, if it was (and still fits the screen) */
