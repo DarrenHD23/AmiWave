@@ -40,6 +40,7 @@
 #define DSP_START         (CMD_NONSTD + 2)
 #define DSP_TRIGGERINT1   (CMD_NONSTD + 15)
 #define DSP_SETSTARTADDR  (CMD_NONSTD + 26)
+#define DSP_READZERO      (CMD_NONSTD + 27)
 #define DSPF_EXCLUSIVE    1
 #define DSP3210_GSYMTABLEID 0x00fc2011
 
@@ -73,6 +74,7 @@ static float *ovl;
 static BYTE xr_env = -2, xr_off, xr_slow, half, abandon;
 static const char *module_file = MODULE_FULL;
 static ULONG queued, collected;
+static UBYTE boot_tries;               /* starts it took (1 is normal) */
 static UBYTE job_nslots[DSPMP3_QUEUE], job_direct[DSPMP3_QUEUE];
 
 static APTR DSPLoadModChip(const char *name, struct GlobSymHeader *gs, APTR unit)
@@ -311,11 +313,46 @@ int dspmp3_slot_frames(void) { return half ? 16 : 32; }
 void dspmp3_describe(char *out, int n)
 {
     if (n < 200) { if (n) out[0] = 0; return; }
-    sprintf(out, "68k+DSP%s: RAM %s (%s), IMDCT %s; sound %08lx, history %08lx, xr %08lx, overlap %08lx",
+    sprintf(out, "68k+DSP%s: RAM %s (%s), start %d, IMDCT %s; sound %08lx, history %08lx, xr %08lx, overlap %08lx",
              half ? " half" : "", /* where they are, not what was asked for: Chip RAM is the way out */
-             (ULONG)hist < 0x00200000UL ? "chip" : (ULONG)hist < 0x08000000UL ? "A3000" : "card", ram_why,
+             (ULONG)hist < 0x00200000UL ? "chip" : (ULONG)hist < 0x08000000UL ? "A3000" : "card", ram_why, (int)boot_tries,
              (ovl && !xr_slow) ? "on the DSP" : "on the 68k",
              (unsigned long)pcm[0], (unsigned long)hist, (unsigned long)xrb[0], (unsigned long)ovl);
+}
+
+/* starts the loaded module, up to three times. ST_BOOTED (1) can be gone
+   before we look: an interrupt still pending from before wakes the module at
+   once and, with nothing to do, it goes on to ST_DONE (3). So any state but
+   0 and ST_DEAD is an answer. After a failure err says how far it got:
+   the DSP clears the start address at physical address 0 when it wakes up
+   (DSP_READZERO, as dsp3210devtest checks) */
+static BOOL boot(ULONG entry, char *err)
+{
+    ULONG st = 0, zero = 0;
+    int i;
+    for (boot_tries = 1; boot_tries <= 3; boot_tries++) {
+        if (boot_tries > 1) { dev_cmd(DSP_HALT, NULL); Delay(5); }
+        *status = 0;
+        CacheClearE((APTR)status, 4, CACRF_ClearD);
+        if (dev_cmd(DSP_SETSTARTADDR, (APTR)entry) != 0 || dev_cmd(DSP_START, NULL) != 0) {
+            aw_strlcpy(err, "DSP did not start", 128);
+            return FALSE;
+        }
+        running = TRUE;
+        for (i = 0; i < 50; i++) {
+            CacheClearE((APTR)status, 4, CACRF_ClearD);
+            st = *status;
+            if (st) break;
+            Delay(1);
+        }
+        if (st >= 1 && st <= 3) return TRUE;
+        zero = dev_cmd(DSP_READZERO, NULL) == 0 ? req->io_Actual : 0xFFFFFFFFUL;
+    }
+    sprintf(err, "DSP did not answer: %s (status %08lx, start %08lx, zero %08lx)",
+            st == ST_DEAD ? "its program crashed" : st ? "strange status"
+            : zero == entry ? "it never woke up" : zero == 0 ? "it woke up, then hung" : "no idea why",
+            (unsigned long)st, (unsigned long)entry, (unsigned long)zero);
+    return FALSE;
 }
 
 BOOL dspmp3_open(char *err, int want_half)
@@ -397,23 +434,10 @@ BOOL dspmp3_open(char *err, int want_half)
     }
     jb->queued = jb->done = 0;
     jb->hist = (ULONG)hist;
-    *status = 0;
     queued = collected = 0;
     CacheClearE(hist, HIST_BYTES, CACRF_ClearD);
     CacheClearE((APTR)jb, sizeof(*jb), CACRF_ClearD);
-    CacheClearE((APTR)status, 4, CACRF_ClearD);
-    if (dev_cmd(DSP_SETSTARTADDR, (APTR)entry) != 0 || dev_cmd(DSP_START, NULL) != 0) {
-        aw_strlcpy(err, "DSP did not start", 128);
-        dspmp3_close();
-        return FALSE;
-    }
-    running = TRUE;
-    for (i = 0; i < 50; i++) {
-        CacheClearE((APTR)status, 4, CACRF_ClearD);
-        if (*status == 1) break;
-        Delay(1);
-    }
-    if (*status != 1) { aw_strlcpy(err, "DSP did not answer", 128); dspmp3_close(); return FALSE; }
+    if (!boot(entry, err)) { dspmp3_close(); return FALSE; }
     return TRUE;
 }
 

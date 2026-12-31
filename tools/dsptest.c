@@ -38,7 +38,7 @@
 #include "mad.h"
 #include "dspmp3.h"
 
-static const char ver[] = "$VER: DSPTest 1.4 (" AW_DATE ")";
+static const char ver[] = "$VER: DSPTest 1.5 (" AW_DATE ")";
 /* libnix: a stack of its own this big, whatever the Shell's is */
 unsigned long __stack = 65536;
 
