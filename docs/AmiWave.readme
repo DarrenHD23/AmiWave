@@ -74,6 +74,16 @@ Sound that keeps going
   buttons counts it, and T:AmiWave.log has a line for each. AmiWave's window
   watches for it too, so it is also caught while the player waits for a
   radio station or looks up its address.
+- Z3660: radio no longer stands still when the card's network does. The card
+  can lose track of a received packet and then take no more, so a station
+  stopped and wouldn't start again. AmiWave notices that nothing moves there
+  while it waits, and gets the card going within a second or two
+  (T:AmiWave.log says so).
+- MHI on the Z3660 and ZZ9000: no half second over and over when a stream
+  runs dry. AmiWave pauses the card, shows "Buffering..." and plays on when
+  there is music again.
+- Radio reconnects with every decoder (MHI, ZZ9000 and PowerPC too, not only
+  the 68k), and tries up to 5 times when the first try fails.
 - The log says what a radio stream did: connecting, playing, errors,
   reconnecting, and how the sound and the network stood when you stopped it.
 - AmiWave never waits for ever on AHI, on any system: if the sound driver

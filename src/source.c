@@ -468,6 +468,10 @@ void src_net_cleanup(void)
     }
 }
 
+/* for player_watch_card (a Z3660's network can stop until it is nudged) */
+volatile ULONG aw_net_rx;
+volatile UBYTE aw_net_want;
+
 /* wait until the socket is readable (or writable). 1 ready, 0 timeout,
    SRC_INTR if one of sigmask arrived, SRC_ERR on error */
 static int sock_wait(LONG sock, int for_write, LONG seconds, ULONG sigmask)
@@ -480,6 +484,7 @@ static int sock_wait(LONG sock, int for_write, LONG seconds, ULONG sigmask)
 #endif
     ULONG sigs = sigmask;
     LONG r;
+    aw_net_want = 1;
 
     FD_ZERO(&fds);
     FD_SET(sock, &fds);
@@ -493,6 +498,8 @@ static int sock_wait(LONG sock, int for_write, LONG seconds, ULONG sigmask)
     r = WaitSelect(sock + 1, for_write ? NULL : (APTR)&fds, for_write ? (APTR)&fds : NULL,
                    NULL, (APTR)tv, &sigs);
 #endif
+    aw_net_want = 0;
+    if (r > 0) aw_net_rx++;
     if (r < 0) return (Errno() == AW_EINTR) ? SRC_INTR : SRC_ERR;
     if (sigs & sigmask) {
         /* WaitSelect took the signal away; put it back for the caller */
@@ -621,8 +628,11 @@ static LONG tcp_connect(struct Source *s, struct Url *url, ULONG sigmask)
     LONG sock, one = 1, r;
 
     aw_player_where = "looking up the server's address";
+    aw_net_want = 1;
     he = gethostbyname((STRPTR)url->host);
     aw_player_where = NULL;
+    aw_net_want = 0;
+    if (he) aw_net_rx++;
     if (!he || !he->h_addr_list || !he->h_addr_list[0]) {
         aw_strlcpy(s->error, "Can't find server ", sizeof(s->error));
         strncat(s->error, url->host, sizeof(s->error) - strlen(s->error) - 1);
@@ -840,15 +850,16 @@ static LONG pump(struct Source *s)
     LONG total = 0;
     for (;;) {
         LONG room = s->rsize - s->rcount, n;
-        if (room < 4096 + 16) break;    /* leave room for one chunk */
+        if (room < 4096 + 16) { aw_net_want = 0; break; }   /* leave room for one chunk */
         n = c_recv(s->sock, s->ssl, tmp, sizeof(tmp));
         if (n == 0) { s->eof = 1; return total ? total : SRC_EOF; }
         if (n < 0) {
-            if (n == -1) break;
+            if (n == -1) { aw_net_want = 1; break; }
             if (total) break;
             aw_strlcpy(s->error, "Connection lost", sizeof(s->error));
             return SRC_ERR;
         }
+        aw_net_rx++;
         feed_raw(s, tmp, n);
         total += n;
     }
@@ -1133,7 +1144,9 @@ static LONG net_poll(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask, int 
         if (s->rcount > 0) return ring_get(s, buf, len);
         if (s->eof) return SRC_EOF;
         if (!wait) return SRC_WAIT;
+        aw_player_where = "waiting for the stream";
         r = c_wait(s->sock, s->ssl, READ_TIMEOUT, sigmask);
+        aw_player_where = NULL;
         if (r == SRC_INTR) return SRC_INTR;
         if (r == 0) {
             aw_strlcpy(s->error, "Stream timed out", sizeof(s->error));
@@ -1174,9 +1187,10 @@ int src_rcvbuf_kb = 32;            /* Settings > Network receive window */
 /* takes in whatever the network has brought, without waiting: the player
    calls it while it plays, so the socket is emptied often and the server
    keeps sending at full speed, not only when the decoder wants more */
-void src_pump(struct Source *s)
+LONG src_pump(struct Source *s)
 {
-    if (s->is_net && !s->eof && s->sock >= 0 && s->ring) pump(s);
+    if (s->is_net && !s->eof && s->sock >= 0 && s->ring) return pump(s);
+    return 0;
 }
 
 LONG src_buffered(struct Source *s)
@@ -1186,6 +1200,7 @@ LONG src_buffered(struct Source *s)
 
 void src_close(struct Source *s)
 {
+    if (s->is_net) aw_net_want = 0;
     async_free(s);
     if (s->fh) { Close(s->fh); s->fh = 0; }
     if (s->sock >= 0 && SocketBase) c_close(s->sock, s->ssl);

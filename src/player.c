@@ -541,6 +541,53 @@ static void z3660_check(struct Player *pl)
     if (z3660_look(&w, 2)) pl->ps->ahi_restarts++;
 }
 
+/* The card's network can stand still with nothing stuck in its interrupts. It
+   keeps received packets in a row and numbers them; its driver leaves a
+   packet with the number of the last one it had, taking it for that one, and
+   waits. When the row is empty, the firmware starts at its first place again
+   and writes the last number there - but a packet that arrives just then is
+   there already, and gets that number. The driver never takes it, so never
+   asks for the next, until 64 more have arrived and the firmware throws them
+   all away: seconds, or for ever when everyone waits for an answer
+   (ethernet_receive_frame in ethernet.c, firmware 1.03 beta 21 and 22).
+   So when the player waits and nothing at all has moved there for a while,
+   say "done with this packet" in the driver's place. With no packet waiting
+   that does nothing; else that one is lost and sent again by TCP. */
+static void z3660_net_watch(void)
+{
+    static ULONG rx, addr, since;
+    static UWORD num;
+    static int still, nudges;
+    volatile UBYTE *regs = z3660_regs();
+    ULONG a, now;
+    UWORD n = 0;
+    char l[120];
+    if (!regs) return;
+    if (!aw_net_want || aw_net_rx != rx) {
+        if (nudges >= 2 && aw_net_rx != rx) {
+            sprintf(l, "Z3660: the network goes on after %lu ms (nudged %d times)",
+                    (unsigned long)((pl_eclock() - since) / (pl_eclock_hz / 1000 ? pl_eclock_hz / 1000 : 1)), nudges);
+            aw_log_line(l);
+        }
+        if (aw_net_rx != rx) nudges = 0;
+        rx = aw_net_rx;
+        still = 0;
+        return;
+    }
+    now = pl_eclock();
+    if (!still && !nudges) since = now;
+    a = *(volatile ULONG *)(regs + Z_ETH_RX_ADDR);
+    if (a < 0x08000000UL) {
+        CacheClearE((APTR)(regs + a), 4, CACRF_ClearD);
+        n = *(volatile UWORD *)(regs + a + 2);
+    }
+    if (a != addr || n != num) { addr = a; num = n; still = 1; return; }
+    if (++still < 20) return;           /* 0.8 s, each time */
+    still = 1;
+    *(volatile ULONG *)(regs + Z_ETH_RX) = 1;
+    if (++nudges == 2) aw_log_line("Z3660: nothing comes from the network: nudging the card");
+}
+
 /* the window, 25 times a second: also while the player waits for the network
    or a server's address, which then never comes, as the network's interrupts
    stop with the sound's */
@@ -548,6 +595,7 @@ void player_watch_card(struct PlayerShared *ps)
 {
     static struct Z3660Watch w;
     if (z3660_look(&w, ps->decoder_pref == DEC_MHI ? 1 : 3)) ps->ahi_restarts++;
+    z3660_net_watch();
 }
 
 /* AHI has given nothing back for too long all the same.
@@ -1390,7 +1438,7 @@ static LONG mpa_cut(const UBYTE *buf, LONG len)
 static UBYTE mhi_carry[4096];
 static LONG mhi_carry_n;
 
-static LONG mhi_fill(struct Player *pl, UBYTE *buf)
+static LONG mhi_fill(struct Player *pl, UBYTE *buf, int wait)
 {
     LONG got = 0, cut;
     int end = 0;
@@ -1400,7 +1448,8 @@ static LONG mhi_fill(struct Player *pl, UBYTE *buf)
         mhi_carry_n = 0;
     }
     while (got < MHI_BUFSZ) {
-        LONG n = src_read(&pl->src, buf + got, MHI_BUFSZ - got, CMD_SIGS);
+        LONG n = src_poll(&pl->src, buf + got, MHI_BUFSZ - got, CMD_SIGS, wait);
+        if (n == SRC_WAIT && got) break;
         if (n < 0) return got ? got : n;
         if (n == 0) { end = 1; break; }
         got += n;
@@ -1482,6 +1531,9 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     ULONG stall_t = 250;                /* ticks with no buffer back that count as stopped */
     int stuck;
     ULONG base_ms = 0;
+    int starved = 0, loops = 0;         /* a stream ran dry; the driver doesn't say so itself */
+    ULONG net_rx = 0, net_t = ticks50(), dry_t = 0;
+    ULONG card_fifo = 0;                /* bytes its driver keeps filled on the card */
     BYTE sig;
     APTR h = NULL;
     /* the visualiser: spectra read from the data on its way to the driver,
@@ -1596,6 +1648,9 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         if (strstr(both, "Z3660") ||
             (strstr(both, "ZZ9") && mhi_query(b, MHIQ_VOLUME_CONTROL) != 1))      /* ZZ9000 (AX) */
             vol_full = 50;
+        /* half of FIFOSIZE in their MHI drivers */
+        if (strstr(both, "Z3660")) { loops = 1; card_fifo = 1152 * 4 * 8 / 2; }
+        else if (strstr(both, "ZZ9")) { loops = 1; card_fifo = 1152 * 4 / 2; }
     }
 
     eq10 = mhi_query(b, MHIQ_10_BAND_EQ) == 1;
@@ -1862,7 +1917,36 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
                 int q;
                 for (q = 0; q < spq_n; q++) if (spq[q].i == i) { SPEC_FEED(0, i); break; }
             }
-            n = mhi_fill(pl, bufs[i]);
+            if (pl->src.is_net && started && !mdev) {
+                /* a stream, playing: never wait for it in here. The card's
+                   buffer (Z3660, ZZ9000) plays out meanwhile, and their
+                   drivers don't say when: the card then plays its last
+                   half second over and over. So just before that, pause */
+                ULONG sec = (ps->bitrate ? ps->bitrate : 128) * 125, least = sec > 16384 ? 16384 : sec;
+                LONG r = src_pump(&pl->src);
+                if (net_rx != aw_net_rx) { net_rx = aw_net_rx; net_t = ticks50(); }
+                if (starved) least *= 2;
+                if (r != SRC_ERR && !pl->src.eof && src_buffered(&pl->src) < (LONG)least) {
+                    if (ticks50() - net_t > 12 * 50) {
+                        set_state(pl, PS_ERROR, "Stream timed out");
+                        result = PC_NONE;
+                        goto out;
+                    }
+                    if (queued) dry_t = 0;
+                    else if (!dry_t) dry_t = ticks50() | 1;
+                    else if (!starved && loops && ticks50() - dry_t > card_fifo * 45 / sec) {
+                        starved = 1;
+                        mhi_pause(b, h);
+                        set_state(pl, PS_BUFFERING, "Buffering...");
+                        aw_log("the stream ran dry: waiting for more", pl);
+                    }
+                    break;
+                }
+                dry_t = 0;
+                n = mhi_fill(pl, bufs[i], 0);
+                if (n == SRC_WAIT) break;
+            } else
+                n = mhi_fill(pl, bufs[i], 1);
             if (n == SRC_INTR) break;
             if (n == SRC_ERR) {
                 set_state(pl, PS_ERROR, pl->src.error);
@@ -1926,6 +2010,12 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             }
             seq[i] = next_seq++;
             queued++;
+            if (starved) {
+                starved = 0;
+                mhi_play(b, h);
+                set_state(pl, PS_PLAYING, NULL);
+                aw_log("playing on", pl);
+            }
             qbytes += (ULONG)n;
             busy = 1;
             /* mhimdev takes one buffer at once, but holds up the next ones
@@ -1959,7 +2049,9 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
             aw_strlcpy(ps->mhi_times, times0, sizeof(ps->mhi_times));
             ReleaseSemaphore(&ps->lock);
             set_state(pl, PS_PLAYING, NULL);
+            if (ps->is_stream) aw_log("playing the stream (MHI)", pl);
             started = 1;
+            net_t = ticks50();
             play_t0 = ticks50();
             dry = 0;
         }
@@ -2673,12 +2765,31 @@ static void eq_refresh(struct PlayerShared *ps, ULONG rate)
 static int reconnect_ok(struct Player *pl, int started)
 {
     if (!started) return 0;
-    if (pl->played_rate && pl->played / pl->played_rate > 60) pl->retries = 0;
+    if (pl->ps->elapsed > 60) pl->retries = 0;
     if (pl->retries >= 5) { aw_log("reconnected 5 times: giving up", pl); return 0; }
     pl->retries++;
     aw_log("the stream broke off: connecting again", pl);
     pl->reconnect = 1;
     set_state(pl, PS_CONNECTING, "Reconnecting...");
+    return 1;
+}
+
+/* the same for the decoders that play a stream in a loop of their own */
+static int stream_again(struct Player *pl, int finished)
+{
+    if (!pl->src.is_net || (!finished && pl->ps->state != PS_ERROR)) return 0;
+    return reconnect_ok(pl, pl->ps->elapsed > 0);
+}
+
+/* connecting again didn't work: once more in 3 seconds, 5 times in all */
+static int reconnect_later(struct Player *pl)
+{
+    int t;
+    if (pl->retries >= 5) { aw_log("reconnected 5 times: giving up", pl); return 0; }
+    pl->retries++;
+    pl->reconnect = 1;
+    set_state(pl, PS_CONNECTING, "Reconnecting...");
+    for (t = 0; t < 30 && !(SetSignal(0, 0) & CMD_SIGS); t++) Delay(5);
     return 1;
 }
 
@@ -2702,6 +2813,15 @@ static void stream_note(struct Player *pl)
     aw_log(l, pl);
 }
 
+/* what to do now: a command that came while waiting, else play again */
+static int retry_cmd(struct Player *pl)
+{
+    int c = SetSignal(0, 0) & CMD_SIGS ? take_cmd(pl) : PC_NONE;
+    if (c == PC_STOP) { pl->reconnect = 0; set_state(pl, PS_STOPPED, NULL); return PC_NONE; }
+    if (c == PC_PLAY) pl->reconnect = 0;            /* another station */
+    return c == PC_QUIT ? c : PC_PLAY;
+}
+
 static int play(struct Player *pl)
 {
     ULONG t_a = 0, t_b, t_c, t_s, t_win = pl_eclock(), acc_dec = 0, acc_syn = 0;
@@ -2709,6 +2829,7 @@ static int play(struct Player *pl)
     struct Decoder *d = pl->dec;
     int r, result = PC_NONE, eof = 0, started = 0, finished = 0, mad_used = 0;
     ULONG net_tick = 0;
+    int again;                              /* this is a stream being connected again */
     struct DspFrames *df = NULL;            /* with the DSP3210 doing the synthesis */
     struct mad_frame *fp = &d->frame;
     ULONG dsub = 0;
@@ -2716,6 +2837,7 @@ static int play(struct Player *pl)
 
     /* a station the user started: a fresh count of reconnections */
     if (!pl->reconnect) pl->retries = 0;
+    again = pl->reconnect;
     pl->reconnect = 0;
 
     ObtainSemaphore(&ps->lock);
@@ -2755,6 +2877,7 @@ static int play(struct Player *pl)
     if (r != 0) {
         set_state(pl, PS_ERROR, pl->src.error);
         src_close(&pl->src);
+        if (again && reconnect_later(pl)) return retry_cmd(pl);
         return PC_NONE;
     }
     update_info(pl);
@@ -2780,6 +2903,7 @@ static int play(struct Player *pl)
             if (b == SRC_ERR) {
                 set_state(pl, PS_ERROR, pl->src.error);
                 src_close(&pl->src);
+                if (again && reconnect_later(pl)) return retry_cmd(pl);
                 return PC_NONE;
             }
             if (pl->src.eof || b >= PREBUFFER) break;
@@ -2823,6 +2947,15 @@ static int play(struct Player *pl)
             ahi_close(pl);
             result = run_mhi(pl, &finished, &failed);
             mhi_fail = failed;
+            if (!failed && result == PC_NONE && stream_again(pl, finished)) result = PC_PLAY;
+            else if (!failed && ps->state == PS_ERROR) {        /* (its message stays) */
+                src_close(&pl->src);
+                return result;
+            }
+            if (!failed && result == PC_PLAY) {
+                src_close(&pl->src);
+                return result;
+            }
             if (!failed) {
                 ObtainSemaphore(&ps->lock);
                 ps->state = PS_STOPPED;
@@ -2850,7 +2983,13 @@ static int play(struct Player *pl)
         ps->mhi_note[0] = 0;
         result = run_zz9k(pl, &finished, &failed);
         if (failed != 2) {
-            if (failed) { ahi_stop(pl); src_close(&pl->src); return result; }
+            if (failed) {
+                if (result == PC_NONE && stream_again(pl, 0)) result = PC_PLAY;
+                ahi_stop(pl);
+                src_close(&pl->src);
+                return result;
+            }
+            started = ps->elapsed > 0;
             goto finish;
         }
         /* the card couldn't take it: the 68k plays it from the start */
@@ -2888,7 +3027,9 @@ static int play(struct Player *pl)
         aw_strlcpy(ps->decoder, "PPC", sizeof(ps->decoder));
         ReleaseSemaphore(&ps->lock);
         result = run_ppc(pl, &finished, &failed);
+        started = ps->elapsed > 0;
         if (failed) {
+            if (result == PC_NONE && stream_again(pl, 0)) result = PC_PLAY;
             src_close(&pl->src);
             return result;
         }

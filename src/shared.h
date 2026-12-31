@@ -135,6 +135,8 @@ void aw_logwin_put(const char *line);
 extern volatile const char *aw_player_where;
 extern volatile ULONG aw_player_beat;
 void aw_log_line(const char *what);             /* to T:AmiWave.log and the log window */
+extern volatile ULONG aw_net_rx;                /* moves on whenever something came from the network */
+extern volatile UBYTE aw_net_want;              /* the player waits for more from the network */
 void player_watch_card(struct PlayerShared *ps);  /* a Z3660's stuck interrupt */
 
 #endif

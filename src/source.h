@@ -72,7 +72,7 @@ LONG src_poll(struct Source *s, UBYTE *buf, LONG len, ULONG sigmask, int wait);
    Returns bytes buffered (check s->eof), SRC_ERR or SRC_INTR. */
 LONG src_prefill(struct Source *s, ULONG sigmask);
 
-void src_pump(struct Source *s);
+LONG src_pump(struct Source *s);   /* bytes, or SRC_ERR / SRC_EOF */
 extern int src_rcvbuf_kb;         /* the TCP receive window asked for, in KB */
 LONG src_buffered(struct Source *s);
 

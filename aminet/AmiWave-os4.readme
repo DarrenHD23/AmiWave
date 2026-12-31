@@ -97,6 +97,9 @@ History
 -------
 1.4   Z3660: the sound no longer stops after a while (radio above all):
       AmiWave frees the card's stuck interrupt within a tenth of a second.
+      The card's network is woken when it stands still, and a stream that
+      runs dry with MHI pauses (no more half second over and over).
+      Radio reconnects with every decoder.
       All systems: AmiWave never waits for ever on AHI; it takes its
       buffers back and opens AHI afresh. "Sound gaps" and "AHI restarts"
       figures.

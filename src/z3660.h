@@ -15,6 +15,8 @@
 #define Z3660_PROD 1
 #define Z3660_FIXED 0x10000000UL        /* where it is with its autoconfig off */
 #define Z_CONFIG      0x104             /* 8 + bits: take back an interrupt */
+#define Z_ETH_RX      0x194             /* write: done with this packet, the next one */
+#define Z_ETH_RX_ADDR 0x1A4             /* where in the card's memory the packet waits */
 #define Z_FW_VERSION  0x1A0             /* major in the bits from 8 up: 1 */
 #define Z_INT_STATUS  0x1A8             /* interrupts waiting: 1 network, 2 sound, 4 USB */
 #define Z_TEMPERATURE 0x1D4             /* tenths of a degree C */
