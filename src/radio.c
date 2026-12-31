@@ -9,6 +9,7 @@
  *
  * Only stations AmiWave can play are kept: MP3, over plain http://.
  */
+#include "awversion.h"
 #include "platform.h"
 #include <exec/types.h>
 #include <exec/memory.h>
@@ -352,7 +353,7 @@ static LONG http_get(const char *host, const char *path, char **body, char *err)
     strncat(req, path, 420);
     strcat(req, " HTTP/1.0\r\nHost: ");
     strncat(req, host, 60);
-    strcat(req, "\r\nUser-Agent: AmiWave/1.3\r\nAccept: application/json\r\nConnection: close\r\n\r\n");
+    strcat(req, "\r\nUser-Agent: AmiWave/" AW_VERSION "\r\nAccept: application/json\r\nConnection: close\r\n\r\n");
     {
         const char *q = req;
         LONG left = strlen(req);

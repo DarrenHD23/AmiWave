@@ -9,7 +9,7 @@ iPhone/iPad versions are [AmiWave Mobile](https://github.com/DarrenHD23/AmiWave-
 
 | Archive | For |
 | --- | --- |
-| `AmiWave-classic` | AmigaOS 3.x, 68020-68060. Includes the WarpOS PowerPC decoder (CyberStorm / Blizzard PPC) and the DSP3210 visualiser (AA3000+) |
+| `AmiWave-classic` | AmigaOS 3.x, 68020-68060. Includes the WarpOS PowerPC decoder (CyberStorm / Blizzard PPC), the DSP3210 decoder and visualiser (AA3000+), the monitors and the tools |
 | `AmiWave-vampire` | Apollo Vampire (68080). 64-bit multiply MP3 decoder, 060-tuned code |
 | `AmiWave-emu68` | Emu68 on a Raspberry Pi (PiStorm etc.). 68040 code with the 64-bit multiply decoder, which Emu68's JIT turns into single ARM instructions |
 | `AmiWave-os4` | AmigaOS 4.1 (native PowerPC) |
@@ -45,6 +45,103 @@ and Icecast streams show the song titles as they change.
 The Amiga hardware options (DSP3210, PPC, ZZ9000, MHI, Paula redirect)
 don't exist there. Android and iPhone/iPad: see
 [AmiWave Mobile](https://github.com/DarrenHD23/AmiWave-Mobile).
+
+## What's new in 1.4
+
+**Sound that keeps going**
+
+- **Z3660: the sound no longer stops after a while.** The card's firmware can
+  leave its interrupt stuck when sound and network are busy together (radio,
+  above all); the sound driver then never gets called again. AmiWave notices
+  this while it plays and frees the interrupt within about a tenth of a
+  second, so there is a short blip at most. `AHI restarts n` under the
+  buttons counts it, and `T:AmiWave.log` has a line for each.
+- **AmiWave never waits for ever on AHI**, on any system: if the sound driver
+  stops giving buffers back, AmiWave takes them back and opens AHI afresh. On
+  a Z3660, whose driver can hang when it is closed then, the track stops
+  with a message instead.
+- **`Sound gaps n`** under the buttons counts the times the sound card ran
+  out of music.
+- **Settings ▸ Show log window**: what goes into `T:AmiWave.log`, and
+  AmiWave's own debug lines, live in a window.
+- **If the player crashes** (68k builds), AmiWave writes where and why to `T:AmiWave.log`
+  and says so, instead of a Software Failure.
+
+**DSP3210 (AA3000+)**
+
+- **Settings ▸ DSP3210 half quality (22 kHz)**: the DSP does the IMDCT as well
+  as the synthesis, at half the sample rate, which takes a good part of the
+  decoding off the 68k. It needs `AmiWaveMP3h.dsp` next to AmiWave.
+- **You choose where the DSP's buffers go**: Chip RAM (compatible), the
+  A3000's motherboard RAM or the accelerator's RAM, with
+  [`AmiWave/DSPRAM`](#environment-variables). Not set, AmiWave follows
+  `DSPCOMPAT`.
+- **Follows Thomas Winischhofer's rules for accelerators**: code in the DSP's
+  on-chip RAM no longer writes to the Amiga's memory itself, which could
+  corrupt transfers on the A3000's own SCSI. Every build is checked for it.
+- **No more crash** with the DSP's buffers in the A3000's RAM or Chip RAM on a
+  68060 (they were copied with MOVE16, which those can't do).
+- **A DSP that stops or won't start** no longer stops the music: the start is
+  tried three times, the message says how far the DSP got, and the 68k decodes
+  on from where it was.
+- **DSPTest**, a new Shell tool, checks the DSP's work against the 68k's: see
+  [Tools](#tools).
+
+**dsp3210mpeg.device (through mhimdev)**
+
+- The same figures as with other decoders show under the buttons:
+  `DSP3210mpeg`, `68k spectrum n%`, and `Stream buffer` for radio.
+  The Z3660 needs firmware beta 21 or newer for dsp3210mpeg.device.
+  If the device doesn't get the DSP going (it then gives no buffer back for
+  6 seconds), AmiWave starts the decoder again by itself, up to twice
+  ("DSP not answering - starting it again"); a file carries on from where it
+  was. The same if it stops mid-track (no buffer back for 5 seconds), up to 5
+  times a track.
+  With Show timings, `Holds n back n` shows the buffers the driver holds
+  and has given back. If the device keeps stopping, the 68k decodes on from
+  there.
+- **Settings ▸ Paula sound to AHI (DSP3210mpeg)** (68k builds): dsp3210mpeg
+  plays its sound itself, through Paula. With this on, AmiWave catches what
+  the device's play task sends to audio.device, puts the 14-bit sound back
+  together (four channels) into 16-bit stereo and plays it through AHI, so
+  it comes out of your sound card - and full-rate (HQUAL) sound isn't held
+  back by Paula's limit on a normal screen mode. Other programs' Paula sound
+  isn't touched. It starts with the next track; AmiWave remembers it.
+
+**Lighter on the 68k**
+
+- With an MHI driver or dsp3210mpeg, the visualiser's spectrum is worked out
+  from the first channel of every other MP3 frame: about a quarter of the
+  68k time it took (`68k spectrum` under the buttons).
+- In the classic and Vampire builds, the visualiser's FFT runs every other
+  picture at 25 a second (the bars carry on from the last one between):
+  half the `fft` time. Not when a PowerPC card is decoding or drawing: then
+  it runs every picture, as on AmigaOS 4 and MorphOS, which always have the
+  full visualisers.
+
+**Monitors and windows**
+
+- **PPC Monitor** (classic, AmigaOS 4 and MorphOS): how busy AmiWave keeps the
+  PowerPC.
+- **FPGA Temp Monitor** (classic): the temperatures of the Z3660's FPGA and
+  its 68060.
+- **DSP Monitor and ARM Monitor** can be resized, show a green to red graph
+  that fits its scale to the load, and say which job the DSP is doing; DSP
+  Monitor shows dsp3210mpeg.device's load too.
+- **Settings ▸ Window ▸ Snapshot windows** keeps the places and sizes of
+  AmiWave's window, its log window and the DSP, ARM and FPGA monitors (PPC
+  Monitor has Snapshot window in its own menu).
+- **Settings ▸ Environment variables...**: every ENV: variable AmiWave and the
+  DSP and MHI drivers read, in one window, to set, use or save.
+- **Shuffle and repeat buttons** at the left of the transport buttons.
+- **Winamp skins**: clicking the visualiser turns it on when it is off, and
+  off is one step of the round.
+
+**Other systems**
+
+- **AmiWave for Windows and macOS**, with the same look, visualisers, skins and
+  radio: see [Windows and macOS](#windows-and-macos). The Android and
+  iPhone/iPad versions are [AmiWave Mobile](https://github.com/DarrenHD23/AmiWave-Mobile).
 
 ## What's new in 1.3
 
@@ -117,31 +214,6 @@ don't exist there. Android and iPhone/iPad: see
   smaller too.
 - Under the buttons, an MHI driver is named briefly: `MHI z3660` rather
   than `MHI mhiz3660.library`.
-- With dsp3210mpeg.device (through mhimdev) the same figures show under the
-  buttons: `DSP3210mpeg`, `68k spectrum n%`, and `Stream buffer` for radio.
-  The Z3660 needs firmware beta 21 or newer for dsp3210mpeg.device.
-  If the device doesn't get the DSP going (it then gives no buffer back for
-  6 seconds), AmiWave starts the decoder again by itself, up to twice
-  ("DSP not answering - starting it again"); a file carries on from where it
-  was. The same if it stops mid-track (no buffer back for 5 seconds), up to 5
-  times a track.
-  With Show timings, `Holds n back n` shows the buffers the driver holds
-  and has given back.
-- **Settings ▸ Paula sound to AHI (DSP3210mpeg)** (68k builds): dsp3210mpeg
-  plays its sound itself, through Paula. With this on, AmiWave catches what
-  the device's play task sends to audio.device, puts the 14-bit sound back
-  together (four channels) into 16-bit stereo and plays it through AHI, so
-  it comes out of your sound card - and full-rate (HQUAL) sound isn't held
-  back by Paula's limit on a normal screen mode. Other programs' Paula sound
-  isn't touched. It starts with the next track; AmiWave remembers it.
-- With an MHI driver or dsp3210mpeg, the visualiser's spectrum is worked out
-  from the first channel of every other MP3 frame: about a quarter of the
-  68k time it took (`68k spectrum` under the buttons).
-- In the classic and Vampire builds, the visualiser's FFT runs every other
-  picture at 25 a second (the bars carry on from the last one between):
-  half the `fft` time. Not when a PowerPC card is decoding or drawing: then
-  it runs every picture, as on AmigaOS 4 and MorphOS, which always have the
-  full visualisers.
 - The LHA archives no longer hold directory entries (Amiga LhA made an empty
   file called AmiWave from them).
 - The settings AmiWave reads from environment variables are listed in
@@ -206,13 +278,6 @@ don't exist there. Android and iPhone/iPad: see
   mpega decoder, and with some polygons when the window was made small.
 - **MemSpeed** (classic archive): times how fast the CPU and the DSP3210 read
   and write each kind of RAM.
-- **DSPTest** (classic archive, a Shell command): runs AmiWave's MP3
-  synthesis on the DSP3210 without AmiWave, the way AmiWave uses it, and
-  checks every sample against libmad's on the 68k. `DSPTest P=10` runs 10
-  passes of 100 frames, one line each (`calculating synth, pass 1 - 0
-  errors`); `FRAMES=n` sets the frames a pass, `HALF` tries the half quality
-  module, `RAM=CARD`, `BOARD` or `CHIP` where the DSP's buffers go. It must be in AmiWave's folder (it loads `AmiWaveMP3.dsp` from
-  there); Ctrl-C stops it.
 
 ![AmiWave main window (mock-up)](docs/preview.png)
 
@@ -258,7 +323,9 @@ don't exist there. Android and iPhone/iPad: see
 - **68k + DSP3210 decoding** on the AA3000+: Settings ▸ MP3 decoder ▸
   68k + DSP3210 splits each MP3 frame between the 68k and the DSP3210 (the DSP
   does the synthesis). It needs the DSP to itself, so the visualiser's FFT
-  moves to the 68k meanwhile; DSP Monitor shows "In use by another program".
+  moves to the 68k meanwhile. **Settings ▸ DSP3210 half quality (22 kHz)**
+  gives the DSP the IMDCT as well, at half the sample rate, to take more off
+  the 68k (`AmiWaveMP3h.dsp`).
   Where the DSP's buffers go is up to you: Chip RAM (compatible), the
   A3000's motherboard RAM or the accelerator's RAM, with
   [`AmiWave/DSPRAM`](#environment-variables). Not set, AmiWave follows
@@ -329,11 +396,11 @@ Small IdleWOS-style windows; start them from Workbench or a Shell, close
 the window to quit. DSP Monitor, ARM Monitor and FPGA Temp Monitor come with
 the classic archive; PPC Monitor with the classic, OS4 and MorphOS archives:
 
-- **DSPMonitor** (window "DSP Monitor"): how busy AmiWave keeps the AA3000+'s DSP3210 with the DSP
-  visualiser (AmiWave times one DSP frame now and then and counts the
-  frames). The DSP driver can't report load, so when another program has the
-  DSP the bar shows hatched: "Decoding MP3 (dsp3210mpeg)" or "In use by
-  another program".
+- **DSPMonitor** (window "DSP Monitor"): how busy the AA3000+'s DSP3210 is
+  with AmiWave's MP3 decoding or its visualiser, and which of them it is
+  doing; with dsp3210mpeg.device, its load by the device's own counter
+  (approximate). For other programs it can only say "In use by another
+  program".
 - **ARMMonitor** (window "ARM Monitor"): the load of the ZZ9000's app core, from the CPU time
   `aar.library` reports for every ARM app on the card (AmiWave's renderer
   included).
@@ -354,6 +421,22 @@ the classic archive; PPC Monitor with the classic, OS4 and MorphOS archives:
 
 All of them show the recent past as a graph that fits its scale to what it
 shows, and keep their place with Snapshot window (Amiga-S).
+
+## Tools
+
+Shell commands in the classic archive:
+
+- **DSPTest** (classic archive, a Shell command): runs AmiWave's MP3
+  synthesis on the DSP3210 without AmiWave, the way AmiWave uses it, and
+  checks every sample against libmad's on the 68k. `DSPTest P=10` runs 10
+  passes of 100 frames, one line each (`calculating synth, pass 1 - 0
+  errors`); `FRAMES=n` sets the frames a pass, `HALF` tries the half quality
+  module, `RAM=CHIP`, `BOARD` or `CARD` where the DSP's buffers go. It
+  must be in AmiWave's folder (it loads `AmiWaveMP3.dsp` from there); quit
+  AmiWave first. Ctrl-C stops it.
+- **MemSpeed**: times how fast the CPU and the DSP3210 read and write each kind
+  of RAM.
+- **MHITest**: checks whether an MHI driver will start; see [Speed](#speed).
 
 ## MHI hardware decoders
 
@@ -457,14 +540,16 @@ Hold the right mouse button over the AmiWave window:
 - **Playback**: Play/Pause, Stop, Next, Previous, Favourite, Volume up/down
 - **Settings**: MP3 decoder (Auto / 68k / PowerPC / MHI hardware decoder /
   ZZ9000 card / 68k + DSP3210 / mpega.library),
-  MHI driver..., Equaliser, DSP3210 visualiser,
+  MHI driver..., DSP3210 half quality (22 kHz), Equaliser, DSP3210 visualiser,
   Visualiser (Off, 3 LED wall modes and 18 visualiser styles), Colours (Sunset / Ocean / Fire / Amiga),
-  Window (AmiWave style / Standard window), Winamp skin (None / the skins in
+  Window (AmiWave style / Standard window / Snapshot windows), Winamp skin (None / the skins in
   `skins` / Normal, 1.5x or Double size), Graphics (Smooth true colour /
   Classic, fewer colours), Frame rate (25 / 12 per second), Draw on the PowerPC,
-  Write straight to the screen, Draw on the ZZ9000, Figures under the
+  Write straight to the screen, Draw on the ZZ9000, Paula sound to AHI
+  (DSP3210mpeg), Figures under the
   buttons (Off / every 1, 2, 3, 4, 5 or 10 seconds), Move long titles, Show
-  timings, Network receive window (32 / 64 / 128 KB)
+  timings, Show log window, Network receive window (32 / 64 / 128 KB),
+  Environment variables...
 
 The figures under the buttons (PPC decode, PPC draw, 68k decode, Stream buffer...)
 change once a second unless **Settings ▸ Figures under the buttons** says
@@ -578,6 +663,7 @@ or select MP3 icons and double-click AmiWave.
 
 - `AmiWave.m3u` – your playlist
 - `AmiWave-Favorites.m3u` – favourites
+- `AmiWave-Searches.txt` – the radio window's last 10 searches
 - `AmiWave.prefs` – theme, mode, volume, window position and size
 
 ## Environment variables
@@ -597,7 +683,9 @@ removes one again; delete the ENVARC: copy too.
 | `AmiWave/Debug` | all | Any value: AmiWave prints each step of its start in the Shell it was run from (`AmiWave: prefs read`, `window open`, ...). On AmigaOS 4 two more lines show the start-up before AmiWave's own code. For when AmiWave won't start. |
 | `AmiWave/MHIBuf` | 68k | The size of the buffers AmiWave gives an MHI driver, in KB (4 to 64). Normally 16 KB, and 32 KB for `mhiz3660`. Try another size if a driver clicks or runs dry (`MHI ran dry n` under the buttons). |
 | `AmiWave/DSPRAM` | classic | Where the 68k + DSP3210 decoder keeps the DSP's buffers. `chip`: Chip RAM, slower but compatible with every accelerator. `board`: the A3000's own motherboard RAM (locks up some machines, e.g. with a CyberStorm MKII). `card`: the accelerator's RAM (can upset the onboard SCSI, and the DSP gets words wrong there now and then on a Z3660). Not set: follows `DSPCOMPAT`. Read at the start of each track. |
+| `AmiWave/DSPIMDCT` | classic | `on` or `off`: whether the DSP does the IMDCT as well in 68k + DSP3210 decoding. Not set: on at half quality, off at full quality, where most DSPs are too slow for it. |
 | `DSPCOMPAT` | classic | Not AmiWave's own: dsp3210.library's compatibility mode, on when the variable exists, whatever its value. While `AmiWave/DSPRAM` is not set, AmiWave uses Chip RAM with it and the motherboard's RAM without it. |
+| `DSP3210MPEG` | classic | Not AmiWave's own: options for dsp3210mpeg.device, such as `QUAL` (half the sample rate) or `HQUAL` (the full rate). |
 | `MHIMDEV` | classic | Not AmiWave's own: mhimdev.library (dsp3210mpeg's MHI driver) reads it to know which device and unit to use, for example `dsp3210mpeg.device 0`. See [MHI hardware decoders](#mhi-hardware-decoders). |
 
 ## Building
@@ -623,7 +711,8 @@ desktop libmad before packaging.
 ## The DSP3210 modules
 
 `AmiWave.dsp` (the visualiser's FFT) is generated by `tools/gendspvis.py`,
-`AmiWaveMP3.dsp` (MP3 synthesis) by `tools/gendspmp3.py` and `MemSpeed.dsp`
+`AmiWaveMP3.dsp` and `AmiWaveMP3h.dsp` (MP3 decoding, full and half quality) by
+`tools/gendspmp3.py`, and `MemSpeed.dsp`
 from `dsp/probe.s`; they are assembled with the AT&T d32 tools from
 [realA10001986/Amiga](https://github.com/realA10001986/Amiga), run on Linux
 with vamos (`dsp/build.sh`). Every build also runs them in AT&T's d32sim

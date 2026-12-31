@@ -5,9 +5,9 @@
 #ifndef AW_AWVERSION_H
 #define AW_AWVERSION_H
 
-#define AW_VERSION   "1.3"
+#define AW_VERSION   "1.4"
 #ifndef AW_DATE
-#define AW_DATE      "27.12.2026"
+#define AW_DATE      "31.12.2026"
 #endif
 #ifndef AW_BUILD
 #define AW_BUILD     ""

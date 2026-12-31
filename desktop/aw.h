@@ -14,7 +14,7 @@
 #include "SDL.h"
 #include "mp3info.h"
 
-#define AW_VERSION "1.3"
+#define AW_VERSION "1.4"
 #define AW_STR 256
 
 /* ---- text (dtext.c) ---------------------------------------------------- */

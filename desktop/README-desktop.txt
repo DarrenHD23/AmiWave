@@ -1,4 +1,4 @@
-AmiWave 1.3 for Windows and macOS
+AmiWave 1.4 for Windows and macOS
 =================================
 
 Internet radio and MP3 player, the same AmiWave as on the Amiga: the LED
