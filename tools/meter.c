@@ -10,8 +10,9 @@
  *   PPCMonitor: the PowerPC: AmiWave's decoding and drawing there (WarpOS on
  *             a CyberStorm or Blizzard PPC; on AmigaOS 4 and MorphOS, AmiWave
  *             itself runs on it). AmiWave publishes the shares.
- *   FPGATempMonitor: the core temperature of the Z3660's FPGA, as its ZTop
- *             shows it: the card measures it and has it in a register.
+ *   FPGATempMonitor: the core temperature of the Z3660's FPGA, and the
+ *             68060's, as its ZTop shows them: the card measures them and
+ *             has them in registers.
  *
  * Built from this file with -DMETER_DSP, -DMETER_ARM, -DMETER_PPC or
  * -DMETER_TEMP.
@@ -319,6 +320,8 @@ static int measure(char *text)
 #define Z3660_FIXED 0x10000000UL        /* where it is with its autoconfig off */
 #define Z_FW_VERSION  0x1A0             /* major in the bits from 8 up: 1 */
 #define Z_TEMPERATURE 0x1D4             /* tenths of a degree C */
+#define Z_060_TEMP    0x22C             /* hundredths: the 68060's own thermal resistor, as calibrated in
+                                           the card's settings; 0 or 200 C: no sensible reading */
 static volatile UBYTE *zregs;
 
 static struct ConfigDev *find_config_dev(struct Library *base, struct ConfigDev *old, LONG manu, LONG prod)
@@ -366,10 +369,11 @@ static void z3660_find(void)
     if (zregs && zreg(Z_FW_VERSION) >> 8 != 1) zregs = NULL;    /* as ZTop checks it */
 }
 
-/* tenths of a degree C, or -1 */
+/* tenths of a degree C, or -1; the 68060's in the text */
 static int measure(char *text)
 {
-    ULONG t;
+    ULONG t, c;
+    char cpu[12];
     label[0] = 0;
     source = 0;
     if (!zregs) { strcpy(text, "No Z3660 found"); return -1; }
@@ -378,7 +382,10 @@ static int measure(char *text)
     if (t == 0 || t > 1500) { strcpy(text, "No reading from the card"); return -1; }
     if (!t_high || (int)t > t_high) t_high = (int)t;
     if (!t_low || (int)t < t_low) t_low = (int)t;
-    sprintf(text, "FPGA core: low %d.%d, high %d.%d", t_low / 10, t_low % 10, t_high / 10, t_high % 10);
+    c = (zreg(Z_060_TEMP) + 5) / 10;
+    if (c == 0 || c >= 2000) strcpy(cpu, "--");
+    else sprintf(cpu, "%d.%d\260C", (int)(c / 10), (int)(c % 10));
+    sprintf(text, "68060 %s, FPGA %d.%d to %d.%d", cpu, t_low / 10, t_low % 10, t_high / 10, t_high % 10);
     return (int)t;
 }
 
