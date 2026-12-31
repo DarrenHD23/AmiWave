@@ -70,12 +70,6 @@ static aar_client_ext_zz9000 *ext;
 #define SNAPVAR "AmiWave/DSPMonitor.win"
 #endif
 
-#ifdef METER_TEMP
-#define INNER_W 352             /* room for its longer lines, 8 pixels a letter */
-#else
-#define INNER_W 300
-#endif
-
 static const char version[] __attribute__((used)) = AW_VERSTAG(VERNAME) " part of AmiWave";
 
 #define HIST 640                /* seconds kept: as wide as the window can show */
@@ -85,7 +79,7 @@ static const char version[] __attribute__((used)) = AW_VERSTAG(VERNAME) " part o
 #define T_SPAN 800              /* up to 100.0 C */
 static UWORD hist[HIST];
 static int t_high, t_low;       /* since the start; 0 none yet */
-static char text_short[64];     /* the bottom line for a narrow window; "" the same */
+static int t_secs;              /* the top line changes every 5: now, then min and max */
 #else
 static UBYTE hist[HIST];
 #endif
@@ -333,7 +327,7 @@ static int measure(char *text)
     char cpu[32];
     label[0] = 0;
     source = 0;
-    text_short[0] = 0;
+    t_secs++;
     if (!zregs) { strcpy(text, "No Z3660 found"); return -1; }
     t = zreg(Z_TEMPERATURE);
     if (t == 0 || t > 1500) { strcpy(text, "No reading from the card"); return -1; }
@@ -342,9 +336,16 @@ static int measure(char *text)
     c = (zreg(Z_060_TEMP) + 5) / 10;
     if (c == 0 || c >= 2000) strcpy(cpu, "--");
     else sprintf(cpu, "%d.%d\260C", (int)(c / 10), (int)(c % 10));
-    sprintf(text, "68060: %s, FPGA Min: %d.%d, Max: %d.%d", cpu, t_low / 10, t_low % 10, t_high / 10, t_high % 10);
-    sprintf(text_short, "68060 %s, Min %d.%d, Max %d.%d", cpu, t_low / 10, t_low % 10, t_high / 10, t_high % 10);
+    sprintf(text, "68060 Temp: %s", cpu);
     return (int)t;
+}
+
+/* the temperature now, or for 5 seconds in 10 the lowest and highest */
+static void top_line(char *d, int t)
+{
+    if (t < 0) strcpy(d, "Z3660 FPGA Current Temp: --");
+    else if ((t_secs - 1) / 5 % 2 == 0) sprintf(d, "Z3660 FPGA Current Temp: %d.%d\260C", t / 10, t % 10);
+    else sprintf(d, "Z3660 FPGA Min: %d.%d\260C, Max: %d.%d\260C", t_low / 10, t_low % 10, t_high / 10, t_high % 10);
 }
 
 static int t_column(int t)
@@ -601,12 +602,10 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
     /* the top line: who, at the left; the figure in the middle. Words are
        drawn with their background (JAM2) and only the gaps filled */
 #ifdef METER_TEMP
-    if (pct < 0) strcpy(num, "Z3660 FPGA Current Temp: --");
-    else sprintf(num, "Z3660 FPGA Current Temp: %d.%d\260C", pct / 10, pct % 10);
+    top_line(num, pct);
     if (TextLength(rp, (STRPTR)num, strlen(num)) > x1 - x0) {       /* a narrow window */
         if (pct < 0) strcpy(num, "--"); else sprintf(num, "%d.%d\260C", pct / 10, pct % 10);
     }
-    if (text_short[0] && TextLength(rp, (STRPTR)text, strlen(text)) > x1 - x0) text = text_short;
 #else
     if (pct < 0) strcpy(num, "busy"); else sprintf(num, "%d%%", pct);    /* busy: another program, no figure to be had */
 #endif
@@ -614,6 +613,10 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
     {
         int nx = x0 + (x1 - x0 - TextLength(rp, (STRPTR)num, strlen(num))) / 2, lx = x0;
         int ne = nx + TextLength(rp, (STRPTR)num, strlen(num));
+#ifdef METER_TEMP
+        ne -= nx - x0;                  /* from the left, so "Z3660" stays where it is when the rest changes */
+        nx = x0;
+#endif
         SetDrMd(rp, JAM2);
         SetAPen(rp, pens[TEXTPEN]);
         SetBPen(rp, pens[BACKGROUNDPEN]);
@@ -763,7 +766,7 @@ int main(void)
         WA_PubScreen, (ULONG)scr,
         sx >= 0 ? WA_Left : TAG_IGNORE, sx,
         sx >= 0 ? WA_Top : TAG_IGNORE, sy,
-        sx >= 0 ? WA_Width : WA_InnerWidth, sx >= 0 ? sw : INNER_W,
+        sx >= 0 ? WA_Width : WA_InnerWidth, sx >= 0 ? sw : 300,
         sx >= 0 ? WA_Height : WA_InnerHeight, sx >= 0 ? sh : scr->RastPort.TxHeight * 2 + 64,
         WA_MinWidth, 160,
         WA_MinHeight, scr->RastPort.TxHeight * 3 + 40,

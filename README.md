@@ -344,8 +344,9 @@ the classic archive; PPC Monitor with the classic, OS4 and MorphOS archives:
   where AmiWave runs on the PowerPC itself, it is AmiWave's own decoding and
   drawing.
 - **FPGATempMonitor** (window "FPGA Temp Monitor"): the core temperature of
-  the Z3660's FPGA in degrees Celsius, the same figure as in ZTop, with the
-  lowest and highest since it was started, and the 68060's temperature
+  the Z3660's FPGA in degrees Celsius, the same figure as in ZTop, taking
+  turns every 5 seconds with the lowest and highest since it was started.
+  At the bottom, the 68060's temperature
   (ZTop's "060 THERM"; only as good as its calibration in the card's
   settings, `--` when there is no reading). The graph is the FPGA's, from
   20 °C up to 40, 60, 80 or 100 °C, whichever holds it. It doesn't need
