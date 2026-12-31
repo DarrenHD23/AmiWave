@@ -129,15 +129,22 @@ static BYTE dev_cmd(UWORD cmd, APTR data)
     return req->io_Error;
 }
 
-/* Where the DSP's buffers go. DSPTest showed it on an AA3000+ with a
-   Z3660: the DSP gets a word wrong now and then in the CPU card's RAM, and
-   never in the A3000's own RAM or Chip RAM. So by default the A3000's RAM
-   (else Chip RAM); ENV:AmiWave/DSPRAM = "card" or "chip" to choose.
+/* Where the DSP's buffers go: ENV:AmiWave/DSPRAM = "chip" (Chip RAM, the
+   compatible choice), "board" (the A3000's own 32-bit RAM on the
+   motherboard) or "card" (the accelerator's RAM). Not set, or anything
+   else: as DSPCOMPAT says. With it set (Thomas Winischhofer's installer
+   does that) Chip RAM, as dsp3210.library does for its own: his STATUS.doc
+   has the DSP locking up a CyberStorm MKII in the motherboard's RAM, and
+   corrupting SCSI transfers from the accelerator's. Without it, the A3000's
+   RAM. DSPTest on an AA3000+ with a Z3660: a word wrong now and then in the
+   card's RAM, never in the A3000's or Chip RAM. Board and card fall back to
+   Chip RAM when there is none the DSP can reach.
    The 68k never copies to or from these buffers with CopyMemQuick: on a
-   68060 that is MOVE16, which the A3000's RAM and Chip RAM can't do (that
-   was the crash when this default was first tried; player.c dsp_copy).
+   68060 that is MOVE16, which the A3000's RAM and Chip RAM can't do
+   (player.c dsp_copy).
    Each block starts with { 0, size } so dspmp3_free() can give it back. */
-static int use_board = -1;              /* 1 board (default), 0 card, 2 chip */
+static int use_board = -1;              /* 2 chip, 1 board, 0 card */
+static const char *ram_why = "";        /* what chose it, for T:AmiWave.log */
 int dspmp3_ram = -1;                    /* see dspmp3.h */
 
 static struct MemHeader *board_mem(void)
@@ -152,14 +159,23 @@ static struct MemHeader *board_mem(void)
 
 static void choose_ram(void)
 {
-    if (dspmp3_ram >= 0) { use_board = dspmp3_ram == 1 ? 1 : dspmp3_ram == 2 ? 2 : 0; return; }
+    if (dspmp3_ram >= 0) { use_board = dspmp3_ram == 1 ? 1 : dspmp3_ram == 2 ? 2 : 0; ram_why = "as asked"; return; }
     if (use_board < 0) {
         char v[16];
-        use_board = 1;                                                  /* the A3000's */
-        if (GetVar((STRPTR)"AmiWave/DSPRAM", (STRPTR)v, sizeof(v), 0) > 0) {
-            char c = v[0] | 0x20;
-            if (c == 'c' && (v[1] | 0x20) == 'h') use_board = 2;        /* chip */
-            else if (c == 'c') use_board = 0;                           /* card */
+        if (GetVar((STRPTR)"AmiWave/DSPRAM", (STRPTR)v, sizeof(v), 0) > 1) {
+            char c = v[0] | 0x20, c2 = v[1] | 0x20;
+            if (c == 'c' && c2 == 'h') use_board = 2;                   /* chip */
+            else if (c == 'c' && c2 == 'a') use_board = 0;              /* card */
+            else if (c == 'b') use_board = 1;                           /* board */
+        }
+        if (use_board >= 0) ram_why = "DSPRAM";
+        else if (GetVar((STRPTR)"DSPCOMPAT", (STRPTR)v, sizeof(v), 0) >= 0) {
+            /* set at all, whatever to: the same test as dsp3210.library's */
+            use_board = 2;
+            ram_why = "DSPCOMPAT";
+        } else {
+            use_board = 1;
+            ram_why = "no DSPCOMPAT";
         }
     }
 }
@@ -169,6 +185,7 @@ BOOL dspmp3_reachable(const void *p, ULONG size)
     ULONG a = (ULONG)p, b = a + size;
     choose_ram();
     if (b <= 0x00200000UL) return TRUE;                         /* Chip RAM */
+    if (use_board == 2) return FALSE;                           /* Chip RAM only, then */
     if (use_board == 0) return a >= 0x07000000UL && b <= 0x10000000UL;     /* asked for the card's */
     return a >= 0x07000000UL && b <= 0x08000000UL;              /* the A3000's own 32-bit RAM */
 }
@@ -284,6 +301,8 @@ void dspmp3_close(void)
     hist = NULL; port = NULL; req = NULL; dev_open = running = FALSE;
     DSP3210Base = NULL; module = NULL; jb = NULL; status = NULL;
     abandon = 0;
+    use_board = -1;                     /* the player's first dspmp3_alloc() for the next track comes
+                                           before dspmp3_open(): it reads the setting anew */
 }
 
 int dspmp3_slot_frames(void) { return half ? 16 : 32; }
@@ -292,8 +311,9 @@ int dspmp3_slot_frames(void) { return half ? 16 : 32; }
 void dspmp3_describe(char *out, int n)
 {
     if (n < 200) { if (n) out[0] = 0; return; }
-    sprintf(out, "68k+DSP%s: RAM %s, IMDCT %s; sound %08lx, history %08lx, xr %08lx, overlap %08lx",
-             half ? " half" : "", use_board == 1 ? "A3000" : use_board == 2 ? "chip" : "card",
+    sprintf(out, "68k+DSP%s: RAM %s (%s), IMDCT %s; sound %08lx, history %08lx, xr %08lx, overlap %08lx",
+             half ? " half" : "", /* where they are, not what was asked for: Chip RAM is the way out */
+             (ULONG)hist < 0x00200000UL ? "chip" : (ULONG)hist < 0x08000000UL ? "A3000" : "card", ram_why,
              (ovl && !xr_slow) ? "on the DSP" : "on the 68k",
              (unsigned long)pcm[0], (unsigned long)hist, (unsigned long)xrb[0], (unsigned long)ovl);
 }

@@ -6,7 +6,7 @@
  * RAM chooses where the DSP's buffers go (its filter history, the frames
  * it reads and the PCM it writes): the CPU card's RAM, the A3000's own
  * 32-bit RAM on the motherboard, or Chip RAM. Default: as AmiWave
- * (ENV:AmiWave/DSPRAM, else the card's).
+ * (ENV:AmiWave/DSPRAM; not set: Chip RAM with DSPCOMPAT, else BOARD).
  *
  * Opens the DSP through dsp3210.library the way AmiWave does (src/dspmp3.c,
  * PROGDIR:AmiWaveMP3.dsp, or AmiWaveMP3h.dsp with HALF), feeds it MP3
@@ -38,7 +38,7 @@
 #include "mad.h"
 #include "dspmp3.h"
 
-static const char ver[] = "$VER: DSPTest 1.3 (" AW_DATE ")";
+static const char ver[] = "$VER: DSPTest 1.4 (" AW_DATE ")";
 /* libnix: a stack of its own this big, whatever the Shell's is */
 unsigned long __stack = 65536;
 

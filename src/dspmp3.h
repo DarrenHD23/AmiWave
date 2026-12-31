@@ -21,14 +21,14 @@ int  dspmp3_slot_frames(void);      /* 32, or 16 at half the rate */
 void dspmp3_close(void);
 void dspmp3_describe(char *out, int n);
 
-/* where dspmp3_alloc() puts things: -1 as ENV:AmiWave/DSPRAM says (board,
-   the default; chip; card), 0 the CPU card's RAM, 1 the A3000's own 32-bit
-   RAM, 2 Chip RAM (DSPTest). dspmp3_reachable() follows it too: the DSP
+/* where dspmp3_alloc() puts things: -1 as ENV:AmiWave/DSPRAM says (chip,
+   board or card; not set: Chip RAM with DSPCOMPAT, else board), 0 the CPU
+   card's RAM, 1 the A3000's own 32-bit RAM, 2 Chip RAM (DSPTest). dspmp3_reachable() follows it too: the DSP
    writes PCM straight into AHI's buffers only where it may */
 extern int dspmp3_ram;
 
-/* memory the DSP can read and write (the A3000's own RAM, else Chip RAM;
-   the CPU card's when asked, see dspmp3_ram); cleared. Never copied with
+/* memory the DSP can read and write (Chip RAM, the A3000's own RAM or the
+   CPU card's, see dspmp3_ram); cleared. Never copied with
    CopyMemQuick (MOVE16 on a 68060, which these RAMs can't do) */
 APTR dspmp3_alloc(ULONG size);
 void dspmp3_free(APTR mem);

@@ -76,8 +76,10 @@ AmiWave/Debug   any value: AmiWave prints each step of its start in the
                 Shell (for when it won't start)
 AmiWave/MHIBuf  68k: MHI buffer size in KB, 4-64 (normally 16; 32 for
                 mhiz3660), if a driver clicks or runs dry
-AmiWave/DSPRAM  classic: "board" puts the 68k + DSP3210 decoder's buffers
-                in the A3000's own RAM
+AmiWave/DSPRAM  classic: where the 68k + DSP3210 decoder's buffers go:
+                chip (compatible), board (the A3000's motherboard RAM) or
+                card (the accelerator's RAM). Not set: Chip RAM when
+                DSPCOMPAT is set, else the motherboard's RAM
 MHIMDEV         read by mhimdev.library, e.g. "dsp3210mpeg.device 0"
 
 Licence
