@@ -249,10 +249,6 @@ don't exist there. Android and iPhone/iPad: see
   MP3 frame up to the subband samples and the DSP3210 does the polyphase
   synthesis, writing the sound straight into AHI's buffers. Needs
   `AmiWaveMP3.dsp` next to AmiWave.
-  Settings ▸ MP3 decoder ▸ DSP3210 half quality (22 kHz) plays at half the
-  sample rate from the lower 16 subbands (sound up to about 11 kHz), with the
-  alias reduction and IMDCT on the DSP as well, so the 68k does little more
-  than read the bitstream. Needs `AmiWaveMP3h.dsp`.
 - **mpega.library decoder** (68k builds), for local files: Stéphane
   Tavenard's assembly MPEG decoder, if it is installed in `LIBS:`. Radio
   streams still use libmad; if the library is missing or refuses a file,
@@ -426,7 +422,7 @@ shows, and keep their place with Snapshot window (Amiga-S).
 
 Shell commands in the classic archive:
 
-- **DSPTest** (classic archive, a Shell command): runs AmiWave's MP3
+- **DSPTest**: runs AmiWave's MP3
   synthesis on the DSP3210 without AmiWave, the way AmiWave uses it, and
   checks every sample against libmad's on the 68k. `DSPTest P=10` runs 10
   passes of 100 frames, one line each (`calculating synth, pass 1 - 0

@@ -56,6 +56,8 @@ jobs:
           pip install -q amitools machine68k numpy greenlet
           git clone -q --depth 1 https://github.com/realA10001986/Amiga d32
           mkdir d32/tools && cd d32/tools && lhasa xq ../Amiga_DSP3210_Tools.lha
+      - name: The archives' plain-text manual matches README.md
+        run: python3 tools/mkreadme.py --check
       - name: Build and simulate AmiWave.dsp
         run: dsp/build.sh d32/tools
       - uses: actions/upload-artifact@v4
