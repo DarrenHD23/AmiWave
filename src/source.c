@@ -620,7 +620,9 @@ static LONG tcp_connect(struct Source *s, struct Url *url, ULONG sigmask)
     struct sockaddr_in sa;
     LONG sock, one = 1, r;
 
+    aw_player_where = "looking up the server's address";
     he = gethostbyname((STRPTR)url->host);
+    aw_player_where = NULL;
     if (!he || !he->h_addr_list || !he->h_addr_list[0]) {
         aw_strlcpy(s->error, "Can't find server ", sizeof(s->error));
         strncat(s->error, url->host, sizeof(s->error) - strlen(s->error) - 1);

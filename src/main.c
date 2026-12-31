@@ -4574,17 +4574,23 @@ int main(int argc, char **argv)
                 timing_roll();
                 if (dsp_share_due && !--dsp_share_due) dsp_share();
                 if (tick_count % 2 == 0) dsp_busy_pct = dspmp3_busy();    /* 25 times a second */
+                if (app.ps.player_task) player_watch_card(&app.ps);
                 if (tick_count % 50 == 0) {     /* the player stuck in something: say where */
                     static ULONG last_beat, still;
+                    static int last_state;
                     ULONG b = aw_player_beat;
-                    if (disp_state != PS_PLAYING || b != last_beat) still = 0;
-                    else if (++still >= 4) {
+                    BOOL opening = disp_state == PS_CONNECTING || disp_state == PS_BUFFERING;
+                    if ((disp_state != PS_PLAYING && !opening) || disp_state != last_state || b != last_beat) still = 0;
+                    else if (++still >= (opening ? 10 : 4)) {
                         const char *w = (const char *)aw_player_where;
-                        aw_strlcpy(dsp_note, "The player isn't moving: ", sizeof(dsp_note));
-                        strncat(dsp_note, w ? w : "decoding", sizeof(dsp_note) - strlen(dsp_note) - 1);
+                        char l[160];
+                        sprintf(l, "The player isn't moving: %.100s", w ? w : opening ? "connecting" : "decoding");
+                        aw_strlcpy(dsp_note, l, sizeof(dsp_note));
                         decoder_note = 60;
+                        if (still == (opening ? 10 : 4)) aw_log_line(l);        /* once each time */
                     }
                     last_beat = b;
+                    last_state = disp_state;
                 }
                 {   /* a long gap between ticks: the GUI (or the whole Amiga) was stuck */
                     static ULONG last, since;

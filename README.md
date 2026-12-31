@@ -56,6 +56,10 @@ don't exist there. Android and iPhone/iPad: see
   this while it plays and frees the interrupt within about a tenth of a
   second, so there is a short blip at most. `AHI restarts n` under the
   buttons counts it, and `T:AmiWave.log` has a line for each.
+  AmiWave's window watches for it too, so it is also caught while the player
+  waits for a radio station or looks up its address.
+- **The log says what a radio stream did**: connecting, playing, errors,
+  reconnecting, and how the sound and the network stood when you stopped it.
 - **AmiWave never waits for ever on AHI**, on any system: if the sound driver
   stops giving buffers back, AmiWave takes them back and opens AHI afresh. On
   a Z3660, whose driver can hang when it is closed then, the track stops

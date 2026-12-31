@@ -134,5 +134,7 @@ void aw_logwin_put(const char *line);
    GUI shows the place when the count stands still while playing. */
 extern volatile const char *aw_player_where;
 extern volatile ULONG aw_player_beat;
+void aw_log_line(const char *what);             /* to T:AmiWave.log and the log window */
+void player_watch_card(struct PlayerShared *ps);  /* a Z3660's stuck interrupt */
 
 #endif

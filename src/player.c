@@ -106,6 +106,7 @@ struct Player {
     ULONG                rate;
     ULONG                played;     /* frames played in this track */
     ULONG                played_rate;
+    ULONG                back_t;     /* E-clock: when AHI last gave a buffer back */
     BOOL                 ahi_open;
     BOOL                 ahi_susp;      /* device closed for a pause, buffers kept */
     BOOL                 ahi_dead;      /* AHI stopped giving buffers back */
@@ -183,6 +184,7 @@ static void set_state(struct Player *pl, int state, const char *msg)
     else ps->message[0] = 0;
     ReleaseSemaphore(&ps->lock);
     notify(pl);
+    if (state == PS_ERROR && ps->is_stream && msg) aw_log_line(msg);
 }
 
 /* Take a pending command, if any. Returns PC_NONE when there is none. */
@@ -208,15 +210,15 @@ volatile const char *aw_player_where;
 volatile ULONG aw_player_beat;
 
 /* T:AmiWave.log: what went wrong with the sound output, and when */
-static void aw_log(const char *what, struct Player *pl)
+void aw_log_line(const char *what)
 {
     BPTR f = Open((STRPTR)"T:AmiWave.log", MODE_READWRITE);
     struct DateStamp ds;
     char line[300];
     DateStamp(&ds);
-    sprintf(line, "%02ld:%02ld:%02ld.%02ld  %lu s into the track: %s\n",
+    sprintf(line, "%02ld:%02ld:%02ld.%02ld  %lu s into the track: %.220s\n",
             (long)(ds.ds_Minute / 60), (long)(ds.ds_Minute % 60), (long)(ds.ds_Tick / 50), (long)(ds.ds_Tick % 50 * 2),
-            (unsigned long)(pl ? pl->ps->elapsed : 0), what);
+            (unsigned long)(g_ps ? g_ps->elapsed : 0), what);
     aw_logwin_put(line);
     if (!f) return;
 #ifdef __amigaos4__
@@ -227,6 +229,8 @@ static void aw_log(const char *what, struct Player *pl)
     Write(f, line, (LONG)strlen(line));
     Close(f);
 }
+
+static void aw_log(const char *what, struct Player *pl) { (void)pl; aw_log_line(what); }
 
 /* ---- a crash in the player (68k) ------------------------------------
    The player process's trap handler: instead of the Software Failure
@@ -497,29 +501,53 @@ static void z3660_take_back(volatile UBYTE *regs, ULONG stuck, struct Player *pl
     sprintf(line, "Z3660: interrupts stuck: %s%s%s%s", stuck & 2 ? "sound " : "", stuck & 1 ? "network " : "",
             stuck & 4 ? "USB " : "", stuck ? "- taking them back" : "none");
     if (stuck) *(volatile ULONG *)(regs + Z_CONFIG) = 8 | stuck << 4;
+    {   /* should it happen all the time: a line every 2 seconds is enough */
+        static ULONG last;
+        ULONG now = pl_eclock();
+        if (last && now - last < 2 * pl_eclock_hz) return;
+        last = now | 1;
+    }
     aw_log(line, pl);
 }
 
-/* called for every frame and every tick of waiting: sees to it before the
-   sound has stopped for long. The driver takes the sound's interrupt back
-   at once, before any program gets to run: one still there after 80 ms,
-   each time we looked, is stuck */
-static void z3660_check(struct Player *pl)
+/* The drivers take the sound's and the network's interrupts back at once,
+   before any program gets to run: one still there after 80 ms, each time we
+   looked, is stuck. */
+struct Z3660Watch { ULONG since; UBYTE seen, bits; };
+
+static int z3660_look(struct Z3660Watch *w, ULONG mask)
 {
-    static ULONG since;
-    static UBYTE seen;
     volatile UBYTE *regs = z3660_regs();
     ULONG st, now;
-    if (!regs) return;
+    if (!regs) return 0;
     st = *(volatile ULONG *)(regs + Z_INT_STATUS) & 7;
-    if (!(st & 2)) { seen = 0; return; }
+    if (!w->seen) w->bits = mask;
+    w->bits &= st;
+    if (!w->bits) { w->seen = 0; return 0; }
     now = pl_eclock();
-    if (!seen) { seen = 1; since = now; return; }
-    if (seen < 4) seen++;
-    if (seen < 4 || now - since < pl_eclock_hz / 1000 * 80) return;
-    seen = 0;
-    z3660_take_back(regs, st, pl);      /* the line is down: whatever waits now is stuck too */
-    pl->ps->ahi_restarts++;
+    if (!w->seen) { w->seen = 1; w->since = now; return 0; }
+    if (w->seen < 4) w->seen++;
+    if (w->seen < 4 || now - w->since < pl_eclock_hz / 1000 * 80) return 0;
+    w->seen = 0;
+    z3660_take_back(regs, st, NULL);    /* the line is down: whatever waits now is stuck too */
+    return 1;
+}
+
+/* the player: for every frame and every tick of waiting, so before the sound
+   has stopped for long */
+static void z3660_check(struct Player *pl)
+{
+    static struct Z3660Watch w;
+    if (z3660_look(&w, 2)) pl->ps->ahi_restarts++;
+}
+
+/* the window, 25 times a second: also while the player waits for the network
+   or a server's address, which then never comes, as the network's interrupts
+   stop with the sound's */
+void player_watch_card(struct PlayerShared *ps)
+{
+    static struct Z3660Watch w;
+    if (z3660_look(&w, ps->decoder_pref == DEC_MHI ? 1 : 3)) ps->ahi_restarts++;
 }
 
 /* AHI has given nothing back for too long all the same.
@@ -545,6 +573,8 @@ static BOOL z3660_wake(struct Player *pl, int idx)
     aw_log("that didn't help", pl);
     return FALSE;
 }
+#else
+void player_watch_card(struct PlayerShared *ps) { (void)ps; }
 #endif
 
 /* AHI stopped answering: abort what is queued and close and open the
@@ -633,6 +663,7 @@ static void ahi_wait(struct Player *pl, int idx)
         }
         WaitIO((struct IORequest *)pl->req[idx]);
         pl->pending[idx] = 0;
+        pl->back_t = pl_eclock();
         pl->played += pl->frames_in[idx];
         if (pl->played_rate) {
             ULONG secs = pl->played / pl->played_rate;
@@ -741,7 +772,13 @@ static void ahi_stop(struct Player *pl)
             int n;
             AbortIO((struct IORequest *)pl->req[i]);
             for (n = 0; n < 50 && !CheckIO((struct IORequest *)pl->req[i]); n++) Delay(1);
-            if (!CheckIO((struct IORequest *)pl->req[i])) { ahi_lost(pl); return; }   /* AHI stuck */
+            if (!CheckIO((struct IORequest *)pl->req[i])) {     /* AHI stuck */
+                aw_log("stopping: AHI didn't give its buffers back within a second", pl);
+#ifdef Z_INT_STATUS
+                if (!z3660_wake(pl, i))
+#endif
+                { ahi_lost(pl); return; }
+            }
             WaitIO((struct IORequest *)pl->req[i]);
             pl->pending[i] = 0;
         }
@@ -2637,11 +2674,32 @@ static int reconnect_ok(struct Player *pl, int started)
 {
     if (!started) return 0;
     if (pl->played_rate && pl->played / pl->played_rate > 60) pl->retries = 0;
-    if (pl->retries >= 5) return 0;
+    if (pl->retries >= 5) { aw_log("reconnected 5 times: giving up", pl); return 0; }
     pl->retries++;
+    aw_log("the stream broke off: connecting again", pl);
     pl->reconnect = 1;
     set_state(pl, PS_CONNECTING, "Reconnecting...");
     return 1;
+}
+
+/* a stream stopped by hand, perhaps because something was wrong: how things
+   stood. Sound that went round and round while AHI gave its buffers back in
+   time is the card's own doing, and can only be told apart by this */
+static void stream_note(struct Player *pl)
+{
+    char l[200];
+    ULONG hz = pl_eclock_hz / 1000 ? pl_eclock_hz / 1000 : 1, ints = 0, on = 0;
+    int i;
+#ifdef Z_INT_STATUS
+    volatile UBYTE *regs = z3660_regs();
+    if (regs) ints = *(volatile ULONG *)(regs + Z_INT_STATUS) & 7;
+#endif
+    for (i = 0; i < NBUF_MAX; i++) if (pl->pending[i]) on++;
+    sprintf(l, "stopped by hand: AHI gave a buffer back %lu ms ago and has %lu, %ld KB of the stream waiting, "
+               "%lu sound gaps, card interrupts %lu",
+            (unsigned long)((pl_eclock() - pl->back_t) / hz), (unsigned long)on, (long)(src_buffered(&pl->src) / 1024),
+            (unsigned long)pl->ps->ahi_dry, (unsigned long)ints);
+    aw_log(l, pl);
 }
 
 static int play(struct Player *pl)
@@ -2681,6 +2739,11 @@ static int play(struct Player *pl)
     }
 
     set_state(pl, PS_CONNECTING, ps->is_stream ? "Connecting..." : NULL);
+    if (ps->is_stream) {
+        char l[200];
+        sprintf(l, "connecting to %.150s", pl->url);
+        aw_log(l, pl);
+    }
     g_pl = pl;
     src_progress = connect_note;
     src_other_codecs = ps->decoder_pref == DEC_ZZ9K;
@@ -2893,6 +2956,7 @@ static int play(struct Player *pl)
         if (SetSignal(0, 0) & CMD_SIGS) {
             c = take_cmd(pl);
             if (c == PC_PAUSE && pl->src.is_net) c = PC_STOP;  /* live: no pause */
+            if ((c == PC_STOP || c == PC_PLAY) && started && pl->src.is_net) stream_note(pl);
             c = handle_cmd_playing(pl, c);
             if (c == PC_SEEK) {
                 if (do_seek(pl)) {
@@ -2987,6 +3051,7 @@ static int play(struct Player *pl)
             if (!pl->src.bitrate) ps->bitrate = fp->header.bitrate / 1000;
             ReleaseSemaphore(&ps->lock);
             if (!started) set_state(pl, PS_PLAYING, NULL);
+            if (!started && ps->is_stream) { pl->back_t = pl_eclock(); aw_log("playing the stream", pl); }
             started = 1;
         }
 
