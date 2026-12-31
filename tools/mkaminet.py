@@ -35,6 +35,7 @@ BUILDS = {
             "- AmiWave.arm: drawing on the ZZ9000's ARM (firmware 3).",
             "- DSP Monitor, ARM Monitor and PPC Monitor: load meters for the",
             "  DSP, the ZZ9000's ARM and the PowerPC card.",
+            "- FPGA Temp Monitor: the core temperature of the Z3660's FPGA.",
             "- MHITest: checks an MHI hardware decoder driver.",
             "- MemSpeed: times CPU and DSP3210 access to each kind of RAM.",
         ]),

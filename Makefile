@@ -166,7 +166,7 @@ endif
 $(EXE): $(OBJ)
 	$(CC) $(LDFLAGS) -Wl,-Map,$(B)/AmiWave.map -o $@ $(OBJ) $(LIBS)
 
-# the load meters (DSP and ARM: classic builds; PPC: classic, OS4, MorphOS)
+# the meters (DSP, ARM and FPGA temperature: classic builds; PPC: classic, OS4, MorphOS)
 $(B)/DSPMonitor: tools/meter.c src/meter.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(LDFLAGS) -DMETER_DSP -o $@ tools/meter.c
@@ -177,6 +177,10 @@ $(B)/ARMMonitor: tools/meter.c src/meter.h
 $(B)/PPCMonitor: tools/meter.c src/meter.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(LDFLAGS) -DMETER_PPC -o $@ tools/meter.c $(LIBS)
+
+$(B)/FPGATempMonitor: tools/meter.c src/meter.h
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(LDFLAGS) -DMETER_TEMP -o $@ tools/meter.c
 
 # MHITest: does an MHI driver start a decoder? (classic builds)
 $(B)/MHITest: tools/mhitest.c src/mhi.c src/mhi.h
@@ -225,6 +229,7 @@ dist: $(EXE)
 	  $(MAKE) TARGET=$(TARGET) $(B)/DSPTest && cp $(B)/DSPTest $(DIST)/AmiWave/ || echo "note: DSPTest not built"; \
 	  $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/DSPMonitor && cp $(B)/DSPMonitor $(DIST)/AmiWave/ || echo "note: DSPMonitor not built"; \
 	  $(MAKE) TARGET=$(TARGET) $(B)/PPCMonitor && cp $(B)/PPCMonitor $(DIST)/AmiWave/ || echo "note: PPCMonitor not built"; \
+	  $(MAKE) TARGET=$(TARGET) $(B)/FPGATempMonitor && cp $(B)/FPGATempMonitor $(DIST)/AmiWave/ || echo "note: FPGATempMonitor not built"; \
 	  if [ -n "$(AAR_INC)" ]; then $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/ARMMonitor && cp $(B)/ARMMonitor $(DIST)/AmiWave/ || echo "note: ARMMonitor not built"; fi; \
 	  cp AmiWave.ppc $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.ppc not built (make ppc)"; \
 	  cp AmiWave.dsp $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.dsp not built (dsp/build.sh)"; \
@@ -243,6 +248,7 @@ dist: $(EXE)
 	[ ! -f $(DIST)/AmiWave/DSPMonitor ] || cp extras/DSPMonitor-glow.info $(DIST)/AmiWave/DSPMonitor.info
 	[ ! -f $(DIST)/AmiWave/ARMMonitor ] || cp extras/ARMMonitor-glow.info $(DIST)/AmiWave/ARMMonitor.info
 	[ ! -f $(DIST)/AmiWave/PPCMonitor ] || cp extras/PPCMonitor-glow.info $(DIST)/AmiWave/PPCMonitor.info
+	[ ! -f $(DIST)/AmiWave/FPGATempMonitor ] || cp extras/FPGATempMonitor-glow.info $(DIST)/AmiWave/FPGATempMonitor.info
 	cp $(DRAWER_ICON) $(DIST)/AmiWave.info 2>/dev/null || true
 	# files only, no directory entries: Unix lha writes those as -lhd-
 	# headers, which some Amiga LhA versions unpack as an empty file named

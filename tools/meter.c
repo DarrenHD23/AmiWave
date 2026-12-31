@@ -1,5 +1,6 @@
 /*
- * DSP Monitor / ARM Monitor - small load meters in the spirit of IdleWOS.
+ * DSP Monitor / ARM Monitor / PPC Monitor / FPGA Temp Monitor - small meters
+ * in the spirit of IdleWOS.
  *
  *   DSPMonitor: the AA3000+'s DSP3210. How busy AmiWave keeps it (AmiWave
  *             publishes the frames it hands the DSP and how long one takes);
@@ -9,8 +10,11 @@
  *   PPCMonitor: the PowerPC: AmiWave's decoding and drawing there (WarpOS on
  *             a CyberStorm or Blizzard PPC; on AmigaOS 4 and MorphOS, AmiWave
  *             itself runs on it). AmiWave publishes the shares.
+ *   FPGATempMonitor: the core temperature of the Z3660's FPGA, as its ZTop
+ *             shows it: the card measures it and has it in a register.
  *
- * Built from this file with -DMETER_DSP, -DMETER_ARM or -DMETER_PPC.
+ * Built from this file with -DMETER_DSP, -DMETER_ARM, -DMETER_PPC or
+ * -DMETER_TEMP.
  * Start from Workbench or a Shell; close the window to quit.
  */
 #include <exec/types.h>
@@ -54,6 +58,11 @@ static aar_client_ext_zz9000 *ext;
 #define TITLE "PPC Monitor"
 #define VERNAME "PPCMonitor"
 #define SNAPVAR "AmiWave/PPCMonitor.win"
+#elif defined(METER_TEMP)
+#include <libraries/configvars.h>
+#define TITLE "FPGA Temp Monitor"
+#define VERNAME "FPGATempMonitor"
+#define SNAPVAR "AmiWave/FPGATempMonitor.win"
 #else
 #define TITLE "DSP Monitor"
 #define VERNAME "DSPMonitor"
@@ -63,7 +72,17 @@ static aar_client_ext_zz9000 *ext;
 static const char version[] __attribute__((used)) = AW_VERSTAG(VERNAME) " part of AmiWave";
 
 #define HIST 640                /* seconds kept: as wide as the window can show */
+#ifdef METER_TEMP
+/* a temperature: in tenths of a degree above T_BASE, the graph's bottom */
+#define T_BASE 200              /* 20.0 C */
+#define T_SPAN 800              /* up to 100.0 C */
+#define T_GREEN 400             /* green up to here, red from T_RED on, whatever the scale */
+#define T_RED   850
+static UWORD hist[HIST];
+static int t_high, t_low;       /* since the start; 0 none yet */
+#else
 static UBYTE hist[HIST];
+#endif
 static char label[32];           /* who is using it, top left beside the figure */
 static int source;               /* what the figures are of: the graph starts again when it changes */
 static int scale = 100;          /* the graph's top, in %: fitted to what it shows */
@@ -294,7 +313,99 @@ static int measure(char *text)
 }
 #endif
 
+#ifdef METER_TEMP
+#define Z3660_MANU 0x144B
+#define Z3660_PROD 1
+#define Z3660_FIXED 0x10000000UL        /* where it is with its autoconfig off */
+#define Z_FW_VERSION  0x1A0             /* major in the bits from 8 up: 1 */
+#define Z_TEMPERATURE 0x1D4             /* tenths of a degree C */
+static volatile UBYTE *zregs;
+
+static struct ConfigDev *find_config_dev(struct Library *base, struct ConfigDev *old, LONG manu, LONG prod)
+{
+    register struct ConfigDev *d0 __asm("d0") = (struct ConfigDev *)manu;
+    register LONG d1 __asm("d1") = prod;
+    register struct ConfigDev *a0 __asm("a0") = old;
+    register struct Library *a6 __asm("a6") = base;
+    __asm volatile ("jsr a6@(-72:W)" : "+r"(d0), "+r"(d1), "+r"(a0) : "r"(a6) : "a1", "cc", "memory");
+    return d0;
+}
+
+static ULONG zreg(ULONG off) { return *(volatile ULONG *)(zregs + off); }
+
+/* is some Z3660 driver loaded? */
+static int z3660_software(struct List *l)
+{
+    struct Node *n;
+    for (n = l->lh_Head; n->ln_Succ; n = n->ln_Succ)
+        if (n->ln_Name && (n->ln_Name[0] | 0x20) == 'z' && !strncmp(n->ln_Name + 1, "3660", 4)) return 1;
+    return 0;
+}
+
+/* the card, from the list of expansion boards. With its autoconfig switched
+   off it isn't there; it is at a fixed address then, but that is only
+   looked at when a Z3660 driver is loaded: on another Amiga there may be
+   nothing at all at that address, or something else */
+static void z3660_find(void)
+{
+    struct Library *exp = OpenLibrary((STRPTR)"expansion.library", 0);
+    struct ConfigDev *cd = NULL;
+    if (exp) {
+        cd = find_config_dev(exp, NULL, Z3660_MANU, Z3660_PROD);
+        CloseLibrary(exp);
+    }
+    if (cd) zregs = (volatile UBYTE *)cd->cd_BoardAddr;
+    else {
+        int there;
+        Forbid();
+        there = z3660_software(&SysBase->DeviceList) || z3660_software(&SysBase->LibList) ||
+                z3660_software(&SysBase->ResourceList);
+        Permit();
+        if (there) zregs = (volatile UBYTE *)Z3660_FIXED;
+    }
+    if (zregs && zreg(Z_FW_VERSION) >> 8 != 1) zregs = NULL;    /* as ZTop checks it */
+}
+
+/* tenths of a degree C, or -1 */
+static int measure(char *text)
+{
+    ULONG t;
+    label[0] = 0;
+    source = 0;
+    if (!zregs) { strcpy(text, "No Z3660 found"); return -1; }
+    strcpy(label, "Z3660");
+    t = zreg(Z_TEMPERATURE);
+    if (t == 0 || t > 1500) { strcpy(text, "No reading from the card"); return -1; }
+    if (!t_high || (int)t > t_high) t_high = (int)t;
+    if (!t_low || (int)t < t_low) t_low = (int)t;
+    sprintf(text, "FPGA core: low %d.%d, high %d.%d", t_low / 10, t_low % 10, t_high / 10, t_high % 10);
+    return (int)t;
+}
+
+static int t_column(int t)
+{
+    if (t < 0) return 0;                /* no reading: no column */
+    t -= T_BASE;
+    return t < 1 ? 1 : t > T_SPAN ? T_SPAN : t;
+}
+#endif
+
 /* ---- drawing ---------------------------------------------------------- */
+
+/* the colour for height i of n in the graph, 0..4096 along the ramp: the
+   whole ramp over the scale, so a light load still shows green to red; a
+   temperature has its own colour whatever the scale */
+static int heat(int i, int n)
+{
+#ifdef METER_TEMP
+    int t = T_BASE + (n > 1 ? i * scale / (n - 1) : 0);
+    if (t <= T_GREEN) return 0;
+    if (t >= T_RED) return 4096;
+    return (t - T_GREEN) * 4096 / (T_RED - T_GREEN);
+#else
+    return i * 4096 / (n > 1 ? n - 1 : 1);
+#endif
+}
 
 /* the colours: a ramp from deep blue (low) through cyan, green and yellow
    to red (high), and a dark ground for the graph. Pens from the screen
@@ -455,9 +566,7 @@ static BOOL graph_rtg(struct RastPort *rp, int x0, int y0, int w, int h)
         int k = (hpos - n + x + HIST * 4) % HIST, v = hist[k] > scale ? scale : hist[k];
         int top = (h - 1) * v / scale, i, cx = w - n + x;
         for (i = 0; i <= top && hist[k]; i++) {
-            /* the colour by height: the whole ramp over the scale, so a light
-               load still shows green to red */
-            ULONG c = ramp_rgb(i * 4096 / (h > 1 ? h - 1 : 1));
+            ULONG c = ramp_rgb(heat(i, h));
             pix[(h - 1 - i) * w + cx] = i == top ? lighter(c) : c;
         }
     }
@@ -474,17 +583,22 @@ static int col_h(int v, int gh)
 }
 
 /* the scale: the smallest of 5, 10, 20, 25, 50, 100 % that holds the
-   highest column showing (n columns) */
+   highest column showing (n columns); for a temperature, from 20 C to 40,
+   60, 80 or 100 C */
 static void fit_scale(int n)
 {
+#ifdef METER_TEMP
+    static const UWORD steps[] = { 200, 400, 600, T_SPAN };
+#else
     static const UBYTE steps[] = { 5, 10, 20, 25, 50, 100 };
+#endif
     int i, top = 0;
     if (n > HIST) n = HIST;
     for (i = 0; i < n; i++) {
         int v = hist[(hpos - n + i + HIST * 4) % HIST];
         if (v > top) top = v;
     }
-    for (i = 0; i < 5 && steps[i] < top; i++) ;
+    for (i = 0; i < (int)(sizeof(steps) / sizeof(steps[0])) - 1 && steps[i] < top; i++) ;
     scale = steps[i];
 }
 
@@ -517,7 +631,7 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
     int x1 = w->Width - w->BorderRight - 5, y1 = w->Height - w->BorderBottom - 4;
     int fh = rp->TxHeight, ty0 = y0, gy0 = y0 + fh + 4, gy1 = y1 - fh - 4, i;
     ULONG bg = ground >= 0 && have_ramp ? (ULONG)ground : pens[BACKGROUNDPEN];
-    char num[8];
+    char num[16];
 
     if (x1 <= x0 + 8 || y1 <= y0 + 8) return;
     /* nothing is cleared before it is drawn again (that blinked): the
@@ -529,7 +643,11 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
     }
     /* the top line: who, at the left; the figure in the middle. Words are
        drawn with their background (JAM2) and only the gaps filled */
+#ifdef METER_TEMP
+    if (pct < 0) strcpy(num, "--"); else sprintf(num, "%d.%d\260C", pct / 10, pct % 10);
+#else
     if (pct < 0) strcpy(num, "busy"); else sprintf(num, "%d%%", pct);    /* busy: another program, no figure to be had */
+#endif
     fit_scale(x1 - x0 - 1);
     {
         int nx = x0 + (x1 - x0 - TextLength(rp, (STRPTR)num, strlen(num))) / 2, lx = x0;
@@ -551,7 +669,11 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
         {   /* the graph's scale, at the right, when it isn't the whole 100 % */
             char sc[16];
             int sw, sx;
+#ifdef METER_TEMP
+            sprintf(sc, "%d-%d\260C", T_BASE / 10, (T_BASE + scale) / 10);
+#else
             if (scale < 100) sprintf(sc, "scale %d%%", scale); else sc[0] = 0;
+#endif
             sw = sc[0] ? TextLength(rp, (STRPTR)sc, strlen(sc)) : 0;
             sx = x1 + 1 - sw;
             if (!sc[0] || sx < ne + 8) sx = x1 + 1;
@@ -595,7 +717,7 @@ static void draw(struct Window *w, UWORD *pens, int pct, const char *text)
             /* band by band, so each pen is set once */
             for (q = 0; q < NRAMP; q++) {
                 int lo = (gh - 1) * q / NRAMP, hi = (gh - 1) * (q + 1) / NRAMP;
-                ramp_pen(rp, pens, q, NRAMP);   /* by height: the whole ramp over the scale */
+                ramp_pen(rp, pens, (heat(q, NRAMP) * (NRAMP - 1) + 2048) / 4096, NRAMP);
                 for (i = 0; i < n; i++) {
                     int k = (hpos - n + i + HIST * 4) % HIST, v = hist[k], top, x = x1 - n + i;
                     if (!v) continue;
@@ -662,6 +784,9 @@ int main(void)
     get_pens(scr);
 #ifdef METER_DSP
     mpeg_meter_start();
+#endif
+#ifdef METER_TEMP
+    z3660_find();
 #endif
     check_rtg(scr);
     {   /* where it was snapshotted, if it was (and still fits the screen) */
@@ -731,7 +856,11 @@ int main(void)
                 }
             }
             last_pct = pct;
+#ifdef METER_TEMP
+            hist[hpos] = (UWORD)t_column(pct);
+#else
             hist[hpos] = pct < 0 ? 0 : (UBYTE)pct;     /* no figure: no column (not a false 100 %) */
+#endif
             hpos = (hpos + 1) % HIST;
             redraw = 1;
         }

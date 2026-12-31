@@ -326,8 +326,8 @@ zz9000-drivers):
 ## Monitors
 
 Small IdleWOS-style windows; start them from Workbench or a Shell, close
-the window to quit. DSP Monitor and ARM Monitor come with the classic
-archive; PPC Monitor with the classic, OS4 and MorphOS archives:
+the window to quit. DSP Monitor, ARM Monitor and FPGA Temp Monitor come with
+the classic archive; PPC Monitor with the classic, OS4 and MorphOS archives:
 
 - **DSPMonitor** (window "DSP Monitor"): how busy AmiWave keeps the AA3000+'s DSP3210 with the DSP
   visualiser (AmiWave times one DSP frame now and then and counts the
@@ -343,6 +343,11 @@ archive; PPC Monitor with the classic, OS4 and MorphOS archives:
   PPC that is the WarpOS decoder and PPC drawing; on AmigaOS 4 and MorphOS,
   where AmiWave runs on the PowerPC itself, it is AmiWave's own decoding and
   drawing.
+- **FPGATempMonitor** (window "FPGA Temp Monitor"): the core temperature of
+  the Z3660's FPGA in degrees Celsius, the same figure as in ZTop, with the
+  lowest and highest since it was started. The graph goes from 20 °C up to
+  40, 60, 80 or 100 °C; its columns are green up to 40 °C and turn from
+  yellow to red towards 85 °C. It doesn't need AmiWave or ZTop running.
 
 All of them show the recent past as a graph that fits its scale to what it
 shows, and keep their place with Snapshot window (Amiga-S).

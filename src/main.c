@@ -3189,16 +3189,16 @@ static void menu_pick(UWORD code)
     }
 }
 
-/* Snapshot windows: AmiWave's place and size, and DSP Monitor's and ARM
-   Monitor's if they are open on the same screen (in ENV: and ENVARC:
-   AmiWave/DSPMonitor.win and ARMMonitor.win, which they read when they
-   start) */
+/* Snapshot windows: AmiWave's place and size, and DSP Monitor's, ARM
+   Monitor's and FPGA Temp Monitor's if they are open on the same screen (in
+   ENV: and ENVARC: AmiWave/DSPMonitor.win and so on, which they read when
+   they start) */
 static void save_prefs(void);
 static WORD norm_w, norm_h;        /* (set further down) */
 static void snapshot_windows(void)
 {
-    static const char *const title[2] = { "DSP Monitor", "ARM Monitor" };
-    static const char *const var[2] = { "AmiWave/DSPMonitor.win", "AmiWave/ARMMonitor.win" };
+    static const char *const title[3] = { "DSP Monitor", "ARM Monitor", "FPGA Temp Monitor" };
+    static const char *const var[3] = { "AmiWave/DSPMonitor.win", "AmiWave/ARMMonitor.win", "AmiWave/FPGATempMonitor.win" };
     char got[80];
     int k;
     if (!app.win) return;
@@ -3208,7 +3208,7 @@ static void snapshot_windows(void)
     snap_h = skin_mode ? norm_h : CH;
     save_prefs();
     aw_strlcpy(got, "Snapshot: AmiWave", sizeof(got));
-    for (k = 0; k < 2; k++) {
+    for (k = 0; k < 3; k++) {
         struct Window *w;
         char v[48];
         ULONG lock = LockIBase(0);

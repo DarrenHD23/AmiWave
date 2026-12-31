@@ -257,7 +257,7 @@ def render_chip(size, label, selected=False):
 
     # its name
     cr.select_font_face("DejaVu Sans", cairo.FONT_SLANT_NORMAL, cairo.FONT_WEIGHT_BOLD)
-    cr.set_font_size(11.5)
+    cr.set_font_size(11.5 if len(label) < 4 else 9.5)
     xb, yb, tw, th = cr.text_extents(label)[:4]
     tx = 32 - tw / 2 - xb
     ty = 24 - th / 2 - yb
@@ -401,11 +401,13 @@ if __name__ == "__main__":
     dprev.alpha_composite(render_drawer(48, True), (200, 8))
     dprev.save("extras/drawericons-preview.png")
     # the monitors ship with the classic builds only: GlowIcons
-    for name, label in (("DSPMonitor", "DSP"), ("ARMMonitor", "ARM"), ("PPCMonitor", "PPC")):
+    for name, label in (("DSPMonitor", "DSP"), ("ARMMonitor", "ARM"), ("PPCMonitor", "PPC"),
+                        ("FPGATempMonitor", "FPGA")):
         write_glow("extras/%s.info" % name, "extras/%s-glow.info" % name,
                    draw=lambda sz, sel=False, l=label: render_chip(sz, l, sel))
-    mprev = Image.new("RGBA", (64 * 6 + 50, 64), (170, 170, 170, 255))
-    for i, (l, sel) in enumerate((("DSP", False), ("DSP", True), ("ARM", False), ("ARM", True), ("PPC", False), ("PPC", True))):
+    mprev = Image.new("RGBA", (64 * 8 + 70, 64), (170, 170, 170, 255))
+    for i, (l, sel) in enumerate((("DSP", False), ("DSP", True), ("ARM", False), ("ARM", True), ("PPC", False), ("PPC", True),
+                                    ("FPGA", False), ("FPGA", True))):
         mprev.alpha_composite(render_chip(64, l, sel), (i * 74, 0))
     mprev.save("extras/monitoricons-preview.png")
     # a preview, for people
