@@ -63,6 +63,7 @@ struct PlayerShared {
     volatile int decoder_pref;  /* DEC_..., used from the next track on   */
     volatile int dsp_imdct;     /* the DSP does the IMDCT as well as the synthesis now */
     volatile int dsp_half;      /* 68k + DSP3210: half the sample rate (next track) */
+    volatile int dsp_want;      /* the player decodes with the DSP or is about to (DSP Fractal keeps off it) */
     char mhi_driver[256];       /* path of the MHI library, under lock    */
     unsigned char mhi_lg[128];  /* MHI: spectrum read from the MP3 data   */
     volatile ULONG mhi_seq;     /* changes when mhi_lg does               */

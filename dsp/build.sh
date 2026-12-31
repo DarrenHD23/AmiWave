@@ -18,8 +18,10 @@ python3 "$ROOT/tools/gendspmp3.py" > "$W/mp3.s"
 python3 "$ROOT/tools/gendspmp3.py" --sim > "$W/mp3sim.s"
 python3 "$ROOT/tools/gendspmp3.py" --half > "$W/mp3h.s"
 python3 "$ROOT/tools/gendspmp3.py" --half --sim > "$W/mp3simh.s"
+python3 "$ROOT/tools/gendspjulia.py" > "$W/julia.s"
+python3 "$ROOT/tools/gendspjulia.py" --sim > "$W/juliasim.s"
 # nothing that runs on-chip may touch host memory itself (STATUS.doc)
-python3 "$ROOT/dsp/hostcheck.py" "$W/vis.s" "$W/mp3.s" "$W/mp3h.s"
+python3 "$ROOT/dsp/hostcheck.py" "$W/vis.s" "$W/mp3.s" "$W/mp3h.s" "$W/julia.s"
 cp "$ROOT/dsp/simstub.s" "$ROOT/dsp/sim.ifile" "$ROOT/dsp/probe.s" "$W/"
 cd "$W"
 $V dsp:bin/d32as -a32 vis.s -o vis.o
@@ -39,12 +41,24 @@ $V dsp:bin/d32as -a32 mp3simh.s -o mp3simh.o
 $V dsp:bin/d32ld mp3stub.o mp3simh.o sim.ifile -o mp3simh.x
 $V dsp:bin/d32as -a32 probe.s -o probe.o
 $V dsp:bin/d32ld -r probe.o -o MemSpeed.dsp
+$V dsp:bin/d32as -a32 julia.s -o julia.o
+$V dsp:bin/d32ld -r julia.o -o DSPFractal.dsp
+sed 's/vismain/juliamain/' simstub.s > juliastub.s
+$V dsp:bin/d32as -a32 juliastub.s -o juliastub.o
+$V dsp:bin/d32as -a32 juliasim.s -o juliasim.o
+$V dsp:bin/d32ld juliastub.o juliasim.o sim.ifile -o juliasim.x
+test -s DSPFractal.dsp && test -s juliasim.x
 test -s AmiWave.dsp && test -s vissim.x && test -s MemSpeed.dsp && test -s AmiWaveMP3.dsp && test -s AmiWaveMP3h.dsp
 python3 "$ROOT/dsp/simtest.py" "$W" "$V"
 python3 "$ROOT/dsp/mp3test.py" "$W" "$V" "$ROOT"
 AW_HALF=1 python3 "$ROOT/dsp/mp3test.py" "$W" "$V" "$ROOT"
 python3 "$ROOT/dsp/mp3atest.py" "$W" "$V" "$ROOT"
 AW_HALF=1 python3 "$ROOT/dsp/mp3atest.py" "$W" "$V" "$ROOT"
+python3 "$ROOT/dsp/juliatest.py" "$W" "$V"
+# DSP Fractal's 68k side, on this machine
+gcc -Wall -O1 -fsanitize=address,undefined -I"$ROOT/src" -o fractaltest "$ROOT/dsp/fractaltest.c" -lm
+./fractaltest
+cp DSPFractal.dsp "$ROOT/DSPFractal.dsp"
 cp AmiWave.dsp "$ROOT/AmiWave.dsp"
 cp MemSpeed.dsp "$ROOT/MemSpeed.dsp"
 cp AmiWaveMP3.dsp "$ROOT/AmiWaveMP3.dsp"

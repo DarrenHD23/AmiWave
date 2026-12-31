@@ -389,6 +389,41 @@ def write_glow(classic_path, out_path, size=48, draw=render):
         f.write(base + b"FORM" + struct.pack(">I", len(form)) + form)
 
 
+def render_fractal(size, selected=False):
+    """DSP Fractal: a Julia set filling the AmiWave tile"""
+    n = size * 3
+    stops = ((0.0, (24, 10, 60)), (0.30, (112, 32, 160)), (0.52, (240, 64, 144)), (0.72, (255, 156, 28)), (0.9, (255, 244, 190)), (1.0, (120, 220, 255)))
+    im = Image.new("RGB", (n, n))
+    a = 0.5
+    c = complex(-0.7269, 0.1889)
+    for y in range(n):
+        for x in range(n):
+            z = complex((x + 0.5) / n - 0.5, (y + 0.5) / n - 0.5) * 3.0 * complex(math.cos(a), math.sin(a))
+            k = 0
+            while k < 60 and abs(z) < 8:
+                z = z * z + c
+                k += 1
+            if k == 60:
+                im.putpixel((x, y), (10, 4, 20))
+                continue
+            v = min(1.0, max(0.0, math.log2(1 + max(0, k + 1 - math.log2(math.log2(abs(z))))) / 5.2))
+            for (p0, c0), (p1, c1) in zip(stops, stops[1:]):
+                if v <= p1:
+                    f = (v - p0) / (p1 - p0)
+                    im.putpixel((x, y), tuple(int(c0[i] + (c1[i] - c0[i]) * f) for i in range(3)))
+                    break
+    im = im.resize((size, size), Image.LANCZOS)
+    if selected:
+        im = im.point(lambda v: min(255, int(v * 1.3) + 24))
+    s = size / 64.0
+    mask = Image.new("L", (size * 4, size * 4), 0)
+    from PIL import ImageDraw
+    ImageDraw.Draw(mask).rounded_rectangle([4 * 4 * s, 3 * 4 * s, 60 * 4 * s, 57 * 4 * s], 12 * 4 * s, fill=255)
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    out.paste(im, (0, 0), mask.resize((size, size), Image.LANCZOS))
+    return out
+
+
 if __name__ == "__main__":
     n, s = write_png_icon("extras/AmiWave-png.info")
     write_glow("extras/AmiWave.info", "extras/AmiWave-glow.info")
@@ -405,6 +440,7 @@ if __name__ == "__main__":
                         ("FPGATempMonitor", "FPGA")):
         write_glow("extras/%s.info" % name, "extras/%s-glow.info" % name,
                    draw=lambda sz, sel=False, l=label: render_chip(sz, l, sel))
+    write_glow("extras/DSPFractal.info", "extras/DSPFractal-glow.info", draw=render_fractal)
     mprev = Image.new("RGBA", (64 * 8 + 70, 64), (170, 170, 170, 255))
     for i, (l, sel) in enumerate((("DSP", False), ("DSP", True), ("ARM", False), ("ARM", True), ("PPC", False), ("PPC", True),
                                     ("FPGA", False), ("FPGA", True))):

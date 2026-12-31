@@ -123,6 +123,7 @@ open("extras/AmiWave.info", "wb").write(diskobject(3, False))   # WBTOOL
 open("extras/drawer.info", "wb").write(diskobject(2, True))     # WBDRAWER
 KIND = "DSP"
 open("extras/DSPMonitor.info", "wb").write(diskobject(3, False))
+open("extras/DSPFractal.info", "wb").write(diskobject(3, False))
 KIND = "ARM"
 open("extras/ARMMonitor.info", "wb").write(diskobject(3, False))
 KIND = "PPC"

@@ -170,6 +170,10 @@ $(EXE): $(OBJ)
 $(B)/DSPMonitor: tools/meter.c src/meter.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(LDFLAGS) -DMETER_DSP -o $@ tools/meter.c
+# DSP Fractal: Julia sets on the DSP3210, moving to AmiWave's beat (classic)
+$(B)/DSPFractal: tools/dspfractal.c tools/fractal.h src/meter.h src/tables.h
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/dspfractal.c
 $(B)/ARMMonitor: tools/meter.c src/meter.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(AAR_INC) $(LDFLAGS) -DMETER_ARM -o $@ tools/meter.c
@@ -228,6 +232,7 @@ dist: $(EXE)
 	  $(MAKE) TARGET=$(TARGET) $(B)/MemSpeed && cp $(B)/MemSpeed $(DIST)/AmiWave/ || echo "note: MemSpeed not built"; \
 	  $(MAKE) TARGET=$(TARGET) $(B)/DSPTest && cp $(B)/DSPTest $(DIST)/AmiWave/ || echo "note: DSPTest not built"; \
 	  $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/DSPMonitor && cp $(B)/DSPMonitor $(DIST)/AmiWave/ || echo "note: DSPMonitor not built"; \
+	  if [ -f DSPFractal.dsp ]; then $(MAKE) TARGET=$(TARGET) $(B)/DSPFractal && cp $(B)/DSPFractal DSPFractal.dsp $(DIST)/AmiWave/ || echo "note: DSPFractal not built"; fi; \
 	  $(MAKE) TARGET=$(TARGET) $(B)/PPCMonitor && cp $(B)/PPCMonitor $(DIST)/AmiWave/ || echo "note: PPCMonitor not built"; \
 	  $(MAKE) TARGET=$(TARGET) $(B)/FPGATempMonitor && cp $(B)/FPGATempMonitor $(DIST)/AmiWave/ || echo "note: FPGATempMonitor not built"; \
 	  if [ -n "$(AAR_INC)" ]; then $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/ARMMonitor && cp $(B)/ARMMonitor $(DIST)/AmiWave/ || echo "note: ARMMonitor not built"; fi; \
@@ -250,6 +255,7 @@ dist: $(EXE)
 	[ ! -f $(DIST)/AmiWave/ARMMonitor ] || cp extras/ARMMonitor-glow.info $(DIST)/AmiWave/ARMMonitor.info
 	[ ! -f $(DIST)/AmiWave/PPCMonitor ] || cp extras/PPCMonitor-glow.info $(DIST)/AmiWave/PPCMonitor.info
 	[ ! -f $(DIST)/AmiWave/FPGATempMonitor ] || cp extras/FPGATempMonitor-glow.info $(DIST)/AmiWave/FPGATempMonitor.info
+	[ ! -f $(DIST)/AmiWave/DSPFractal ] || cp extras/DSPFractal-glow.info $(DIST)/AmiWave/DSPFractal.info
 	cp $(DRAWER_ICON) $(DIST)/AmiWave.info 2>/dev/null || true
 	# files only, no directory entries: Unix lha writes those as -lhd-
 	# headers, which some Amiga LhA versions unpack as an empty file named

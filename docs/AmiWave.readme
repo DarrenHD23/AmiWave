@@ -99,6 +99,8 @@ DSP3210 (AA3000+)
 - A DSP that stops or won't start no longer stops the music: the start is
   tried three times, the message says how far the DSP got, and the 68k
   decodes on from where it was.
+- DSP Fractal, a new Workbench program: fractals worked out by the DSP that
+  move to the beat of the music. See DSP Fractal.
 - DSPTest, a new Shell tool, checks the DSP's work against the 68k's: see
   Tools.
 
@@ -432,6 +434,33 @@ classic archive; PPC Monitor with the classic, OS4 and MorphOS archives:
 
 All of them show the recent past as a graph that fits its scale to what it
 shows, and keep their place with Snapshot window (Amiga-S).
+
+DSP Fractal
+-----------
+
+DSPFractal (classic archive, for the AA3000+) shows Julia sets in a window
+on Workbench. The DSP3210 works out the fractal, some thousands of points up
+to about 12 times a second; the 68k only colours them in. Start it from its
+icon and size the window as you like.
+
+- With AmiWave playing, it moves to the beat: the picture jumps closer and
+  its colours race on each beat, and the bass changes its shape. Without
+  music (or without AmiWave) it drifts along slowly.
+- The DSP is shared by itself. While DSP Fractal runs, AmiWave's spectrum
+  analyser uses the CPU instead of the DSP, and goes back when you close it.
+  When AmiWave decodes with the DSP (68k + DSP3210, or dsp3210mpeg.device),
+  DSP Fractal lets go of it: the last picture keeps moving to the music, and
+  new ones come when the DSP is free again. The window's title says so.
+- Colours: smooth true colour on RTG screens of 15 bits and more; on AGA and
+  256 colour screens, the closest colours the screen can give. The Colours
+  menu has six sets (Amiga-1 to 6).
+- It runs at a lower priority than the music and keeps to well under half of
+  the CPU: in a large window it draws bigger pixels instead.
+- Snapshot window (Amiga-S), or AmiWave's own, keeps its place and size.
+
+It needs AmigaOS 3.1, Thomas Winischhofer's DSP3210 drivers, and
+DSPFractal.dsp in the same drawer. Its DSP program follows the same rules as
+AmiWave's: code in the DSP's on-chip RAM doesn't touch the Amiga's memory.
 
 Tools
 -----

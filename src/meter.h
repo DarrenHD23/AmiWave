@@ -10,7 +10,7 @@
 #include <exec/semaphores.h>
 
 #define AW_METER_NAME    "AmiWave meter"
-#define AW_METER_VERSION 3
+#define AW_METER_VERSION 4
 
 struct AWMeter {
     struct SignalSemaphore sem;     /* ln_Name = AW_METER_NAME */
@@ -30,6 +30,14 @@ struct AWMeter {
     LONG  ppc_dec_pm;               /* decoding's share, tenths of %; -1: not decoding there */
     LONG  ppc_draw_pm;              /* drawing's share (and the visualiser's maths); -1: none */
     ULONG ppc_native;               /* 1: AmiWave is a PowerPC program (OS4, MorphOS) */
+    /* version 4: the beat, and the DSP lent to DSP Fractal. The guest_ fields
+       are the guest's to write (in Forbid()), the rest AmiWave's. */
+    ULONG playing;                  /* music is playing now */
+    ULONG bass_seq;                 /* bass levels written so far, 25 a second while a guest is there */
+    UWORD bass[8];                  /* the last ones: level n is bass[n & 7] */
+    ULONG dsp_wanted;               /* AmiWave decodes with the DSP or is about to: let go of it */
+    ULONG guest_beat;               /* counts up while the guest runs; 0: none */
+    ULONG guest_dsp;                /* the guest has the DSP */
 };
 #define AW_DEC_IMDCT 1              /* the DSP does the IMDCT as well as the synthesis */
 #define AW_DEC_HALF  2              /* half quality */

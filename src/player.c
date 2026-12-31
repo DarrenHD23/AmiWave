@@ -31,6 +31,7 @@
 #include "mp3spec.h"
 #include "paula2ahi.h"
 #include "awversion.h"
+#include "meter.h"
 #include "z3660.h"
 
 /* ---- minimal ahi.device definitions (from AHI's devices/ahi.h) ---- */
@@ -1390,6 +1391,28 @@ static LONG mhi_fill(struct Player *pl, UBYTE *buf)
    - Not every driver signals reliably, so the loop also polls 25 times a
      second.
    - A driver that ran dry may need MHIStop + MHIPlay to start again. */
+/* the DSP is about to be needed: have DSP Fractal let go of it, if it runs
+   (it does within a tenth of a second; not waited for longer than 2) */
+static void dsp_claim(struct PlayerShared *ps)
+{
+#if !defined(AW_NO_DSP)
+    int i;
+    ps->dsp_want = 1;
+    for (i = 0; i < 100; i++) {
+        struct AWMeter *m;
+        int held = 0;
+        Forbid();
+        m = (struct AWMeter *)FindSemaphore((STRPTR)AW_METER_NAME);
+        if (m && m->version >= 4) { m->dsp_wanted = 1; held = m->guest_dsp != 0; }
+        Permit();
+        if (!held) break;
+        Delay(1);
+    }
+#else
+    (void)ps;
+#endif
+}
+
 static int run_mhi(struct Player *pl, int *finished, int *failed)
 {
     struct PlayerShared *ps = pl->ps;
@@ -1453,6 +1476,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         mhi_drain(b, h);                        /* anything left from before */
         SetSignal(0, 1UL << sig);
     } else {
+    if (strstr(ps->mhi_driver, "mdev") || strstr(ps->mhi_driver, "MDEV")) dsp_claim(ps);     /* dsp3210mpeg.device */
     {
         int dspbufs = 0;            /* dsp3210mpeg: its buffers as always (AllocVec) */
         for (i = 0; i < MHI_NBUF; i++) { bufs[i] = mhi_buf_alloc(MHI_BUFMAX, dspbufs); seq[i] = 0; sizes[i] = 0; }
@@ -2814,6 +2838,7 @@ static int play(struct Player *pl)
         CRASH_WHERE("68k+DSP: allocating its frames");
         df = dspmp3_alloc(sizeof(struct DspFrames));
         CRASH_WHERE("68k+DSP: opening the DSP");
+        dsp_claim(ps);
         if (df && dspmp3_open(err, ps->dsp_half)) {
             char how[200];
             CRASH_WHERE("68k+DSP: setting up");

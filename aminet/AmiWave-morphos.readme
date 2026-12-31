@@ -108,6 +108,8 @@ History
       A3000's SCSI with an accelerator; no crash on a 68060 with the buffers
       in the A3000's RAM; if the DSP stops or won't start, the 68k decodes
       on. New tool: DSPTest.
+      New: DSP Fractal (AA3000+), fractals worked out by the DSP that move
+      to the beat of the music.
       dsp3210mpeg.device (mhimdev): load figures, restarted when it stops,
       Settings > Paula sound to AHI plays its sound through AHI.
       New: PPC Monitor (classic, OS4, MorphOS) and FPGA Temp Monitor (Z3660

@@ -192,7 +192,8 @@ static BOOL hq_active;
 static uint32_t *hq_fb;
 static int hq_force_full = 1;   /* next HQ frame: redraw the whole window */
 static struct PPCGfx *ppc_gfx;  /* smooth drawing on the PowerPC, when open */
-static struct AWMeter *meter;   /* for DSPMonitor and ARMMonitor */
+static struct AWMeter *meter;   /* for DSPMonitor, ARMMonitor and DSP Fractal */
+static int dsp_guest;           /* DSP Fractal runs: the DSP is lent to it, the visualiser uses the CPU */
 static struct ARMGfx *arm_gfx;  /* smooth drawing on the ZZ9000's ARM, when open */
 static BOOL arm_failed, arm_scr_ok;
 static struct Window *arm_win;
@@ -2621,10 +2622,67 @@ static void dsp_share(void)
     /* close even if the visualiser isn't running: it may still hold the
        device open (exclusively) after a half-finished start */
     if (USES_DSP(app.decoder)) dspvis_close();
-    else if (app.dspvis && !dspvis_active()) {
+    else if (app.dspvis && !dsp_guest && !dspvis_active()) {
         char err[128];
         if (!dspvis_open(err)) app.dspvis = 0;
     }
+}
+
+/* DSP Fractal (tools/dspfractal.c): lends it the DSP while it runs, and
+   tells it 25 times a second how much bass is playing now */
+static void meter_guest(void)
+{
+    struct PlayerShared *ps = &app.ps;
+    static ULONG last_beat, still, idle;
+    int was = dsp_guest;
+    ULONG b = meter->guest_beat, bass = 0;
+
+    if (b != last_beat) { last_beat = b; still = 0; }
+    else if (still < 1000) still++;
+    dsp_guest = b != 0 && still < 75;               /* 3 seconds without a word: it has gone */
+    if (b && !dsp_guest) { Forbid(); if (meter->guest_beat == b) meter->guest_dsp = meter->guest_beat = 0; Permit(); }
+    if (dsp_guest && dspvis_active()) dspvis_close();
+    if (was && !dsp_guest) dsp_share_due = 5;       /* (it may still be closing the device) */
+
+    /* the player wants the DSP from just before a track until a second after the last */
+    if (USES_DSP(app.decoder) && disp_state != PS_STOPPED && disp_state != PS_ERROR) idle = 0;
+    else if (++idle > 25) ps->dsp_want = 0;
+    meter->dsp_wanted = ps->dsp_want;
+    meter->playing = disp_state == PS_PLAYING;
+    if (!dsp_guest) return;
+
+    if (disp_state != PS_PLAYING) ;
+    else if (strncmp(disp_decoder, "MHI", 3) == 0 || strcmp(disp_decoder, "DSP decoding") == 0) {
+        if (mhi_spectrum_fresh()) {                 /* the lowest bins, log2 * 8 -> linear */
+            unsigned g0 = ps->mhi_lg[0], g1 = ps->mhi_lg[1], g = g0 > g1 ? g0 : g1;
+            bass = ((8 + (g & 7)) << (g >> 3)) >> 3;
+        }
+    } else {
+        /* the samples being heard: 8 averaged to one, then only what is
+           below some 150 Hz, and the mean of that */
+        static LONG low;
+        int idx = ps->vis_idx;
+        ULONG frames = ps->vis_frames[idx], rate = disp_rate ? disp_rate : 44100, n = rate / 25, off = 0, i;
+        if (n > 4096) n = 4096;
+        eclock();
+        if (eclock_freq && TimerBase)
+            off = (ULONG)((unsigned long long)(eclock() - ps->vis_t0) * rate / eclock_freq);
+        if (frames >= n && n >= 8) {
+            const WORD *p;
+            LONG sum = 0;
+            if (off > frames - n) off = frames - n;
+            p = &ps->vis[idx][off];
+            for (i = n >> 3; i; i--, p += 8) {
+                LONG v = (LONG)p[0] + p[1] + p[2] + p[3] + p[4] + p[5] + p[6] + p[7];
+                low += (v - low) >> (rate > 30000 ? 3 : 2);
+                sum += (low < 0 ? -low : low) >> 3;
+            }
+            bass = (ULONG)sum / (n >> 3);
+        }
+    }
+    if (bass > 65535) bass = 65535;
+    meter->bass[(meter->bass_seq + 1) & 7] = (UWORD)bass;
+    meter->bass_seq++;
 }
 
 static void set_dspvis(int on)
@@ -2632,6 +2690,8 @@ static void set_dspvis(int on)
     app.dspvis = on;
     if (on && USES_DSP(app.decoder)) {
         aw_strlcpy(dsp_note, app.decoder == DEC_DSP ? "DSP visualiser: the DSP is decoding" : "DSP visualiser: after MHI", sizeof(dsp_note));
+    } else if (on && dsp_guest) {
+        aw_strlcpy(dsp_note, "DSP visualiser: after DSP Fractal", sizeof(dsp_note));
     } else if (on) {
         char err[128];
         if (dspvis_open(err)) aw_strlcpy(dsp_note, "Visualiser: DSP3210", sizeof(dsp_note));
@@ -3190,15 +3250,15 @@ static void menu_pick(UWORD code)
 }
 
 /* Snapshot windows: AmiWave's place and size, and DSP Monitor's, ARM
-   Monitor's and FPGA Temp Monitor's if they are open on the same screen (in
+   Monitor's, FPGA Temp Monitor's and DSP Fractal's if they are open on the same screen (in
    ENV: and ENVARC: AmiWave/DSPMonitor.win and so on, which they read when
    they start) */
 static void save_prefs(void);
 static WORD norm_w, norm_h;        /* (set further down) */
 static void snapshot_windows(void)
 {
-    static const char *const title[3] = { "DSP Monitor", "ARM Monitor", "FPGA Temp Monitor" };
-    static const char *const var[3] = { "AmiWave/DSPMonitor.win", "AmiWave/ARMMonitor.win", "AmiWave/FPGATempMonitor.win" };
+    static const char *const title[4] = { "DSP Monitor", "ARM Monitor", "FPGA Temp Monitor", "DSP Fractal" };
+    static const char *const var[4] = { "AmiWave/DSPMonitor.win", "AmiWave/ARMMonitor.win", "AmiWave/FPGATempMonitor.win", "AmiWave/DSPFractal.win" };
     char got[80];
     int k;
     if (!app.win) return;
@@ -3208,13 +3268,13 @@ static void snapshot_windows(void)
     snap_h = skin_mode ? norm_h : CH;
     save_prefs();
     aw_strlcpy(got, "Snapshot: AmiWave", sizeof(got));
-    for (k = 0; k < 3; k++) {
+    for (k = 0; k < 4; k++) {
         struct Window *w;
         char v[48];
         ULONG lock = LockIBase(0);
         v[0] = 0;
         for (w = app.scr->FirstWindow; w; w = w->NextWindow)
-            if (w->Title && strcmp((const char *)w->Title, title[k]) == 0) {
+            if (w->Title && strncmp((const char *)w->Title, title[k], strlen(title[k])) == 0) {     /* (DSP Fractal's says more) */
                 sprintf(v, "%d %d %d %d", w->LeftEdge, w->TopEdge, w->Width, w->Height);
                 break;
             }
@@ -4510,7 +4570,7 @@ int main(int argc, char **argv)
                 WaitIO((struct IORequest *)timereq);
                 timer_pending = FALSE;
                 tick_count++;
-                app.ps.spec_off = app.visoff;    /* MHI: no spectra while nothing shows them */
+                app.ps.spec_off = app.visoff && !dsp_guest;    /* MHI: no spectra while nothing shows them */
                 timing_roll();
                 if (dsp_share_due && !--dsp_share_due) dsp_share();
                 if (tick_count % 2 == 0) dsp_busy_pct = dspmp3_busy();    /* 25 times a second */
@@ -4554,6 +4614,7 @@ int main(int argc, char **argv)
                     meter->ppc_dec_pm = meter->ppc_draw_pm = -1;
 #endif
                 }
+                if (meter) meter_guest();
                 ppc_collect();          /* the frame the PPC drew since the last tick */
                 arm_collect();
                 /* nothing playing: after 3 seconds (everything has fallen)

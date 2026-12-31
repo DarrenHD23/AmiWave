@@ -12,4 +12,6 @@ AmiWave-*.lha
 AmiWave-*.zip
 MemSpeed.dsp
 AmiWaveMP3.dsp
+AmiWaveMP3h.dsp
+DSPFractal.dsp
 __pycache__/
