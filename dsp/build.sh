@@ -18,6 +18,8 @@ python3 "$ROOT/tools/gendspmp3.py" > "$W/mp3.s"
 python3 "$ROOT/tools/gendspmp3.py" --sim > "$W/mp3sim.s"
 python3 "$ROOT/tools/gendspmp3.py" --half > "$W/mp3h.s"
 python3 "$ROOT/tools/gendspmp3.py" --half --sim > "$W/mp3simh.s"
+# nothing that runs on-chip may touch host memory itself (STATUS.doc)
+python3 "$ROOT/dsp/hostcheck.py" "$W/vis.s" "$W/mp3.s" "$W/mp3h.s"
 cp "$ROOT/dsp/simstub.s" "$ROOT/dsp/sim.ifile" "$ROOT/dsp/probe.s" "$W/"
 cd "$W"
 $V dsp:bin/d32as -a32 vis.s -o vis.o
