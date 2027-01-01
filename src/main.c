@@ -3063,7 +3063,7 @@ static void about(void)
     char dec[24];
     aw_strlcpy(dec, disp_decoder[0] ? disp_decoder : "-", sizeof(dec));
     sprintf(body,
-            "AmiWave " AW_VERSION "\n"
+            "AmiWave " AW_VERSION " (" AW_DATE AW_BUILD ")\n"
             "Streaming radio and MP3 player\n"
             "This build: " AW_SYSTEM ", " AW_CPU "\n\n"
 #ifdef AW_NO_PPC
@@ -4468,6 +4468,7 @@ int main(int argc, char **argv)
     norm_h = pref_h;
     skin_scan();
     skin_apply();
+    dbg(AW_VERSION " (" AW_DATE AW_BUILD ")");
     dbg("skins looked at");
     pl_load(&app.pl, PLAYLIST_FILE);
     pl_load(&app.favs, FAVS_FILE);

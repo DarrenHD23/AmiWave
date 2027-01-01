@@ -1554,6 +1554,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
     ps->net_kb = 0;
     mhi_carry_n = 0;
     mhi_bufsize(ps->mhi_driver);
+    if (!mhi_drives_dsp(ps->mhi_driver)) ps->dsp_want = 0;      /* the DSP is free from here on */
     dsp_check = !pl->mhi_keep;
     if (pl->mhi_keep) {
         fresh = 0;

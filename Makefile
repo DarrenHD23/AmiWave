@@ -95,7 +95,9 @@ endif
 
 # the version strings: the build's date and which archive it is
 AW_DATE := $(shell date +%d.%m.%Y)
-CFLAGS   = $(COMMON) $(CPU) $(SYS) $(DEFS) -DAW_DATE=\"$(AW_DATE)\" -DAW_BUILD=\"\ $(TARGET)\"
+# (and which commit: several builds can have the same date)
+AW_COMMIT := $(shell c="$$GITHUB_SHA"; [ -n "$$c" ] || c=$$(git rev-parse HEAD 2>/dev/null); echo "$${c:-local}" | cut -c1-7)
+CFLAGS   = $(COMMON) $(CPU) $(SYS) $(DEFS) -DAW_DATE=\"$(AW_DATE)\" -DAW_BUILD=\"\ $(TARGET)\ $(AW_COMMIT)\"
 MADFLAGS = $(MADCOMMON) $(MADCPU) $(SYS) $(FPM)
 LDFLAGS  = $(CPU) $(SYS) $(STRIP)
 
