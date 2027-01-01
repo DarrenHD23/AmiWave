@@ -43,6 +43,10 @@
 extern int src_rcvbuf_kb;          /* source.c: the TCP receive window, in KB */
 
 #include "app.h"
+
+#ifdef __amigaos4__
+#define DeleteFile(n) Delete(n)     /* OS4's name for it */
+#endif
 #include "vis.h"
 #include "tables.h"
 #include "dspvis.h"
@@ -244,6 +248,7 @@ static ULONG gui_ms(void)
 /* a long title slides smoothly where the CPU has time for it: OS4, MorphOS,
    AROS, Emu68, and drawing on a PowerPC or the ZZ9000's ARM. A plain 68k
    shows its end now and then instead (every move redraws the text). */
+static int paula2ahi_failed;     /* chosen, but it could not be turned on at the start */
 static int paula2ahi;            /* menu: dsp3210mpeg's Paula sound played through AHI */
 static int log_win;                 /* menu: Show log window */
 static int title_move = 1;      /* menu: long titles slide (or jump to their end) */
@@ -2265,6 +2270,9 @@ static void start_timer(void)
 /* playback control                                                     */
 /* ------------------------------------------------------------------ */
 
+static BOOL hqual_set(void);
+static void hqual_warn(void);
+
 void app_play(LONG index)
 {
     struct PlItem *it;
@@ -2277,6 +2285,7 @@ void app_play(LONG index)
     it = pl_get(&app.pl, index);
     if (!it) return;
     app.cur = index;
+    hqual_warn();
     aw_strlcpy(disp_title, it->name, AW_STR);
     disp_artist[0] = 0;
     disp_title_w[0] = disp_artist_w[0] = 0;
@@ -2525,6 +2534,63 @@ static void restart_current(void)
                         ? (int)(disp_elapsed * 1000 / disp_duration) : -1;
         app_play(app.cur);
     }
+}
+
+/* dsp3210mpeg.device plays at the full rate (HQUAL), which Paula can't keep up
+   with on a 15 kHz screen mode: every sample twice, half the speed */
+#define HQUAL_NOTE "HQUAL: half speed unless Paula sound to AHI is on"
+static BOOL hqual_set(void)
+{
+    char v[64], *p;
+    if (GetVar((STRPTR)"DSP3210MPEG", (STRPTR)v, sizeof(v), GVF_GLOBAL_ONLY) <= 0) return FALSE;
+    for (p = v; *p; p++) if (*p >= 'a' && *p <= 'z') *p -= 32;
+    for (p = v; (p = strstr(p, "HQUAL")) != NULL; p += 5)
+        if ((p == v || p[-1] == ' ' || p[-1] == ',') && (p[5] <= ' ' || p[5] == ',')) return TRUE;
+    return FALSE;
+}
+
+/* said once, when something is played that way */
+static void hqual_warn(void)
+{
+    static BOOL said;
+    if (said || paula2ahi || app.decoder != DEC_MHI || !mhi_drives_dsp(app.ps.mhi_driver) || !hqual_set()) return;
+    said = TRUE;
+    aw_strlcpy(dsp_note, HQUAL_NOTE, sizeof(dsp_note));
+    decoder_note = 200;
+    aw_log_line("dsp3210mpeg has HQUAL and plays through Paula: at half speed on a 15 kHz screen mode. Settings / Paula sound to AHI helps");
+}
+
+/* (envwin.c) the variables mhimdev and its device read were changed. They read
+   them only when they are opened: open them again, now if they are playing */
+void app_mhi_env_changed(void)
+{
+    if (!paula2ahi && hqual_set()) {
+        struct EasyStruct es;
+        es.es_StructSize = sizeof(es);
+        es.es_Flags = 0;
+        es.es_Title = (STRPTR)"AmiWave";
+        es.es_TextFormat = (STRPTR)"HQUAL: dsp3210mpeg plays at the full sample rate.\n"
+                                   "Paula can't keep up with that on a 15 kHz screen mode:\n"
+                                   "the music would play at about half speed.\n\n"
+                                   "Turn on \"Paula sound to AHI\"?";
+        es.es_GadgetFormat = (STRPTR)"Turn it on|Leave it off";
+        if (EasyRequestArgs(app.win, &es, NULL, NULL) == 1) {
+            char err[64];
+            err[0] = 0;
+            paula2ahi_failed = 0;
+            paula2ahi = p2a_enable(1, err, sizeof(err)) ? 1 : 0;
+            if (!paula2ahi) {
+                aw_strlcpy(dsp_note, "Paula to AHI: ", sizeof(dsp_note));
+                strncat(dsp_note, err, sizeof(dsp_note) - strlen(dsp_note) - 1);
+                decoder_note = 125;
+            }
+            sync_menus();
+        }
+    }
+    app.ps.mhi_reopen = 1;
+    if (app.decoder != DEC_MHI || !mhi_drives_dsp(app.ps.mhi_driver)) return;
+    if (disp_state == PS_PLAYING || disp_state == PS_PAUSED) restart_current();
+    else player_command(&app.ps, PC_STOP, NULL);        /* lets go of the kept one */
 }
 
 static int dsp_share_due;      /* ticks until dsp_share(), after leaving MHI */
@@ -3212,6 +3278,7 @@ static void menu_pick(UWORD code)
         case MI_PAULA2AHI: {
             char err[64];
             paula2ahi = (it->Flags & CHECKED) ? 1 : 0;
+            paula2ahi_failed = 0;
             if (!p2a_enable(paula2ahi, err, sizeof(err))) {
                 paula2ahi = 0;
                 aw_strlcpy(dsp_note, "Paula to AHI: ", sizeof(dsp_note));
@@ -3219,6 +3286,7 @@ static void menu_pick(UWORD code)
             } else
                 aw_strlcpy(dsp_note, paula2ahi ? "DSP3210mpeg's sound: through AHI (from the next track)"
                                                : "DSP3210mpeg's sound: through Paula", sizeof(dsp_note));
+            if (!paula2ahi && hqual_set()) aw_strlcpy(dsp_note, HQUAL_NOTE, sizeof(dsp_note));
             decoder_note = 125;
             sync_menus();
             render();
@@ -4073,10 +4141,22 @@ static void handle_window(void)
 
 static WORD pref_x = -1, pref_y = -1, pref_w = 480, pref_h = 250;
 
+static BOOL prefs_move;         /* read from the old place: to be saved in the new one */
+
 static void load_prefs(void)
 {
-    BPTR fh = Open((STRPTR)PREFS_FILE, MODE_OLDFILE);
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR old = me->pr_WindowPtr;
+    BPTR fh;
     char line[320];
+    me->pr_WindowPtr = (APTR)-1;
+    fh = Open((STRPTR)PREFS_FILE, MODE_OLDFILE);
+    if (!fh) fh = Open((STRPTR)(PREFS_FILE ".new"), MODE_OLDFILE);
+    me->pr_WindowPtr = old;
+    if (!fh) {
+        fh = Open((STRPTR)OLD_PREFS_FILE, MODE_OLDFILE);            /* where it was before 1.4 */
+        prefs_move = fh != 0;
+    }
     if (!fh) return;
     if (FGets(fh, (STRPTR)line, sizeof(line))) {
         int t = 0, m = 0, v = 64, x = -1, y = -1, w = 480, h = 250, dec = 0, dv = 1, ws = 0, hq = 1, vo = 0, sf = 0, ti = 0, pg = 1, eq = 0, di = 1, ag = 1;
@@ -4156,45 +4236,81 @@ static void load_prefs(void)
     Close(fh);
 }
 
-static void save_prefs(void)
+/* the settings as the file's text. settings_only: without the window's
+   place and size, to see whether any setting has changed */
+static void prefs_text(char *b, BOOL settings_only)
 {
-    BPTR fh = Open((STRPTR)PREFS_FILE, MODE_NEWFILE);
-    char line[200];
-    if (!fh) return;
-    sprintf(line, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
-            app.win ? app.win->LeftEdge : -1, app.win ? app.win->TopEdge : -1,
-            app.win ? (skin_mode ? norm_w : CW) : 480, app.win ? (skin_mode ? norm_h : CH) : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps, app.timings, app.ppcgfx, app.ps.mhi_eq, app.direct, app.armgfx);
-    FPuts(fh, (STRPTR)line);
-    FPuts(fh, (STRPTR)"mhi=");
-    FPuts(fh, (STRPTR)app.ps.mhi_driver);
-    FPuts(fh, (STRPTR)"\nskin=");
-    FPuts(fh, (STRPTR)app.skin);
-    sprintf(line, "\nskinopt=%d %d %d %d %d %d %d\n", app.skin_scale * 50, app.skin_eq, app.skin_pl,
+    struct Window *w = settings_only ? NULL : app.win;
+    sprintf(b, "%d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d %d\n", app.theme, app.mode, app.volume,
+            w ? w->LeftEdge : -1, w ? w->TopEdge : -1,
+            w ? (skin_mode ? norm_w : CW) : 480, w ? (skin_mode ? norm_h : CH) : 220, app.decoder, app.dspvis, app.winstyle, app.hq, app.visoff, app.slowfps, app.timings, app.ppcgfx, app.ps.mhi_eq, app.direct, app.armgfx);
+    strcat(b, "mhi=");
+    strcat(b, app.ps.mhi_driver);
+    strcat(b, "\nskin=");
+    strcat(b, app.skin);
+    b += strlen(b);
+    sprintf(b, "\nskinopt=%d %d %d %d %d %d %d\n", app.skin_scale * 50, app.skin_eq, app.skin_pl,
             app.shuffle, app.repeat, sk_remaining, sk_vis);
-    FPuts(fh, (STRPTR)line);
-    sprintf(line, "skinsmooth=%d\n", skinwin_smooth);
-    FPuts(fh, (STRPTR)line);
-    sprintf(line, "figs=%d\n", fig_every);
-    FPuts(fh, (STRPTR)line);
-    sprintf(line, "dsphalf=%d\n", app.ps.dsp_half);
-    FPuts(fh, (STRPTR)line);
-    if (snap_x >= 0) {
-        sprintf(line, "snap=%d %d %d %d\n", snap_x, snap_y, snap_w, snap_h);
-        FPuts(fh, (STRPTR)line);
-    }
-    sprintf(line, "paula2ahi=%d\n", paula2ahi);
-    FPuts(fh, (STRPTR)line);
-    sprintf(line, "logwin=%d\n", log_win);
-    FPuts(fh, (STRPTR)line);
-    sprintf(line, "titlemove=%d\n", title_move);
-    FPuts(fh, (STRPTR)line);
-    sprintf(line, "netwin=%d\n", src_rcvbuf_kb);
-    FPuts(fh, (STRPTR)line);
-    sprintf(line, "eq=%d %d %d %d %d %d %d %d %d %d %d %d\n", app.ps.eq_on, app.ps.eq_pre,
+    b += strlen(b);
+    sprintf(b, "skinsmooth=%d\nfigs=%d\ndsphalf=%d\n", skinwin_smooth, fig_every, app.ps.dsp_half);
+    b += strlen(b);
+    if (snap_x >= 0) sprintf(b, "snap=%d %d %d %d\n", snap_x, snap_y, snap_w, snap_h);
+    b += strlen(b);
+    /* (chosen, but it couldn't be turned on this time: still chosen) */
+    sprintf(b, "paula2ahi=%d\nlogwin=%d\ntitlemove=%d\nnetwin=%d\n", paula2ahi || paula2ahi_failed, log_win, title_move, src_rcvbuf_kb);
+    b += strlen(b);
+    sprintf(b, "eq=%d %d %d %d %d %d %d %d %d %d %d %d\n", app.ps.eq_on, app.ps.eq_pre,
             app.ps.eq_band[0], app.ps.eq_band[1], app.ps.eq_band[2], app.ps.eq_band[3], app.ps.eq_band[4],
             app.ps.eq_band[5], app.ps.eq_band[6], app.ps.eq_band[7], app.ps.eq_band[8], app.ps.eq_band[9]);
-    FPuts(fh, (STRPTR)line);
-    Close(fh);
+}
+
+static char prefs_saved[PREFS_MAX];     /* the settings in the file */
+
+/* a new file first, then it takes the old one's place: the settings are
+   never half written. (The rename: if it fails the next start reads .new) */
+static BOOL write_prefs(const char *name, const char *tmp, const char *text)
+{
+    LONG n = strlen(text);
+    BPTR fh = Open((STRPTR)tmp, MODE_NEWFILE);
+    BOOL ok;
+    if (!fh) return FALSE;
+    ok = Write(fh, (APTR)text, n) == n;
+    if (!Close(fh)) ok = FALSE;
+    if (!ok) { DeleteFile((STRPTR)tmp); return FALSE; }
+    DeleteFile((STRPTR)name);
+    return Rename((STRPTR)tmp, (STRPTR)name) != 0;
+}
+
+static void save_prefs(void)
+{
+    char *text = AllocVec(PREFS_MAX, MEMF_ANY);
+    struct Process *me = (struct Process *)FindTask(NULL);
+    APTR old = me->pr_WindowPtr;
+    if (!text) return;
+    prefs_text(text, FALSE);
+    me->pr_WindowPtr = (APTR)-1;                /* (no "please insert" requesters) */
+    if (!write_prefs(PREFS_FILE, PREFS_FILE ".new", text)) {
+        BPTR l = CreateDir((STRPTR)PREFS_DIR);  /* not there yet */
+        if (l) UnLock(l);
+        if (!write_prefs(PREFS_FILE, PREFS_FILE ".new", text))
+            write_prefs(OLD_PREFS_FILE, OLD_PREFS_FILE ".new", text);      /* no ENVARC: to write to */
+    }
+    me->pr_WindowPtr = old;
+    FreeVec(text);
+    prefs_text(prefs_saved, TRUE);
+}
+
+/* once a second: settings that were changed are saved when they have stayed
+   the same for 3 seconds (not at every step of the volume) */
+static void prefs_watch(void)
+{
+    static char last[PREFS_MAX], now[PREFS_MAX];
+    static int still;
+    prefs_text(now, TRUE);
+    if (!prefs_saved[0]) strcpy(prefs_saved, now);      /* as they were read */
+    if (strcmp(now, last)) { strcpy(last, now); still = 0; }
+    else if (still < 100) still++;
+    if ((prefs_move || strcmp(now, prefs_saved)) && still >= 3 && app.win) { prefs_move = FALSE; save_prefs(); }
 }
 
 static void default_stations(void)
@@ -4462,7 +4578,7 @@ static int real_main(int argc, char **argv)
     logwin_init();                  /* its lines are kept from the start */
     dbg("main started");
     load_prefs();
-    if (paula2ahi && !p2a_enable(1, NULL, 0)) paula2ahi = 0;
+    if (paula2ahi && !p2a_enable(1, NULL, 0)) { paula2ahi = 0; paula2ahi_failed = 1; }
     dbg("prefs read");
     norm_w = pref_w;
     norm_h = pref_h;
@@ -4585,6 +4701,7 @@ static int real_main(int argc, char **argv)
                 if (dsp_share_due && !--dsp_share_due) dsp_share();
                 if (tick_count % 2 == 0) dsp_busy_pct = dspmp3_busy();    /* 25 times a second */
                 if (app.ps.player_task) player_watch_card(&app.ps);
+                if (tick_count % 50 == 25) prefs_watch();
                 if (tick_count % 50 == 0) {     /* the player stuck in something: say where */
                     static ULONG last_beat, still;
                     static int last_state;

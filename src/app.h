@@ -45,12 +45,16 @@ extern struct App app;
 
 #define FAVS_FILE     "PROGDIR:AmiWave-Favorites.m3u"
 #define PLAYLIST_FILE "PROGDIR:AmiWave.m3u"
-#define PREFS_FILE    "PROGDIR:AmiWave.prefs"
+#define PREFS_DIR     "ENVARC:AmiWave"          /* not in AmiWave's drawer: kept when that is replaced */
+#define PREFS_FILE    PREFS_DIR "/AmiWave.prefs"
+#define OLD_PREFS_FILE "PROGDIR:AmiWave.prefs"  /* before 1.4; still read, and written without ENVARC: */
+#define PREFS_MAX     2048
 
 /* main.c */
 void app_play(LONG index);
 void app_stop(void);
 void app_playlist_changed(void);   /* redraw / fix cur after edits */
+void app_mhi_env_changed(void);    /* DSP3210MPEG or MHIMDEV were changed */
 void app_favs_changed(void);       /* the favourites changed elsewhere */
 
 /* plwin.c */

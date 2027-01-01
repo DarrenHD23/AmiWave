@@ -66,6 +66,7 @@ struct PlayerShared {
     volatile int dsp_half;      /* 68k + DSP3210: half the sample rate (next track) */
     volatile int dsp_want;      /* the player decodes with the DSP or is about to (DSP Fractal keeps off it) */
     char mhi_driver[256];       /* path of the MHI library, under lock    */
+    volatile UBYTE mhi_reopen;  /* its ENV: settings were changed: open it again */
     unsigned char mhi_lg[128];  /* MHI: spectrum read from the MP3 data   */
     volatile ULONG mhi_seq;     /* changes when mhi_lg does               */
     volatile int spec_off;      /* the visualiser is off: no MHI spectra needed */

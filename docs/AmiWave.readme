@@ -115,6 +115,13 @@ DSP3210 (AA3000+)
 - A DSP that stops or won't start no longer stops the music: the start is
   tried three times, the message says how far the DSP got, and the 68k
   decodes on from where it was.
+- Settings are safe: they are kept in ENVARC:AmiWave/, no longer in
+  AmiWave's own drawer, and saved as soon as you change them, so neither an
+  update nor a reset loses them.
+- dsp3210mpeg's options work at once: changing DSP3210MPEG or MHIMDEV in the
+  environment variables window opens the driver again, and AmiWave offers to
+  turn on Paula sound to AHI with HQUAL, which plays at half speed without
+  it on a 15 kHz screen mode.
 - Auto finds the ZZ9000: with Settings > MP3 decoder > Auto (the default)
   the card's ARM decodes by itself where aar.library is installed; see
   ZZ9000.
@@ -805,8 +812,9 @@ Controls
   V                           Visualiser on the DSP3210 on/off
   G                           Graphics: smooth true colour / classic
   I                           Show timings in the status line
-  D                           Decoder: Auto (PowerPC when WarpOS is there),
-                              68k, PowerPC. Takes effect from the next track
+  D                           Decoder: Auto (the ZZ9000, else the PowerPC,
+                              when they are there), 68k, PowerPC. Takes
+                              effect from the next track
   Close gadget / Esc          Quit
 
 You can also start it from the Shell with files: "AmiWave Music:song.mp3",
@@ -818,7 +826,13 @@ Files it keeps (next to the program)
 - AmiWave.m3u - your playlist
 - AmiWave-Favorites.m3u - favourites
 - AmiWave-Searches.txt - the radio window's last 10 searches
-- AmiWave.prefs - theme, mode, volume, window position and size
+
+The settings (theme, mode, volume, decoder, window position and so on) are
+in ENVARC:AmiWave/AmiWave.prefs, so a new AmiWave drawer doesn't lose them.
+They are saved a few seconds after you change one, and when you quit. Before
+1.4 they were in AmiWave.prefs next to the program; that file is still read
+if there is no new one. To update AmiWave, copy the new files over the old
+ones, so that the files above and your skins stay.
 
 Environment variables
 ---------------------

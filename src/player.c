@@ -1352,6 +1352,16 @@ static void mhi_release(struct Player *pl)
     for (i = 0; i < 8; i++) { mhi_buf_free(pl->mhi_keep_bufs[i]); pl->mhi_keep_bufs[i] = NULL; }
 }
 
+/* the driver's settings (ENV:) were changed: it reads them when it is opened,
+   so it is closed here, library and all */
+static void mhi_reopen(struct Player *pl)
+{
+    if (!pl->ps->mhi_reopen) return;
+    pl->ps->mhi_reopen = 0;
+    mhi_release(pl);
+    if (pl->mhi_base) { CloseLibrary(pl->mhi_base); pl->mhi_base = NULL; }
+}
+
 /* opens the MHI driver chosen in the settings (kept open between tracks) */
 static BOOL want_mhi(struct Player *pl)
 {
@@ -1360,6 +1370,7 @@ static BOOL want_mhi(struct Player *pl)
     ObtainSemaphore(&pl->ps->lock);
     aw_strlcpy(path, pl->ps->mhi_driver, sizeof(path));
     ReleaseSemaphore(&pl->ps->lock);
+    mhi_reopen(pl);
     if (pl->ps->decoder_pref != DEC_MHI || !path[0]) { mhi_release(pl); return FALSE; }
     pl->mhi_t0 = ticks50();
     pl->mhi_t_open = 0;
@@ -3393,6 +3404,7 @@ static void player_entry(void)
             else if (c == PC_STOP) {
                 /* another decoder chosen: give mhimdev's DSP back */
                 if (ps->decoder_pref != DEC_MHI) mhi_release(pl);
+                mhi_reopen(pl);
                 set_state(pl, PS_STOPPED, NULL);
             }
         }

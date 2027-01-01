@@ -181,9 +181,15 @@ static BOOL save_arc(const char *name, const char *value)
 static BOOL apply(BOOL save)
 {
     int i, bad = 0;
+    BOOL mhi = FALSE;
     keep_text();
     for (i = 0; i < NVARS; i++) {
         const char *v = value_of(i);
+        if (!strcmp(vars[i].name, "DSP3210MPEG") || !strcmp(vars[i].name, "MHIMDEV")) {
+            char was[128];
+            if (GetVar((STRPTR)vars[i].name, (STRPTR)was, sizeof(was), GVF_GLOBAL_ONLY) < 0) was[0] = 0;
+            if (strcmp(was, v)) mhi = TRUE;
+        }
         if (v[0]) {
             if (!SetVar((STRPTR)vars[i].name, (STRPTR)v, strlen(v), GVF_GLOBAL_ONLY)) bad++;
         } else
@@ -191,6 +197,7 @@ static BOOL apply(BOOL save)
         if (save && !save_arc(vars[i].name, v)) bad++;
     }
     if (bad) set_status(save ? "Some could not be saved (is ENVARC: writable?)" : "Some could not be set");
+    if (mhi) app_mhi_env_changed();
     return bad == 0;
 }
 
