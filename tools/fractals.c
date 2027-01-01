@@ -1004,7 +1004,9 @@ static BOOL arm_picture(struct Window *w, LONG punch, int theme, int shift, int 
 
 /* ---- the program ---- */
 
-int main(void)
+#include "bigstack.h"
+
+static int real_main(int argc, char **argv)
 {
     static char title[2][96];       /* the one showing and the next: Intuition keeps the pointer */
     int tsel = 0;
@@ -1435,3 +1437,5 @@ out:
     (void)version;
     return rc;
 }
+
+AW_MAIN(real_main)

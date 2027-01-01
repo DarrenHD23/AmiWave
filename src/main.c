@@ -62,11 +62,6 @@ long __oslibversion = 39;      /* auto-opened libraries: OS 3.0+ */
 #endif
 
 static const char version[] __attribute__((used)) = AW_VERSTAG("AmiWave") AW_BUILD;
-#if defined(__mc68000__) && !defined(__AROS__)
-/* libnix: at least this much stack, also when started from a Shell with
-   the usual 4 KB (the icon asks for 32 KB) */
-unsigned long __stack = 65536;
-#endif
 #ifdef __amigaos4__
 /* AmigaOS 4 gives at least this much stack, however it is started (the
    icon's 32 KB or the Shell's setting) */
@@ -4436,7 +4431,9 @@ static void say_fail(int from_wb)
     }
 }
 
-int main(int argc, char **argv)
+#include "bigstack.h"
+
+static int real_main(int argc, char **argv)
 {
     BYTE sigbit = -1;
     int rc = 20, newargs;
@@ -4712,3 +4709,5 @@ out:
     if (sigbit >= 0) FreeSignal(sigbit);
     return rc;
 }
+
+AW_MAIN(real_main)

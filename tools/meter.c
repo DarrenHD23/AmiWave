@@ -777,7 +777,9 @@ static struct NewMenu menus[] = {
     {   NM_END, 0, 0, 0, 0, 0 }
 };
 
-int main(void)
+#include "bigstack.h"
+
+static int real_main(int argc, char **argv)
 {
     struct Menu *strip = NULL;
     APTR vi = NULL;
@@ -906,3 +908,5 @@ int main(void)
     (void)version;
     return 0;
 }
+
+AW_MAIN(real_main)

@@ -40,9 +40,6 @@
 
 static const char version[] __attribute__((used)) = AW_VERSTAG("ALoadColour") " part of AmiWave";
 
-/* libnix: at least this much stack, whoever starts it (MUI wants plenty) */
-unsigned long __stack = 32768;
-
 #define SAVEVAR "AmiWave/ALoadColour"
 
 /* ---- library calls by offset ------------------------------------------ */
@@ -681,7 +678,9 @@ static void timer_close(void)
     if (tport) DeleteMsgPort(tport);
 }
 
-int main(int argc, char **argv)
+#include "bigstack.h"
+
+static int real_main(int argc, char **argv)
 {
     struct CustomClass *cc = NULL;
     struct DiskObject *icon = NULL;
@@ -784,3 +783,5 @@ out:
     if (IconBase) CloseLibrary(IconBase);
     return rc;
 }
+
+AW_MAIN(real_main)
