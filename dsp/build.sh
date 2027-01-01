@@ -55,7 +55,7 @@ AW_HALF=1 python3 "$ROOT/dsp/mp3test.py" "$W" "$V" "$ROOT"
 python3 "$ROOT/dsp/mp3atest.py" "$W" "$V" "$ROOT"
 AW_HALF=1 python3 "$ROOT/dsp/mp3atest.py" "$W" "$V" "$ROOT"
 python3 "$ROOT/dsp/juliatest.py" "$W" "$V"
-# DSP Fractal's 68k side, on this machine
+# the Fractals' sums on this machine
 gcc -Wall -O1 -fsanitize=address,undefined -I"$ROOT/src" -o fractaltest "$ROOT/dsp/fractaltest.c" -lm
 ./fractaltest
 cp DSPFractal.dsp "$ROOT/DSPFractal.dsp"

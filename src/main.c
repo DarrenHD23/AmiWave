@@ -193,6 +193,7 @@ static uint32_t *hq_fb;
 static int hq_force_full = 1;   /* next HQ frame: redraw the whole window */
 static struct PPCGfx *ppc_gfx;  /* smooth drawing on the PowerPC, when open */
 static struct AWMeter *meter;   /* for DSPMonitor, ARMMonitor and DSP Fractal */
+static int beat_heard;          /* some Fractal listens to the beat */
 static int dsp_guest;           /* DSP Fractal runs: the DSP is lent to it, the visualiser uses the CPU */
 static struct ARMGfx *arm_gfx;  /* smooth drawing on the ZZ9000's ARM, when open */
 static BOOL arm_failed, arm_scr_ok;
@@ -2633,13 +2634,16 @@ static void dsp_share(void)
 static void meter_guest(void)
 {
     struct PlayerShared *ps = &app.ps;
-    static ULONG last_beat, still, idle;
+    static ULONG last_beat, still, idle, last_listen, deaf = 1000;
     int was = dsp_guest;
     ULONG b = meter->guest_beat, bass = 0;
 
     if (b != last_beat) { last_beat = b; still = 0; }
     else if (still < 1000) still++;
     dsp_guest = b != 0 && still < 75;               /* 3 seconds without a word: it has gone */
+    if (meter->listener_beat != last_listen) { last_listen = meter->listener_beat; deaf = 0; }
+    else if (deaf < 1000) deaf++;
+    beat_heard = dsp_guest || (last_listen && deaf < 75);
     if (b && !dsp_guest) { Forbid(); if (meter->guest_beat == b) meter->guest_dsp = meter->guest_beat = 0; Permit(); }
     if (dsp_guest && dspvis_active()) dspvis_close();
     if (was && !dsp_guest) dsp_share_due = 5;       /* (it may still be closing the device) */
@@ -2649,7 +2653,7 @@ static void meter_guest(void)
     else if (++idle > 25) ps->dsp_want = 0;
     meter->dsp_wanted = ps->dsp_want;
     meter->playing = disp_state == PS_PLAYING;
-    if (!dsp_guest) return;
+    if (!beat_heard) return;
 
     if (disp_state != PS_PLAYING) ;
     else if (strncmp(disp_decoder, "MHI", 3) == 0 || strcmp(disp_decoder, "DSP decoding") == 0) {
@@ -3250,15 +3254,16 @@ static void menu_pick(UWORD code)
 }
 
 /* Snapshot windows: AmiWave's place and size, and DSP Monitor's, ARM
-   Monitor's, FPGA Temp Monitor's and DSP Fractal's if they are open on the same screen (in
+   Monitor's, FPGA Temp Monitor's and the Fractals' if they are open on the same screen (in
    ENV: and ENVARC: AmiWave/DSPMonitor.win and so on, which they read when
    they start) */
 static void save_prefs(void);
 static WORD norm_w, norm_h;        /* (set further down) */
 static void snapshot_windows(void)
 {
-    static const char *const title[4] = { "DSP Monitor", "ARM Monitor", "FPGA Temp Monitor", "DSP Fractal" };
-    static const char *const var[4] = { "AmiWave/DSPMonitor.win", "AmiWave/ARMMonitor.win", "AmiWave/FPGATempMonitor.win", "AmiWave/DSPFractal.win" };
+    static const char *const title[6] = { "DSP Monitor", "ARM Monitor", "FPGA Temp Monitor", "DSP Fractal", "ARM Fractal", "68k Fractal" };
+    static const char *const var[6] = { "AmiWave/DSPMonitor.win", "AmiWave/ARMMonitor.win", "AmiWave/FPGATempMonitor.win",
+                                         "AmiWave/DSPFractal.win", "AmiWave/ARMFractal.win", "AmiWave/Fractal68k.win" };
     char got[80];
     int k;
     if (!app.win) return;
@@ -3268,7 +3273,7 @@ static void snapshot_windows(void)
     snap_h = skin_mode ? norm_h : CH;
     save_prefs();
     aw_strlcpy(got, "Snapshot: AmiWave", sizeof(got));
-    for (k = 0; k < 4; k++) {
+    for (k = 0; k < 6; k++) {
         struct Window *w;
         char v[48];
         ULONG lock = LockIBase(0);
@@ -4570,7 +4575,7 @@ int main(int argc, char **argv)
                 WaitIO((struct IORequest *)timereq);
                 timer_pending = FALSE;
                 tick_count++;
-                app.ps.spec_off = app.visoff && !dsp_guest;    /* MHI: no spectra while nothing shows them */
+                app.ps.spec_off = app.visoff && !beat_heard;    /* MHI: no spectra while nothing shows them */
                 timing_roll();
                 if (dsp_share_due && !--dsp_share_due) dsp_share();
                 if (tick_count % 2 == 0) dsp_busy_pct = dspmp3_busy();    /* 25 times a second */

@@ -40,6 +40,11 @@ enum {
     AWA_H_RECTS             /* ARM: x, y, w, h as 16-bit pairs (2 words each) */
 };
 
+/* ARM Fractal (ARMFractal.arm): the same blocks and messages, but from
+   AWA_HQ_OFF on these words (big-endian) in place of the renderer's state */
+#define AWF_VERSION 1
+enum { AWF_MAGIC = 0, AWF_TYPE, AWF_GW, AWF_GH, AWF_TURNS, AWF_SYM, AWF_JOB = 8, AWF_LUT = 32, AWF_WORDS = 32 + 1024 };
+
 #define AWA_TAG(a, b, c, d) (((unsigned long)(a) << 24) | ((unsigned long)(b) << 16) | ((c) << 8) | (d))
 #define AWA_HELO AWA_TAG('H', 'E', 'L', 'O')   /* ARM: haddr, bytes (0: no memory) */
 #define AWA_SIZE AWA_TAG('S', 'I', 'Z', 'E')   /* 68k: bytes for the pixels; it has let go of the old ones. Answer: HELO */

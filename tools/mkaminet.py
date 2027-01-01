@@ -38,8 +38,9 @@ BUILDS = {
             "- FPGA Temp Monitor: the temperatures of the Z3660's FPGA and 68060.",
             "- MHITest: checks an MHI hardware decoder driver.",
             "- MemSpeed: times CPU and DSP3210 access to each kind of RAM.",
-            "- DSP Fractal: Julia sets worked out by the AA3000+'s DSP3210, in a",
-            "  window that moves to the beat of the music (RTG and AGA).",
+            "- DSP Fractal, ARM Fractal and 68k Fractal: 31 fractals in a window",
+            "  that move to the beat of the music, worked out by the AA3000+'s",
+            "  DSP3210, the ZZ9000's ARM or the 68k (FPU or not).",
             "- DSPTest: checks the DSP3210's MP3 decoding against the 68k's.",
         ]),
     "vampire": dict(
@@ -179,8 +180,9 @@ History
       A3000's SCSI with an accelerator; no crash on a 68060 with the buffers
       in the A3000's RAM; if the DSP stops or won't start, the 68k decodes
       on. New tool: DSPTest.
-      New: DSP Fractal (AA3000+), fractals worked out by the DSP that move
-      to the beat of the music.
+      New: DSP Fractal (AA3000+), ARM Fractal (ZZ9000) and 68k Fractal: 31
+      fractals that move to the beat of the music; zoom and move them with
+      the mouse.
       dsp3210mpeg.device (mhimdev): load figures, restarted when it stops,
       Settings > Paula sound to AHI plays its sound through AHI.
       New: PPC Monitor (classic, OS4, MorphOS) and FPGA Temp Monitor (Z3660

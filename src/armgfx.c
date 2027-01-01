@@ -183,14 +183,17 @@ void armgfx_close(struct ARMGfx *g)
     if (AARBase) { CloseLibrary(AARBase); AARBase = NULL; }
 }
 
-struct ARMGfx *armgfx_open(char *err, int errsize)
+struct ARMGfx *armgfx_open(char *err, int errsize) { return armgfx_open_app("PROGDIR:AmiWave.arm", err, errsize); }
+
+struct ARMGfx *armgfx_open_app(const char *file, char *err, int errsize)
 {
     struct ARMGfx *g;
     ULONG reason = 0;
     LONG r;
 
-    BPTR l = Lock((STRPTR)"PROGDIR:AmiWave.arm", ACCESS_READ);
-    if (!l) { aw_strlcpy(err, "AmiWave.arm is missing", errsize); return NULL; }
+    const char *name = (const char *)FilePart((STRPTR)file);
+    BPTR l = Lock((STRPTR)file, ACCESS_READ);
+    if (!l) { aw_strlcpy(err, name, errsize); strncat(err, " is missing", errsize - strlen(err) - 1); return NULL; }
     UnLock(l);
     AARBase = OpenLibrary((STRPTR)AAR_LIB_NAME, AAR_LIB_VERSION);
     if (!AARBase) { aw_strlcpy(err, "No aar.library (ZZ9000 drivers)", errsize); return NULL; }
@@ -207,13 +210,14 @@ struct ARMGfx *armgfx_open(char *err, int errsize)
     r = AAROpen(&g->h, NULL, &reason);
     if (r != AAR_OK) { g->h = NULL; aw_strlcpy(err, "The ZZ9000 has no room for an app", errsize); goto fail; }
     AARSetTags(g->h, AAR_TAG_SHARED_MIB, AWA_MAX_MIB + 1, TAG_DONE);
-    if (AARLoadFile(g->h, "PROGDIR:AmiWave.arm") != AAR_OK || AARStart(g->h, NULL, 0) != AAR_OK) {
-        aw_strlcpy(err, "AmiWave.arm didn't start", errsize);
+    if (AARLoadFile(g->h, file) != AAR_OK || AARStart(g->h, NULL, 0) != AAR_OK) {
+        aw_strlcpy(err, name, errsize);
+        strncat(err, " didn't start", errsize - strlen(err) - 1);
         goto fail;
     }
     /* the app answers with the block for the state */
     g->blk = (volatile UBYTE *)map_block(g, &g->map);
-    if (!g->blk) { aw_strlcpy(err, "AmiWave.arm doesn't answer", errsize); goto fail; }
+    if (!g->blk) { aw_strlcpy(err, name, errsize); strncat(err, " doesn't answer", errsize - strlen(err) - 1); goto fail; }
     return g;
 fail:
     armgfx_close(g);
@@ -236,11 +240,12 @@ BOOL armgfx_screen_ok(struct ARMGfx *g, struct Window *win)
 
 BOOL armgfx_busy(struct ARMGfx *g) { return g && g->pending; }
 
+static BOOL send_draw(struct ARMGfx *g);
+
 BOOL armgfx_start(struct ARMGfx *g, const struct HQState *st)
 {
     volatile ULONG *hd;
     ULONG has = 0, need = (ULONG)st->w * st->h * g->bpp;
-    AARMessage m;
     if (!g->copy_ok) return FALSE;
     if ((!g->pix || need > g->pixmap.bytes) && !grow_pixels(g, need)) return FALSE;
     hd = (volatile ULONG *)(g->blk + AWA_STATE_OFF);
@@ -266,7 +271,26 @@ BOOL armgfx_start(struct ARMGfx *g, const struct HQState *st)
     CopyMem((APTR)st->peak, (APTR)(g->blk + AWA_COL_OFF + 15), 3);
     CopyMem((APTR)st->bg, (APTR)(g->blk + AWA_COL_OFF + 18), 9);
     hd[AWA_H_HAS] = has;
-    hd[AWA_H_SEQ] = ++g->seq;
+    return send_draw(g);
+}
+
+/* the same for an app with a state of its own */
+BOOL armgfx_start_data(struct ARMGfx *g, const void *data, ULONG bytes, ULONG w, ULONG h)
+{
+    volatile ULONG *hd = (volatile ULONG *)(g->blk + AWA_STATE_OFF);
+    ULONG need = w * h * g->bpp;
+    if (!g->copy_ok || bytes > AWA_STATE_BYTES - AWA_HQ_OFF) return FALSE;
+    if ((!g->pix || need > g->pixmap.bytes) && !grow_pixels(g, need)) return FALSE;
+    hd[AWA_H_W] = w; hd[AWA_H_H] = h;
+    hd[AWA_H_PIXFMT] = g->fmt; hd[AWA_H_BPP] = g->bpp;
+    CopyMem((APTR)data, (APTR)(g->blk + AWA_HQ_OFF), bytes);
+    return send_draw(g);
+}
+
+static BOOL send_draw(struct ARMGfx *g)
+{
+    AARMessage m;
+    ((volatile ULONG *)(g->blk + AWA_STATE_OFF))[AWA_H_SEQ] = ++g->seq;
     AARSharedPublish(g->h, &g->map, 0, AWA_STATE_BYTES);
     msg_put(&m, AWA_DRAW, g->seq, 0);
     if (AARSendMessage(g->h, &m) != AAR_OK) return FALSE;
@@ -316,9 +340,10 @@ static BOOL card_copy(struct ARMGfx *g, const struct Target *t, const struct Lay
 static void show_frame(struct ARMGfx *g, struct Window *win, int cx0, int cy0, UBYTE *base, ULONG bpr)
 {
     volatile ULONG *hd = (volatile ULONG *)(g->blk + AWA_STATE_OFF);
-    const struct Layer *L = win->WLayer;
+    const struct Layer *L = win->RPort->Layer;          /* (the inner one, with GimmeZeroZero) */
+    int gzz = (win->Flags & WFLG_GIMMEZEROZERO) != 0;
     LONG ox = L->bounds.MinX + cx0, oy = L->bounds.MinY + cy0;      /* the picture on the screen */
-    LONG mx = L->bounds.MaxX - win->BorderRight, my = L->bounds.MaxY - win->BorderBottom, bx, by;
+    LONG mx = L->bounds.MaxX - (gzz ? 0 : win->BorderRight), my = L->bounds.MaxY - (gzz ? 0 : win->BorderBottom), bx, by;
     ULONG k, n = hd[AWA_H_NRECTS], a = hd[AWA_H_BOX], b = hd[AWA_H_BOX2];
     struct Target t;
 
@@ -364,11 +389,11 @@ BOOL armgfx_finish(struct ARMGfx *g, struct Window *win, int cx0, int cy0)
     tags[0].ti_Tag = LBMI_BYTESPERROW; tags[0].ti_Data = (ULONG)&bpr;
     tags[1].ti_Tag = LBMI_BASEADDRESS; tags[1].ti_Data = (ULONG)&base;
     tags[2].ti_Tag = TAG_DONE;
-    lock_layer(g->layers, win->WLayer);
+    lock_layer(g->layers, win->RPort->Layer);
     lk = cgx_lock(win->RPort->BitMap, tags);
     if (lk && base) show_frame(g, win, cx0, cy0, (UBYTE *)base, bpr);
     if (lk) cgx_unlock(lk);
-    unlock_layer(g->layers, win->WLayer);
+    unlock_layer(g->layers, win->RPort->Layer);
     return lk != NULL;
 }
 

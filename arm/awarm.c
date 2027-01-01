@@ -1,6 +1,9 @@
 /*
  * AmiWave ARM renderer (AAR app, A32, freestanding) - see src/awarm.h.
  * Runs hqrender.c, rgbgfx.c and viz.c natively on the ZZ9000's second core.
+ *
+ * With -DAW_FRACTAL it is ARMFractal.arm instead: the Fractals' formulas and
+ * drawing (tools/fractalcalc.h, tools/fractal.h) for tools/fractals.c.
  */
 #include <stddef.h>
 #include <stdint.h>
@@ -9,9 +12,13 @@
 #include "awarm.h"
 #include "awversion.h"
 
+#ifdef AW_FRACTAL
+static const char version[] __attribute__((used)) = AW_VERSTAG("ARMFractal.arm");
+#else
 static const char version[] __attribute__((used)) = AW_VERSTAG("AmiWave.arm");
 #include "hqrender.h"
 #include "viz.h"
+#endif
 
 AAR_NOTE(256u * 1024u, 0, 0, 0)
 
@@ -89,11 +96,13 @@ static uint8_t *pix;            /* the converted pixels */
 static uint32_t pix_bytes;
 static uint32_t *fb;            /* the renderer's own ARGB picture */
 static uint32_t fb_w, fb_h;
+#ifndef AW_FRACTAL
 static struct HQState st;
 static struct Viz viz;
 static int lit[64], peakrow[64];
 static short scope[256];
 static unsigned char cols[27];
+#endif
 
 /* one pixel 0xAARRGGBB into the screen's format (CyberGraphX numbering) */
 static void convert(uint8_t *d, const uint32_t *s, uint32_t n, uint32_t fmt)
@@ -119,6 +128,65 @@ static void convert(uint8_t *d, const uint32_t *s, uint32_t n, uint32_t fmt)
     }
 }
 
+#ifdef AW_FRACTAL
+typedef uint32_t ULONG; typedef int32_t LONG; typedef uint16_t UWORD; typedef int16_t WORD; typedef uint8_t UBYTE;
+#define GW_MAX 640
+#define GH_MAX 480
+#include "../tools/fractal.h"
+#define FC_NAME calc_line
+#define FC_FLOAT
+#include "../tools/fractalcalc.h"
+
+static UWORD *grid;
+static ULONG *answer;
+
+/* the whole picture: worked out, coloured and in the screen's format */
+static uint32_t draw(void)
+{
+    volatile uint8_t *h = blk + AWA_STATE_OFF;
+    const volatile uint8_t *d = blk + AWA_HQ_OFF;
+    uint32_t w = rd(h, AWA_H_W), ht = rd(h, AWA_H_H), fmt = rd(h, AWA_H_PIXFMT), bpp = rd(h, AWA_H_BPP), i;
+    uint32_t type = rd(d, AWF_TYPE), gw = rd(d, AWF_GW), gh = rd(d, AWF_GH), turns = rd(d, AWF_TURNS), sym = rd(d, AWF_SYM);
+    static ULONG lut[NLUT];
+    static const struct FType *tables_for;
+    struct FJob job;
+    struct Frac f;
+
+    if (rd(d, AWF_MAGIC) != AWF_VERSION || type >= (uint32_t)NTYPES || gw < 8 || gw > GW_MAX || gh < 8 || gh > GH_MAX ||
+        ((gw | gh) & 1u) || turns < 2 || turns > TURNS_MAX) return 1;
+    if (!w || !ht || w > 4096u || ht > 4096u || bpp < 2u || bpp > 4u || w * ht * bpp > pix_bytes) return 3;
+    if (!grid) grid = (UWORD *)malloc(GW_MAX * GH_MAX * 2u);
+    if (!answer) answer = (ULONG *)malloc(GW_MAX * GH_MAX * 6u);
+    if (w != fb_w || ht != fb_h) {
+        free(fb);
+        fb = (uint32_t *)malloc(w * ht * 4u);
+        fb_w = fb ? w : 0;
+        fb_h = fb ? ht : 0;
+    }
+    if (!grid || !answer || !fb) return 2;
+    for (i = 0; i < FJOB_LONGS; i++) ((ULONG *)&job)[i] = rd(d, AWF_JOB + (int)i);
+    if (job.points + 2 != gw || job.lines + 2 != (sym ? gh / 2 : gh) || job.turns + 2 != turns) return 1;
+    for (i = 0; i < NLUT; i++) lut[i] = rd(d, AWF_LUT + (int)i);
+    if (tables_for != &ftype[type]) { tables_for = &ftype[type]; make_tables(tables_for); }
+
+    for (i = 0; i < job.lines + 2; i++) calc_line(&job, (int)i, answer + i * (gw + gw / 2));
+    take_grid(grid, answer, (int)gw, (int)gh, (int)turns, ftype[type].kernel, (int)sym);
+    f.was = f.now = grid;
+    f.gw = (int)gw;
+    f.gh = (int)gh;
+    draw_pixels(&f, 256, 4096, 0, 0, (int)w, (int)ht, 1, lut, fb, 0, 0, (int)w);
+
+    for (i = 0; i < ht; i++) convert(pix + i * w * bpp, fb + i * w, w, fmt);
+    aar_publish(pix, (uint64_t)ht * w * bpp);
+    wr(h, AWA_H_PITCH, w * bpp);
+    wr(h, AWA_H_BOX, 0);
+    wr(h, AWA_H_BOX2, (w << 16) | ht);
+    wr(h, AWA_H_RECTS, 0);
+    wr(h, AWA_H_RECTS + 1, (w << 16) | ht);
+    wr(h, AWA_H_NRECTS, 1);
+    return 0;
+}
+#else
 static void swap_words(void *p, uint32_t bytes)
 {
     uint32_t *w = (uint32_t *)p, i;
@@ -237,6 +305,7 @@ static uint32_t draw(void)
     }
     return 0;
 }
+#endif
 
 static void send(uint32_t tag, uint32_t a, uint32_t b)
 {

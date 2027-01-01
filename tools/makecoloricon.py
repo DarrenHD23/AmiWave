@@ -389,16 +389,15 @@ def write_glow(classic_path, out_path, size=48, draw=render):
         f.write(base + b"FORM" + struct.pack(">I", len(form)) + form)
 
 
-def render_fractal(size, selected=False):
+def render_fractal(size, selected=False, c=complex(-0.7269, 0.1889), stops=None, scale=3.0):
     """DSP Fractal: a Julia set filling the AmiWave tile"""
     n = size * 3
-    stops = ((0.0, (24, 10, 60)), (0.30, (112, 32, 160)), (0.52, (240, 64, 144)), (0.72, (255, 156, 28)), (0.9, (255, 244, 190)), (1.0, (120, 220, 255)))
+    stops = stops or ((0.0, (24, 10, 60)), (0.30, (112, 32, 160)), (0.52, (240, 64, 144)), (0.72, (255, 156, 28)), (0.9, (255, 244, 190)), (1.0, (120, 220, 255)))
     im = Image.new("RGB", (n, n))
     a = 0.5
-    c = complex(-0.7269, 0.1889)
     for y in range(n):
         for x in range(n):
-            z = complex((x + 0.5) / n - 0.5, (y + 0.5) / n - 0.5) * 3.0 * complex(math.cos(a), math.sin(a))
+            z = complex((x + 0.5) / n - 0.5, (y + 0.5) / n - 0.5) * scale * complex(math.cos(a), math.sin(a))
             k = 0
             while k < 60 and abs(z) < 8:
                 z = z * z + c
@@ -441,6 +440,12 @@ if __name__ == "__main__":
         write_glow("extras/%s.info" % name, "extras/%s-glow.info" % name,
                    draw=lambda sz, sel=False, l=label: render_chip(sz, l, sel))
     write_glow("extras/DSPFractal.info", "extras/DSPFractal-glow.info", draw=render_fractal)
+    write_glow("extras/ARMFractal.info", "extras/ARMFractal-glow.info", draw=lambda sz, sel=False: render_fractal(
+        sz, sel, complex(0.285, 0.013), ((0.0, (4, 32, 56)), (0.35, (0, 128, 120)), (0.55, (64, 216, 144)), (0.75, (240, 216, 80)),
+                                         (1.0, (255, 250, 220))), 2.9))
+    write_glow("extras/Fractal68k.info", "extras/Fractal68k-glow.info", draw=lambda sz, sel=False: render_fractal(
+        sz, sel, complex(-0.123, 0.745), ((0.0, (32, 0, 0)), (0.35, (170, 20, 0)), (0.55, (240, 80, 0)), (0.75, (255, 176, 16)),
+                                          (1.0, (255, 255, 190))), 2.8))
     mprev = Image.new("RGBA", (64 * 8 + 70, 64), (170, 170, 170, 255))
     for i, (l, sel) in enumerate((("DSP", False), ("DSP", True), ("ARM", False), ("ARM", True), ("PPC", False), ("PPC", True),
                                     ("FPGA", False), ("FPGA", True))):

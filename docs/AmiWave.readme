@@ -113,8 +113,9 @@ DSP3210 (AA3000+)
 - A DSP that stops or won't start no longer stops the music: the start is
   tried three times, the message says how far the DSP got, and the 68k
   decodes on from where it was.
-- DSP Fractal, a new Workbench program: fractals worked out by the DSP that
-  move to the beat of the music. See DSP Fractal.
+- DSP Fractal, a new Workbench program: 31 fractals worked out by the DSP
+  that move to the beat of the music. With brothers for the ZZ9000's ARM and
+  for any 68k; see The Fractals.
 - DSPTest, a new Shell tool, checks the DSP's work against the 68k's: see
   Tools.
 
@@ -449,32 +450,75 @@ classic archive; PPC Monitor with the classic, OS4 and MorphOS archives:
 All of them show the recent past as a graph that fits its scale to what it
 shows, and keep their place with Snapshot window (Amiga-S).
 
-DSP Fractal
------------
+The Fractals
+------------
 
-DSPFractal (classic archive, for the AA3000+) shows Julia sets in a window
-on Workbench. The DSP3210 works out the fractal, some thousands of points up
-to about 12 times a second; the 68k only colours them in. Start it from its
-icon and size the window as you like.
+Three programs in the classic archive that fill a window on Workbench with
+moving fractals. They look and work alike; what differs is who does the
+sums:
 
-- With AmiWave playing, it moves to the beat: the picture jumps closer and
-  its colours race on each beat, and the bass changes its shape. Without
-  music (or without AmiWave) it drifts along slowly.
-- The DSP is shared by itself. While DSP Fractal runs, AmiWave's spectrum
-  analyser uses the CPU instead of the DSP, and goes back when you close it.
-  When AmiWave decodes with the DSP (68k + DSP3210, or dsp3210mpeg.device),
-  DSP Fractal lets go of it: the last picture keeps moving to the music, and
-  new ones come when the DSP is free again. The window's title says so.
-- Colours: smooth true colour on RTG screens of 15 bits and more; on AGA and
-  256 colour screens, the closest colours the screen can give. The Colours
-  menu has six sets (Amiga-1 to 6).
-- It runs at a lower priority than the music and keeps to well under half of
-  the CPU: in a large window it draws bigger pixels instead.
-- Snapshot window (Amiga-S), or AmiWave's own, keeps its place and size.
+- DSPFractal (window "DSP Fractal"): the AA3000+'s DSP3210. The 68k only
+  colours the points in. Needs Thomas Winischhofer's DSP3210 drivers and
+  DSPFractal.dsp in the same drawer.
+- ARMFractal (window "ARM Fractal"): the ZZ9000's ARM, which draws the whole
+  picture as well, so it is the sharpest of the three. Needs the ZZ9000
+  drivers with aar.library (as AmiWave's ARM drawing does), a 15 bit or
+  deeper screen on the card, and ARMFractal.arm in the same drawer.
+- Fractal68k (window "68k Fractal"): any Amiga with a 68020 or better. It
+  uses the FPU if there is one (the title says so); without, it does the
+  sums with integers, which don't reach as far when zooming in.
 
-It needs AmigaOS 3.1, Thomas Winischhofer's DSP3210 drivers, and
-DSPFractal.dsp in the same drawer. Its DSP program follows the same rules as
-AmiWave's: code in the DSP's on-chip RAM doesn't touch the Amiga's memory.
+All need AmigaOS 3.1, and draw in true colour on RTG screens of 15 bits and
+more; DSPFractal and Fractal68k also work on AGA and 256 colour screens,
+with the closest colours the screen can give.
+
+They move to the beat of what AmiWave plays: the picture jumps closer and
+its colours race on each beat, and the bass changes its shape. Beat in the
+menu sets how much (Gentle, Normal, Wild). Without music they drift along.
+
+31 fractals, in the Fractal menu:
+
+- Shapes (20): Julia sets of many formulas, which change all the time: Julia
+  Voyage, Douady's Rabbit, Dendrite, San Marco, Spiral Galaxy, Dragon,
+  Golden Swirl, Serpent, Ship's Mast, Celtic Beads, Snow Cross, Crown,
+  Arrowhead, Triskelion, Pinwheel, Starfish, Phoenix, Stained Glass, Flower
+  Chain and Newton's Lace.
+- Sets to fly into (11): Mandelbrot and its relatives, up to 250 times
+  closer: Mandelbrot, Cubic, Quartic and Quintic Set, Tricorn, Burning Ship,
+  Celtic Set, Buffalo, Heart Set, Split Ship and Barnsley's Gate.
+- Random (Amiga-R) goes from one to another by itself, on a beat; Next
+  (Amiga-N or the space bar) does it now.
+
+Moving around:
+
+  Drag with the mouse
+      move the picture
+  Double click
+      closer, to that place
+  Mouse wheel
+      closer and further, where the pointer is
+  Cursor keys, + and -
+      move, closer and further
+  View > Whole picture (Amiga-0)
+      back to the start
+  View > Move by itself (Amiga-A)
+      the program flies again
+
+Once you move it yourself it stays where you put it, still dancing to the
+beat.
+
+Colours: twelve sets, or a new one with each fractal (Amiga-C).
+
+They run at a lower priority than the music, and draw bigger pixels in a
+large window rather than take too much of the CPU. Snapshot window
+(Amiga-S), or AmiWave's own, keeps the place and size.
+
+DSP Fractal shares the DSP by itself. While it runs, AmiWave's spectrum
+analyser uses the CPU, and goes back when you close it. When AmiWave decodes
+with the DSP (68k + DSP3210, or dsp3210mpeg.device), DSP Fractal lets go of
+it: the last picture keeps moving to the music, and new ones come when the
+DSP is free again. DSP Monitor shows the load and which fractal it is, ARM
+Monitor the ARM's.
 
 Tools
 -----

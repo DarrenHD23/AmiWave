@@ -10,7 +10,7 @@
 #include <exec/semaphores.h>
 
 #define AW_METER_NAME    "AmiWave meter"
-#define AW_METER_VERSION 4
+#define AW_METER_VERSION 5
 
 struct AWMeter {
     struct SignalSemaphore sem;     /* ln_Name = AW_METER_NAME */
@@ -38,7 +38,20 @@ struct AWMeter {
     ULONG dsp_wanted;               /* AmiWave decodes with the DSP or is about to: let go of it */
     ULONG guest_beat;               /* counts up while the guest runs; 0: none */
     ULONG guest_dsp;                /* the guest has the DSP */
+    /* version 5 */
+    ULONG listener_beat;            /* as guest_beat, for programs that only want the beat (ARM and 68k Fractal) */
 };
+
+/* DSP Fractal's own, for DSP Monitor: under a public semaphore while it runs */
+#define FRACTAL_METER_NAME    "AmiWave DSP Fractal"
+#define FRACTAL_METER_VERSION 1
+struct FractalMeter {
+    struct SignalSemaphore sem;
+    ULONG version;
+    LONG  pct;                      /* how busy it keeps the DSP, 0..100; -1: it hasn't got it */
+    char  what[40];                 /* the fractal it works out */
+};
+
 #define AW_DEC_IMDCT 1              /* the DSP does the IMDCT as well as the synthesis */
 #define AW_DEC_HALF  2              /* half quality */
 

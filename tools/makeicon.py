@@ -10,6 +10,8 @@ FONT = {   # 3x5 letters
     'R': ["110", "101", "110", "101", "101"], 'M': ["101", "111", "111", "101", "101"],
     'F': ["111", "100", "110", "100", "100"], 'G': ["011", "100", "101", "101", "011"],
     'C': ["011", "100", "100", "100", "011"],
+    '6': ["011", "100", "111", "101", "111"], '8': ["111", "101", "111", "101", "111"],
+    'K': ["101", "101", "110", "101", "101"],
 }
 
 def chip(label, selected=False):
@@ -126,6 +128,9 @@ open("extras/DSPMonitor.info", "wb").write(diskobject(3, False))
 open("extras/DSPFractal.info", "wb").write(diskobject(3, False))
 KIND = "ARM"
 open("extras/ARMMonitor.info", "wb").write(diskobject(3, False))
+open("extras/ARMFractal.info", "wb").write(diskobject(3, False))
+KIND = "68K"
+open("extras/Fractal68k.info", "wb").write(diskobject(3, False))
 KIND = "PPC"
 open("extras/PPCMonitor.info", "wb").write(diskobject(3, False))
 KIND = "FPGA"

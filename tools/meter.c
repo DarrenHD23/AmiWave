@@ -181,6 +181,9 @@ static int measure(char *text)
 {
     struct Device *dev;
     struct AWMeter *m;
+    struct FractalMeter *fm;
+    char gwhat[40];
+    int gpct = -1;
     ULONG opens = 0, active = 0, frames = 0, us = 0, ms = now_ms(), dt, mpeg = 0, mode = 0, guest = 0;
     LONG dec = -1;
     int pct = 0, mp;
@@ -193,7 +196,13 @@ static int measure(char *text)
     m = (struct AWMeter *)FindSemaphore((STRPTR)AW_METER_NAME);
     if (m && m->version >= 1) { active = m->dsp_active; frames = m->dsp_frames; us = m->dsp_us_per_frame; }
     if (m && m->version >= 2) { dec = m->dec_pct; mode = m->dec_mode; }
-    if (m && m->version >= 4) guest = m->guest_dsp;
+    fm = (struct FractalMeter *)FindSemaphore((STRPTR)FRACTAL_METER_NAME);
+    if (fm && fm->version >= 1 && fm->pct >= 0) {
+        guest = 1;
+        gpct = (int)fm->pct;
+        memcpy(gwhat, fm->what, sizeof(gwhat));
+        gwhat[sizeof(gwhat) - 1] = 0;
+    }
     Permit();
 
     dt = ms - last_ms;
@@ -227,8 +236,8 @@ static int measure(char *text)
     else if (guest && opens) {
         strcpy(label, "DSP Fractal");
         source = 11;
-        strcpy(text, "Working out a fractal");
-        pct = -1;
+        sprintf(text, "Working out: %s", gwhat);
+        pct = gpct;
     }
     else if (opens) { strcpy(text, "In use by another program"); pct = -1; }
     else strcpy(text, "Idle");

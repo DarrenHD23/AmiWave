@@ -1,32 +1,45 @@
 /*
- * DSP Fractal - the picture's sums, integers only and nothing of the Amiga in
- * them (dsp/fractaltest.c runs them on any machine).
+ * The Fractals (DSP Fractal, ARM Fractal, 68k Fractal) - the picture's sums,
+ * integers only and nothing of the Amiga in them (dsp/fractaltest.c runs them
+ * on any machine).
  *
- * The DSP says for each point of a small grid how long z -> z*z + c took to
- * leave and |z|^2 there; that becomes one smooth number a point (0..65535,
- * 65535: never left). The window's pixels are drawn from two such grids, the
- * one before and the newest, blended in time and between the points, and a
- * table gives the colours: so the picture moves at the window's rate, not at
- * the DSP's.
+ * The DSP (or fractalcalc.h, on the 68k and the ARM) says for each point of a
+ * small grid how long it took to leave and |z|^2 there; that becomes one
+ * smooth number a point (0..65535, 65535: never left). The window's pixels
+ * are drawn from two such grids, the one before and the newest, blended in
+ * time and between the points, moved and zoomed to where the view is by now,
+ * and a table gives the colours: so the picture moves at the window's rate,
+ * not at the DSP's.
  */
 #ifndef AW_FRACTAL_H
 #define AW_FRACTAL_H
 
 #include "../src/tables.h"
 
+#pragma GCC diagnostic ignored "-Wunused-function"      /* not every program uses all of it */
+#pragma GCC diagnostic ignored "-Wunused-variable"
+#pragma GCC diagnostic ignored "-Wunused-const-variable"
+
+#ifndef GW_MAX
 #define GW_MAX   160            /* points a line: on-chip RAM (gendspjulia.py) */
 #define GH_MAX   128
+#endif
 #define GW_MIN   48
-#define TURNS    32             /* of 2 steps each */
+#define TURNS_MAX 120
 #define INSIDE   65535
 #define NLUT     1024           /* colours: a value >> 6 */
 
-/* the DSP's job, as at data_input in gendspjulia.py */
+/* the formulas, as KERNELS in gendspjulia.py */
+enum { K_QUAD, K_TRICORN, K_SHIP, K_CELTIC, K_BUFFALO, K_HEART, K_PERPSHIP, K_CUBIC, K_QUARTIC, K_QUINTIC, K_PHOENIX,
+       K_BARNSLEY1, K_BARNSLEY2, K_NEWTON };
+
+/* a job, as at data_input in gendspjulia.py */
 struct FJob {
     ULONG seq, points, lines, turns;
     ULONG cx, cy, x, y, dxx, dxy, dyx, dyy;     /* IEEE floats */
-    ULONG longs, out;
+    ULONG longs, kind, out;
 };
+#define FJOB_LONGS 15
 
 /* log2(v) * 256 */
 static long log2q(ULONG v)
@@ -54,6 +67,16 @@ static ULONG ieee(LONG v, int q)
     return s | (ULONG)e << 23 | ((m >> 8) & 0x7fffff);
 }
 
+/* and back */
+static LONG unieee(ULONG b, int q)
+{
+    int e = (int)(b >> 23 & 255) - 127 - 23 + q;
+    LONG m = (LONG)((b & 0x7fffff) | 0x800000);
+    if (!(b << 1) || e < -24) return 0;
+    m = e >= 0 ? m << (e > 7 ? 7 : e) : m >> -e;
+    return b >> 31 ? -m : m;
+}
+
 /* the sine of a (65536 a turn), times 32767 */
 static LONG fsin(ULONG a)
 {
@@ -63,53 +86,175 @@ static LONG fsin(ULONG a)
 }
 #define fcos(a) fsin((a) + 16384)
 
-/* fill in a job: a grid gw x gh (only its upper half is asked for), c on the
-   edge of the Mandelbrot set's big heart at angle th, pushed out by push
-   (4096: on the edge itself), the view turned by rot */
-static void make_job(struct FJob *j, int gw, int gh, ULONG th, LONG push, ULONG rot)
+/* ---- the types ----------------------------------------------------------- */
+
+#define Q28(v) ((LONG)((v) * 268435456.0))      /* (constants only: worked out by the compiler) */
+#define F_POINT  1              /* c is the point: the whole set, flown into */
+#define F_SYM    2              /* looks the same turned by half (while 0,0 is in the middle) */
+#define F_TURN   4              /* turns slowly */
+#define F_HEART  8              /* c travels round the Mandelbrot set's big heart */
+
+struct FSpot { LONG x, y; int deep; };          /* somewhere to fly to, and how far: octaves * 16 */
+struct FType {
+    const char *name;
+    UBYTE kernel, flags, turns, dens;           /* dens: how close the colours follow each other */
+    LONG cx, cy, r;                             /* c, and how far it wanders; F_POINT: the middle at first */
+    LONG h;                                     /* the view's height at first */
+    int deep;                                   /* how far to zoom in, octaves * 16 */
+    struct FSpot spot[4];
+};
+
+#define J(n, k, f, x, y, r, h, d) { n, k, f, 32, 10, Q28(x), Q28(y), Q28(r), Q28(h), d, { { 0, 0, 0 } } }
+#define JK(n, k, f, x, y, r, h, d) { n, k, f, 44, 10, Q28(x), Q28(y), Q28(r), Q28(h), d, { { 0, 0, 0 } } }
+#define SP(x, y, d) { Q28(x), Q28(y), d }
+static const struct FType ftype[] = {
+    J("Julia Voyage",    K_QUAD, F_SYM | F_TURN | F_HEART, 0, 0, 0, 2.6, 20),
+    J("Douady's Rabbit", K_QUAD, F_SYM | F_TURN, -0.123, 0.745, 0.02, 2.5, 28),
+    J("Dendrite",        K_QUAD, F_SYM | F_TURN, 0.0, 1.0, 0.03, 2.6, 32),
+    J("San Marco",       K_QUAD, F_SYM | F_TURN, -0.75, 0.02, 0.03, 2.4, 32),
+    J("Spiral Galaxy",   K_QUAD, F_SYM | F_TURN, -0.7269, 0.1889, 0.012, 2.4, 40),
+    J("Dragon",          K_QUAD, F_SYM | F_TURN, -0.8, 0.156, 0.015, 2.4, 40),
+    J("Golden Swirl",    K_QUAD, F_SYM | F_TURN, 0.285, 0.01, 0.01, 2.5, 32),
+    JK("Serpent",        K_TRICORN, F_SYM | F_TURN, -0.765, -0.101, 0.03, 2.8, 24),
+    JK("Ship's Mast",    K_SHIP, F_SYM, 0.625, -0.962, 0.02, 3.0, 24),
+    JK("Celtic Beads",   K_CELTIC, F_SYM | F_TURN, -0.29, -0.62, 0.04, 2.9, 24),
+    JK("Snow Cross",     K_BUFFALO, F_SYM | F_TURN, -0.915, 0.134, 0.03, 3.4, 28),
+    JK("Crown",          K_HEART, 0, -0.81, 0.163, 0.04, 2.8, 24),
+    JK("Arrowhead",      K_PERPSHIP, 0, 0.263, 0.601, 0.03, 2.8, 24),
+    JK("Triskelion",     K_CUBIC, F_TURN, 0.559, 0.195, 0.04, 2.6, 28),
+    JK("Pinwheel",       K_QUARTIC, F_SYM | F_TURN, 0.047, 0.778, 0.04, 2.5, 28),
+    JK("Starfish",       K_QUINTIC, F_TURN, 0.714, 0.32, 0.04, 2.5, 28),
+    JK("Phoenix",        K_PHOENIX, F_TURN, 0.502, -0.99, 0.03, 2.9, 24),
+    JK("Stained Glass",  K_BARNSLEY1, F_TURN, -1.081, -0.214, 0.03, 2.8, 24),
+    JK("Flower Chain",   K_BARNSLEY2, F_TURN, 1.02, 1.181, 0.03, 2.8, 24),
+    { "Newton's Lace",   K_NEWTON, F_TURN, 32, 14, 0, 0, Q28(0.13), Q28(3.0), 48, { { 0, 0, 0 } } },
+    { "Mandelbrot",      K_QUAD, F_POINT, 32, 16, Q28(-0.65), 0, 0, Q28(2.5), 0,
+      { SP(-0.7453, 0.1127, 128), SP(0.2823, 0.01, 96), SP(-1.40254, 0.00183, 112), SP(-0.0885, 0.6545, 112) } },
+    { "Cubic Set",       K_CUBIC, F_POINT, 44, 14, 0, 0, 0, Q28(2.8), 0,
+      { SP(-0.54321, -0.63165, 104), SP(0.24177, 0.7456, 104) } },
+    { "Quartic Set",     K_QUARTIC, F_POINT, 40, 14, Q28(-0.1), 0, 0, Q28(2.6), 0,
+      { SP(-0.90292, 0.19361, 104), SP(0.68695, 0.80518, 104) } },
+    { "Quintic Set",     K_QUINTIC, F_POINT, 40, 14, 0, 0, 0, Q28(2.5), 0,
+      { SP(-0.58351, -0.8161, 104), SP(0.82273, 0.74817, 104) } },
+    { "Tricorn",         K_TRICORN, F_POINT, 44, 16, 0, 0, 0, Q28(3.6), 0,
+      { SP(-1.39678, 0.00286, 112), SP(-1.19394, 0.07836, 96) } },
+    { "Burning Ship",    K_SHIP, F_POINT, 44, 16, Q28(-0.45), Q28(-0.45), 0, Q28(3.0), 0,
+      { SP(-1.762, -0.028, 80), SP(0.76984, -1.22101, 96) } },
+    { "Celtic Set",      K_CELTIC, F_POINT, 44, 16, Q28(-0.6), 0, 0, Q28(3.0), 0,
+      { SP(-1.27622, 0.35049, 88), SP(-1.48366, 0.62842, 72) } },
+    { "Buffalo",         K_BUFFALO, F_POINT, 44, 16, Q28(-0.6), Q28(-0.35), 0, Q28(3.0), 0,
+      { SP(-1.74712, -0.00119, 104), SP(-1.03906, 0.05983, 88) } },
+    { "Heart Set",       K_HEART, F_POINT, 44, 16, Q28(-0.4), 0, 0, Q28(3.0), 0,
+      { SP(-0.468, 0.76076, 104), SP(0.39029, 1.05069, 104) } },
+    { "Split Ship",      K_PERPSHIP, F_POINT, 44, 16, Q28(-0.6), 0, 0, Q28(2.9), 0,
+      { SP(-1.39454, 0.00089, 104), SP(0.33056, -0.56772, 104) } },
+    { "Barnsley's Gate", K_BARNSLEY1, F_POINT, 44, 12, 0, 0, 0, Q28(3.4), 0,
+      { SP(-1.0795, 0.45175, 56), SP(-0.95201, 0.8571, 56) } },
+};
+#undef J
+#undef JK
+#undef SP
+#define NTYPES   ((int)(sizeof(ftype) / sizeof(ftype[0])))
+#define NJULIAS  20             /* the first ones; the rest have F_POINT */
+#define SPOTS(t) ((t)->spot[3].deep ? 4 : (t)->spot[2].deep ? 3 : (t)->spot[1].deep ? 2 : 1)
+
+/* ---- where one looks --------------------------------------------------- */
+
+struct FView { LONG x, y, h; ULONG rot; };      /* the middle, the height (both * 2^28), 65536 a turn */
+
+/* h / 2^(lz / 65536) */
+static LONG zoomed(LONG h, LONG lz)
 {
-    int small = gh < gw ? gh : gw;
-    LONG d = (LONG)((27L << 20) / 10) / small;            /* Q20: 2.7 across the shorter side */
-    LONG cx = fcos(th) / 2 - fcos(th * 2) / 4, cy = fsin(th) / 2 - fsin(th * 2) / 4;    /* Q15 */
-    LONG dx = (d * (fcos(rot) >> 1)) >> 14, dy = (d * (fsin(rot) >> 1)) >> 14;
-    j->points = gw - 2;
-    j->lines = gh / 2 - 2;
-    j->turns = TURNS - 2;
-    j->longs = gw - 1;
-    j->cx = ieee(cx * push, 27);
-    j->cy = ieee(cy * push, 27);
-    j->dxx = ieee(dx, 20);
-    j->dxy = ieee(dy, 20);
-    j->dyx = ieee(-dy, 20);
-    j->dyy = ieee(dx, 20);
-    /* the point before the first; the grid's middle is 0,0 (Q21: halves) */
-    j->x = ieee(-(gw - 1) * dx + (gh - 1) * dy - 2 * dx, 21);
-    j->y = ieee(-(gw - 1) * dy - (gh - 1) * dx - 2 * dy, 21);
+    ULONG f, p;
+    if (lz < 0) lz = 0;
+    h >>= lz >> 16;
+    f = (ULONG)(lz & 65535) >> 1;                       /* 2^-f, f 0..1, to 3/10000 */
+    p = 32768 - (((22683 - (((7609 - ((1311 * f) >> 15)) * f) >> 15)) * f) >> 15);
+    return (LONG)(((long long)h * (LONG)p) >> 15);
 }
+
+/* dx, dy across a view, turned with it */
+static void turned(LONG dx, LONG dy, ULONG rot, LONG *ox, LONG *oy)
+{
+    LONG c = fcos(rot), s = fsin(rot);
+    *ox = (LONG)(((long long)dx * c - (long long)dy * s) >> 15);
+    *oy = (LONG)(((long long)dx * s + (long long)dy * c) >> 15);
+}
+
+/* what 4 bits before the point can hold (a very wide window's corners) */
+static LONG in8(long long v) { return v > 0x7fffffffLL ? 0x7fffffffL : v < -0x7fffffffLL ? -0x7fffffffL : (LONG)v; }
+
+/* fill in a job: a grid gw x gh over the view v (sym: its upper half only) */
+static void make_job(struct FJob *j, const struct FType *t, int gw, int gh, const struct FView *v, LONG cx, LONG cy,
+                     int turns, int sym)
+{
+    LONG d = v->h / gh, dx, dy;
+    turned(d, 0, v->rot, &dx, &dy);
+    j->points = gw - 2;
+    j->lines = (sym ? gh / 2 : gh) - 2;
+    j->turns = turns - 2;
+    j->longs = gw - 1;
+    j->kind = t->kernel * 2 + (t->flags & F_POINT ? 1 : 0);
+    j->cx = ieee(cx, 28);
+    j->cy = ieee(cy, 28);
+    j->dxx = ieee(dx, 28);
+    j->dxy = ieee(dy, 28);
+    j->dyx = ieee(-dy, 28);
+    j->dyy = ieee(dx, 28);
+    /* the point before the first */
+    j->x = ieee(in8((long long)v->x - ((long long)(gw + 1) * dx - (long long)(gh - 1) * dy) / 2), 28);
+    j->y = ieee(in8((long long)v->y - ((long long)(gw + 1) * dy + (long long)(gh - 1) * dx) / 2), 28);
+}
+
+/* ---- what comes back --------------------------------------------------- */
 
 static WORD f_frac[14 * 64];            /* |z|^2 -> how far past the edge it got, steps * 256 */
-static UWORD f_curve[TURNS * 2 * 16 + 1];   /* steps * 16 -> value */
+#define NCURVE (TURNS_MAX * 2 * 16)
+static UWORD f_curve[NCURVE + 1];       /* steps * 16 -> value */
+static int f_per = 2;                   /* steps a turn */
 
-static void make_tables(void)
+/* for each type its own */
+static void make_tables(const struct FType *t)
 {
-    int i;
+    static const UWORD deg[14] = { 256, 256, 256, 256, 256, 256, 256, 406, 512, 594, 256, 0, 0, 256 };  /* log2 of the power */
+    int i, k = t->kernel, bar = k == K_BARNSLEY1 || k == K_BARNSLEY2;
+    LONG top = t->flags & F_POINT ? 24 + 160 * 16 : 24 + t->turns * (k == K_QUAD ? 32 : 16), all;
+    f_per = k == K_QUAD ? 2 : 1;
     for (i = 0; i < 14 * 64; i++) {
-        LONG l = (4 + (i >> 6)) * 256 + log2q(64 + (i & 63)) - 6 * 256;     /* log2 |z|^2, * 256 */
-        f_frac[i] = (WORD)(log2q(l) - 10 * 256);                          /* log2 of (that / 4) */
+        LONG l = (4 + (i >> 6)) * 256 + log2q(64 + (i & 63)) - 6 * 256, f;  /* log2 |z|^2, * 256 */
+        if (bar) f = (l - 4 * 256) * 2;                 /* it grows by |c| a step, not by its square */
+        else f = (log2q(l) - 10 * 256) * 256 / deg[k];  /* log of (that / 4) */
+        f_frac[i] = (WORD)(bar && f > 256 ? 256 : f);
     }
-    for (i = 0; i <= TURNS * 2 * 16; i++)
-        f_curve[i] = (UWORD)((log2q(24 + i) - log2q(24)) * 64000UL / (log2q(24 + TURNS * 2 * 16) - log2q(24)));
+    all = log2q(top) - log2q(24);
+    for (i = 0; i <= NCURVE; i++) {
+        LONG v = (LONG)((log2q(24 + i) - log2q(24)) * 62000L / all);
+        f_curve[i] = (UWORD)(v > 64000 ? 64000 : v);
+    }
 }
 
-/* the DSP's answer -> values: the upper half, and the lower turned round */
-static void take_grid(UWORD *g, const ULONG *in, int gw, int gh)
+/* an answer -> values; sym: the lower half is the upper one turned round */
+static void take_grid(UWORD *g, const ULONG *in, int gw, int gh, int turns, int kernel, int sym)
 {
     int i, j;
-    for (j = 0; j < gh / 2; j++) {
+    for (j = 0; j < (sym ? gh / 2 : gh); j++) {
         const ULONG *m = in;
         const WORD *c = (const WORD *)(in + gw);
         UWORD *up = g + j * gw, *dn = g + gw * gh - 1 - j * gw;
-        for (i = 0; i < gw; i++) {
+        if (kernel == K_NEWTON) {
+            /* a third of the colours for each root; in it, how long it took */
+            for (i = 0; i < gw; i++) {
+                LONG left = *c++, e = (LONG)(*m >> 23 & 255) - 127, l = (LONG)(*m >> 15 & 65535) - 127 * 256, nu;
+                int root = e > 30 ? 1 : e < -60 ? 2 : 0;
+                m++;
+                if (left < 0) { *up++ = INSIDE; continue; }
+                l += root == 1 ? -100 * 256 : root == 2 ? 100 * 256 : 0;       /* log2 of the last step's square */
+                l = l > -2560 ? 0 : log2q((ULONG)-l) - log2q(2560);
+                nu = ((LONG)(turns - 2) - left) * 256 + 256 - (l > 256 ? 256 : l);
+                nu = nu < 0 ? 0 : nu * 5;
+                *up++ = (UWORD)(root * 21000 + (nu > 20900 ? 20900 : nu));
+            }
+        } else for (i = 0; i < gw; i++) {
             LONG left = *c++;
             ULONG bits = *m++;
             UWORD v = INSIDE;
@@ -117,13 +262,13 @@ static void take_grid(UWORD *g, const ULONG *in, int gw, int gh)
                 LONG k = (LONG)(bits >> 17) - ((127 + 4) << 6), nu;
                 if (k < 0) k = 0;
                 if (k > 14 * 64 - 1) k = 14 * 64 - 1;
-                nu = ((LONG)(TURNS - 2) - left) * 512 + 256 - f_frac[k];
+                nu = ((LONG)(turns - 2) - left) * f_per * 256 + 256 - f_frac[k];
                 if (nu < 0) nu = 0;
                 nu >>= 4;
-                v = f_curve[nu > TURNS * 2 * 16 ? TURNS * 2 * 16 : nu];
+                v = f_curve[nu > NCURVE ? NCURVE : nu];
             }
             *up++ = v;
-            *dn-- = v;
+            if (sym) *dn-- = v;
         }
         in += gw + gw / 2;
     }
@@ -131,17 +276,23 @@ static void take_grid(UWORD *g, const ULONG *in, int gw, int gh)
 
 /* ---- colours ---- */
 
-#define NTHEMES 6
+#define NTHEMES 12
 #define NKEYS   6
-static const char *const theme_name[NTHEMES] = { "AmiWave", "Fire", "Ocean", "Rainbow", "Copper", "Moonlight" };
+static const char *const theme_name[NTHEMES] = { "AmiWave", "Fire", "Ocean", "Rainbow", "Copper", "Moonlight",
+    "Neon", "Forest", "Candy", "Lava", "Peacock", "Boing" };
 static const UBYTE theme_key[NTHEMES][NKEYS][3] = {     /* round and round */
     { { 0x18, 0x10, 0x50 }, { 0x70, 0x20, 0xa0 }, { 0xf0, 0x40, 0x90 }, { 0xff, 0x9c, 0x1c }, { 0xff, 0xf0, 0xb0 }, { 0x30, 0x90, 0xe0 } },
     { { 0x20, 0x00, 0x00 }, { 0x90, 0x10, 0x00 }, { 0xf0, 0x50, 0x00 }, { 0xff, 0xb0, 0x10 }, { 0xff, 0xff, 0xb0 }, { 0xc0, 0x30, 0x00 } },
     { { 0x00, 0x10, 0x40 }, { 0x00, 0x40, 0x90 }, { 0x00, 0x90, 0xc8 }, { 0x50, 0xe0, 0xe0 }, { 0xf0, 0xff, 0xff }, { 0x10, 0x60, 0xb0 } },
     { { 0xff, 0x20, 0x20 }, { 0xff, 0xc0, 0x00 }, { 0x30, 0xe0, 0x30 }, { 0x00, 0xd0, 0xe0 }, { 0x30, 0x40, 0xff }, { 0xe0, 0x20, 0xe0 } },
     { { 0x30, 0x10, 0x20 }, { 0x90, 0x40, 0x28 }, { 0xe0, 0x90, 0x50 }, { 0xff, 0xe0, 0xb0 }, { 0x60, 0xa0, 0x90 }, { 0x20, 0x40, 0x50 } },
-    { { 0x08, 0x08, 0x18 }, { 0x38, 0x40, 0x68 }, { 0x88, 0x98, 0xc0 }, { 0xf0, 0xf4, 0xff }, { 0x98, 0x90, 0xb8 }, { 0x30, 0x28, 0x50 } } };
-
+    { { 0x08, 0x08, 0x18 }, { 0x38, 0x40, 0x68 }, { 0x88, 0x98, 0xc0 }, { 0xf0, 0xf4, 0xff }, { 0x98, 0x90, 0xb8 }, { 0x30, 0x28, 0x50 } },
+    { { 0x10, 0x00, 0x20 }, { 0xff, 0x00, 0xa0 }, { 0x20, 0x00, 0x60 }, { 0x00, 0xf0, 0xff }, { 0x08, 0x20, 0x50 }, { 0xa0, 0xff, 0x20 } },
+    { { 0x08, 0x18, 0x08 }, { 0x20, 0x60, 0x20 }, { 0x80, 0xb0, 0x30 }, { 0xf0, 0xe0, 0x90 }, { 0x90, 0x60, 0x28 }, { 0x30, 0x28, 0x10 } },
+    { { 0xff, 0x80, 0xb0 }, { 0xff, 0xf0, 0xf4 }, { 0x80, 0xe0, 0xe8 }, { 0xb0, 0x90, 0xf0 }, { 0xff, 0xe0, 0x90 }, { 0xe0, 0x50, 0x90 } },
+    { { 0x08, 0x04, 0x04 }, { 0x40, 0x08, 0x04 }, { 0x18, 0x04, 0x08 }, { 0xf0, 0x40, 0x08 }, { 0xff, 0xe0, 0x40 }, { 0x80, 0x10, 0x04 } },
+    { { 0x04, 0x20, 0x38 }, { 0x00, 0x80, 0x78 }, { 0x40, 0xd8, 0x90 }, { 0xf0, 0xd8, 0x50 }, { 0x50, 0x30, 0xa8 }, { 0x18, 0x18, 0x60 } },
+    { { 0xf0, 0xf0, 0xf0 }, { 0xe8, 0x18, 0x10 }, { 0xf8, 0xf8, 0xf8 }, { 0xc0, 0x10, 0x10 }, { 0xa8, 0xa8, 0xb0 }, { 0x70, 0x08, 0x10 } } };
 /* the theme's colour at k (0..1023, round and round), brightness b (256: full) */
 static ULONG theme_rgb(int theme, int k, int b)
 {
@@ -156,14 +307,19 @@ static ULONG theme_rgb(int theme, int k, int b)
 }
 
 /* where in the theme and how bright value i of NLUT is. shift moves the
-   colours along, pulse (0..256) is the beat: everything a little brighter */
-static void shade(int i, int shift, int pulse, int *k, int *b)
+   colours along, pulse (0..256) is the beat: everything a little brighter;
+   fade (0..256): from one fractal to the next through the dark */
+static void shade(int i, const struct FType *t, int shift, int pulse, int fade, int *k, int *b)
 {
-    *k = (i * 5 / 2 + shift) & 1023;
+    *k = (i * t->dens / 4 + shift) & 1023;
     *b = 208 + pulse / 4;
-    if (i < 256) *b = *b * (80 + i * 176 / 256) >> 8;            /* far out: darker */
-    if (i > NLUT - 64) *b = *b * (NLUT - 1 - i) >> 6;            /* the inside: dark, */
+    if (t->kernel == K_NEWTON) {
+        int r = i % 328;                                        /* towards the root: brighter */
+        *b = *b * (256 - (r > 160 ? 160 : r)) >> 8;
+    } else if (!(t->flags & F_POINT) && i < 256) *b = *b * (80 + i * 176 / 256) >> 8;    /* far out: darker */
+    if (i > NLUT - 24) *b = *b * (NLUT - 1 - i) / 24;            /* the inside: dark, */
     if (i == NLUT - 1) *b = pulse / 3;                          /* it glows on the beat */
+    *b = *b * fade >> 8;
 }
 
 /* ---- pixels ---- */
@@ -183,20 +339,25 @@ static void blend_line(LONG *o, const struct Frac *f, int y, int t)
 }
 
 /* w x h pixels, each s x s of them the same. zoom: 4096 shows the whole grid,
-   more: closer. Colours from lut4 to longs, or from lut1 to bytes. mod: pixels
+   more: closer; ox, oy: how far from its middle, grid points * 65536. Colours from lut4 to longs, or from lut1 to bytes. mod: pixels
    from line to line of the buffer. */
-static void draw_pixels(const struct Frac *f, int t, LONG zoom, int w, int h, int s,
+static void draw_pixels(const struct Frac *f, int t, LONG zoom, LONG ox, LONG oy, int w, int h, int s,
                         const ULONG *lut4, ULONG *pix4, const UBYTE *lut1, UBYTE *pix1, int mod)
 {
     static LONG la[GW_MAX], lb[GW_MAX], r[GW_MAX + 1], d[GW_MAX + 1];
     LONG *a = la, *b = lb;
     int have = -2, x, y, i, gw = f->gw, nw = (w + s - 1) / s, nh = (h + s - 1) / s;
     /* 16.16 steps in the grid, and where the first pixel is */
+    LONG q;
     ULONG du = ((ULONG)(gw - 1) << 16) / nw, dv = ((ULONG)(f->gh - 1) << 16) / nh, u0, v0;
-    du = (du >> 4) * 4096 / zoom << 4;
-    dv = (dv >> 4) * 4096 / zoom << 4;
-    u0 = (((ULONG)(gw - 1) << 16) - du * (nw - 1)) / 2;
-    v0 = (((ULONG)(f->gh - 1) << 16) - dv * (nh - 1)) / 2;
+    if (zoom < 4096) zoom = 4096;
+    du = (ULONG)((unsigned long long)du * 4096 / zoom);
+    dv = (ULONG)((unsigned long long)dv * 4096 / zoom);
+    /* never past the grid's edge */
+    q = (LONG)((((ULONG)(gw - 1) << 16) - du * (nw - 1)) / 2);
+    u0 = q + (ox < -q ? -q : ox > q ? q : ox);
+    q = (LONG)((((ULONG)(f->gh - 1) << 16) - dv * (nh - 1)) / 2);
+    v0 = q + (oy < -q ? -q : oy > q ? q : oy);
     for (y = 0; y < nh; y++, v0 += dv) {
         int c = v0 >> 16, fy = (v0 >> 8) & 255, rows = h - y * s < s ? h - y * s : s;
         ULONG u = u0;

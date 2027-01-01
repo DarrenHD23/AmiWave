@@ -83,11 +83,15 @@ jobs:
         run: |
           make -C arm AAR_SDK=/tmp/aar
           cp arm/build/a32/AmiWave.elf AmiWave.arm
-          ls -la AmiWave.arm
+          make -C arm FRACTAL=1 AAR_SDK=/tmp/aar
+          cp arm/build/a32/ARMFractal.elf ARMFractal.arm
+          ls -la AmiWave.arm ARMFractal.arm
       - uses: actions/upload-artifact@v4
         with:
           name: arm-module
-          path: AmiWave.arm
+          path: |
+            AmiWave.arm
+            ARMFractal.arm
 
   # The classic 68k build carries the PPC and DSP modules.
   build:
