@@ -102,80 +102,43 @@ static ULONG now_ms(void)
 #ifdef METER_DSP
 static ULONG last_frames, last_ms;
 
-/* dsp3210mpeg's own meter: when it starts decoding, it looks for a task
-   called "DSPmeter" and gives its DSP program that task's tc_UserData as
-   the address of a counter, which the DSP counts up in its idle loop. Idle
-   counting at its fastest is 0 % busy; not counting at all is 100 %. So a
-   small task of that name holds a counter for it (from the next track
-   dsp3210mpeg starts). The counter is never freed: the DSP may still be
-   counting into it after DSP Monitor has gone. */
-static volatile ULONG *mpeg_count;
-static struct Task *meter_task;
-static volatile int meter_quit;
-static ULONG mpeg_last, mpeg_max;          /* the last count, the fastest idle rate (per s) */
-static int mpeg_seen;
-
-static void meter_task_entry(void)
-{
-    while (!meter_quit) Wait(SIGBREAKF_CTRL_C);
-    Forbid();
-    meter_task = NULL;                     /* (Forbid holds until it is gone) */
-}
+/* dsp3210mpeg's load, by its own idle counter */
+#include "dspidle.h"
+static struct DspIdle idle;
 
 static void mpeg_meter_start(void)
 {
-    struct Process *p;
-    if (FindTask((STRPTR)"DSPmeter")) return;          /* someone has one already */
-    mpeg_count = AllocMem(8, MEMF_CHIP | MEMF_PUBLIC | MEMF_CLEAR);
-    if (!mpeg_count) return;
-    {   /* the idle rate measured before */
-        char v[16];
-        if (GetVar((STRPTR)"AmiWave/DSPMeterIdle", (STRPTR)v, sizeof(v), GVF_GLOBAL_ONLY) > 0)
-            mpeg_max = (ULONG)atol(v);
-    }
-    meter_quit = 0;
-    Forbid();
-    p = CreateNewProcTags(NP_Entry, (ULONG)meter_task_entry, NP_Name, (ULONG)"DSPmeter",
-                          NP_Priority, -1, NP_StackSize, 4096, TAG_DONE);
-    if (p) {
-        p->pr_Task.tc_UserData = (APTR)mpeg_count;
-        meter_task = &p->pr_Task;
-    }
-    Permit();
+    char v[16];
+    /* the idle rate measured before */
+    if (GetVar((STRPTR)"AmiWave/DSPMeterIdle", (STRPTR)v, sizeof(v), GVF_GLOBAL_ONLY) > 0)
+        idle.max = (ULONG)atol(v);
+    dspidle_offer();
 }
 
-static void mpeg_meter_stop(void)
-{
-    if (!meter_task) return;
-    meter_quit = 1;
-    Signal(meter_task, SIGBREAKF_CTRL_C);
-    while (meter_task) Delay(1);
-}
-
-/* how busy dsp3210mpeg keeps the DSP, from its idle count; -1 if unknown */
+/* -1 if unknown */
 static int mpeg_pct(ULONG dt)
 {
-    ULONG c, rate;
-    if (!mpeg_count || !dt) return -1;
-    CacheClearE((APTR)mpeg_count, 4, CACRF_ClearD);
-    c = *mpeg_count;
-    if (c != mpeg_last) mpeg_seen = 1;
-    rate = (ULONG)((unsigned long long)(c - mpeg_last) * 1000 / dt);
-    mpeg_last = c;
-    if (!mpeg_seen) return -1;
-    if (rate > mpeg_max) {
-        /* the fastest idle count is only seen with the DSP doing nothing
-           (a pause): kept in ENV: and ENVARC: so it holds next time too */
+    static ULONG saved;
+    struct Task *t;
+    volatile ULONG *c = NULL;
+    int pct;
+    Forbid();
+    t = FindTask((STRPTR)"DSPmeter");           /* ours, AmiWave's or another program's */
+    if (t && t->tc_UserData && TypeOfMem((APTR)t->tc_UserData)) c = (volatile ULONG *)t->tc_UserData;
+    Permit();
+    if (!c) c = dspidle_counter(0);
+    if (!c) return -1;
+    CacheClearE((APTR)c, 4, CACRF_ClearD);
+    pct = dspidle_read(&idle, *c, dt);
+    if (!saved) saved = idle.max;
+    /* a DSP that counts faster than thought is a faster one: remembered */
+    if (idle.max > saved + saved / 50 && dt >= 800) {
         char v[16];
-        int save = rate > mpeg_max + mpeg_max / 20;
-        mpeg_max = rate;
-        if (save && dt >= 800) {
-            sprintf(v, "%lu", (unsigned long)mpeg_max);
-            SetVar((STRPTR)"AmiWave/DSPMeterIdle", (STRPTR)v, strlen(v), GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
-        }
+        saved = idle.max;
+        sprintf(v, "%lu", (unsigned long)saved);
+        SetVar((STRPTR)"AmiWave/DSPMeterIdle", (STRPTR)v, strlen(v), GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
     }
-    if (!mpeg_max) return -1;
-    return 100 - (int)((unsigned long long)rate * 100 / mpeg_max);
+    return pct;
 }
 static int measure(char *text)
 {
@@ -196,6 +159,7 @@ static int measure(char *text)
     m = (struct AWMeter *)FindSemaphore((STRPTR)AW_METER_NAME);
     if (m && m->version >= 1) { active = m->dsp_active; frames = m->dsp_frames; us = m->dsp_us_per_frame; }
     if (m && m->version >= 2) { dec = m->dec_pct; mode = m->dec_mode; }
+    if (m && m->version >= 6 && m->mhi_dsp) mpeg = 1;
     fm = (struct FractalMeter *)FindSemaphore((STRPTR)FRACTAL_METER_NAME);
     if (fm && fm->version >= 1 && fm->pct >= 0) {
         guest = 1;
@@ -208,7 +172,7 @@ static int measure(char *text)
     dt = ms - last_ms;
     label[0] = 0;
     source = 0;
-    mp = mpeg_pct(dt);              /* every time: its idle count calibrates it */
+    mp = mpeg_pct(dt);              /* every time: it compares with the time before */
     if (!dev) { strcpy(text, "No DSP3210 driver"); pct = 0; }
     else if (active) {
         ULONG f = frames - last_frames;
@@ -230,8 +194,7 @@ static int measure(char *text)
         source = 10;
         pct = mp;
         if (pct >= 0) strcpy(text, "Decoding MP3 (dsp3210mpeg, approx.)");
-        else if (mpeg_count) strcpy(text, "Decoding MP3 (dsp3210mpeg: from the next track)");
-        else strcpy(text, "Decoding MP3 (dsp3210mpeg)");
+        else strcpy(text, "Decoding MP3 (dsp3210mpeg: no figure)");     /* started before AmiWave or DSP Monitor */
     }
     else if (guest && opens) {
         strcpy(label, "DSP Fractal");
@@ -894,7 +857,7 @@ static int real_main(int argc, char **argv)
     CloseWindow(w);
     free_pens();
 #ifdef METER_DSP
-    mpeg_meter_stop();
+    dspidle_withdraw();
 #endif
     if (pix) FreeVec(pix);
 #ifdef __amigaos4__

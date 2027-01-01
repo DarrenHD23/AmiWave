@@ -58,6 +58,8 @@ python3 "$ROOT/dsp/juliatest.py" "$W" "$V"
 # the Fractals' sums on this machine
 gcc -Wall -O1 -fsanitize=address,undefined -I"$ROOT/src" -o fractaltest "$ROOT/dsp/fractaltest.c" -lm
 ./fractaltest
+gcc -Wall -Wno-format-extra-args -fsanitize=address,undefined -o idletest "$ROOT/dsp/idletest.c"
+./idletest
 cp DSPFractal.dsp "$ROOT/DSPFractal.dsp"
 cp AmiWave.dsp "$ROOT/AmiWave.dsp"
 cp MemSpeed.dsp "$ROOT/MemSpeed.dsp"

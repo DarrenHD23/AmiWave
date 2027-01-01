@@ -2651,6 +2651,8 @@ static void meter_guest(void)
     else if (++idle > 25) ps->dsp_want = 0;
     meter->dsp_wanted = ps->dsp_want;
     meter->playing = disp_state == PS_PLAYING;
+    meter->mhi_dsp = app.decoder == DEC_MHI && mhi_drives_dsp(ps->mhi_driver) && disp_state == PS_PLAYING &&
+                     (strncmp(disp_decoder, "MHI", 3) == 0 || strcmp(disp_decoder, "DSP decoding") == 0);
     if (!beat_heard) return;
 
     if (disp_state != PS_PLAYING) ;

@@ -28,6 +28,9 @@
 #include "cardin.h"
 #include "dspvis.h"
 #include "dspmp3.h"
+#if defined(__mc68000__) && !defined(AW_NO_DSP)
+#include "dspidle.h"
+#endif
 #include "mp3spec.h"
 #include "paula2ahi.h"
 #include "awversion.h"
@@ -1571,7 +1574,12 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         mhi_drain(b, h);                        /* anything left from before */
         SetSignal(0, 1UL << sig);
     } else {
-    if (mhi_drives_dsp(ps->mhi_driver)) dsp_claim(ps);     /* dsp3210mpeg.device */
+    if (mhi_drives_dsp(ps->mhi_driver)) {                   /* dsp3210mpeg.device */
+        dsp_claim(ps);
+#if defined(__mc68000__) && !defined(AW_NO_DSP)
+        dspidle_offer();        /* for DSP Monitor, whenever it is opened */
+#endif
+    }
     {
         int dspbufs = 0;            /* dsp3210mpeg: its buffers as always (AllocVec) */
         for (i = 0; i < MHI_NBUF; i++) { bufs[i] = mhi_buf_alloc(MHI_BUFMAX, dspbufs); seq[i] = 0; sizes[i] = 0; }
@@ -3393,6 +3401,9 @@ static void player_entry(void)
         if (pl->ppc) ppcdec_close(pl->ppc);
         if (pl->mhi_base) { mhi_release(pl); CloseLibrary(pl->mhi_base); }
         if (ZZ9KBase) { CloseLibrary(ZZ9KBase); ZZ9KBase = NULL; }
+#if defined(__mc68000__) && !defined(AW_NO_DSP)
+        dspidle_withdraw();
+#endif
         src_net_cleanup();
     }
     if (pl) {

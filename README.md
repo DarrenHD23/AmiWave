@@ -95,6 +95,8 @@ don't exist there. Android and iPhone/iPad: see
   corrupt transfers on the A3000's own SCSI. Every build is checked for it.
 - **No more crash** with the DSP's buffers in the A3000's RAM or Chip RAM on a
   68060 (they were copied with MOVE16, which those can't do).
+- **DSP Monitor shows dsp3210mpeg's load** also when it is opened after the
+  music started, and no longer 100 % or next to nothing by mistake.
 - **A DSP that stops or won't start** no longer stops the music: the start is
   tried three times, the message says how far the DSP got, and the 68k decodes
   on from where it was.
@@ -421,8 +423,10 @@ the classic archive; PPC Monitor with the classic, OS4 and MorphOS archives:
 
 - **DSPMonitor** (window "DSP Monitor"): how busy the AA3000+'s DSP3210 is
   with AmiWave's MP3 decoding or its visualiser, and which of them it is
-  doing; with dsp3210mpeg.device, its load by the device's own counter
-  (approximate). For other programs it can only say "In use by another
+  doing; with dsp3210mpeg.device (through mhimdev), its load by the device's
+  own counter (approximate), whichever of the two was started first. "No
+  figure" means that the device was already in use before AmiWave and DSP
+  Monitor started, or is a version that doesn't count. For other programs it can only say "In use by another
   program".
 - **ARMMonitor** (window "ARM Monitor"): the load of the ZZ9000's app core, from the CPU time
   `aar.library` reports for every ARM app on the card (AmiWave's renderer
