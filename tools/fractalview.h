@@ -28,9 +28,11 @@ static void tables(const struct FType *t)
 static void choose_grid(struct Work *w)
 {
     static int lw, lh;
-    LONG wx = (LONG)pw * asp_x, hy = (LONG)ph * asp_y, x = GW_MAX, y, p = points;
+    LONG wx = (LONG)pw * asp_x, hy = (LONG)ph * asp_y, x = GW_MAX, y, p = points, most = (LONG)GW_MAX * GH_MAX;
 #ifdef FRACTAL_DSP
-    if (!w->sym && p > DSPBUF_LONGS * 2 / 3) p = DSPBUF_LONGS * 2 / 3;
+    /* (the DSP's buffer holds half of the largest grid: all a symmetric one needs) */
+    if (!w->sym) most = DSPBUF_LONGS * 2 / 3;
+    if (p > most) p = most;
 #endif
     if (wx < 1) wx = 1;
     if (hy < 1) hy = 1;
@@ -45,7 +47,7 @@ static void choose_grid(struct Work *w)
     if (y > GH_MAX) y = GH_MAX;
     /* a little more or less isn't worth the jump */
     if (lw && x <= lw + 8 && x >= lw - 8 && (LONG)lh * x <= y * lw + 2 * lw && (LONG)lh * x >= y * lw - 2 * lw &&
-        (LONG)lw * lh <= p + p / 4) { x = lw; y = lh; }
+        (LONG)lw * lh <= p + p / 4 && (LONG)lw * lh <= most) { x = lw; y = lh; }
     w->gw = lw = x;
     w->gh = lh = y;
 }

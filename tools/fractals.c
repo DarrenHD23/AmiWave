@@ -539,6 +539,9 @@ static void eng_start(void)
     const ULONG *s = (const ULONG *)&job;
     volatile ULONG *d = (volatile ULONG *)fin;
     int i;
+    /* never more than the buffer holds: the DSP would write over whatever
+       comes after it in Chip RAM */
+    if ((job.points + 2) * 3 / 2 * (job.lines + 2) > DSPBUF_LONGS) return;
     job.seq = ++seq;
     job.out = (ULONG)(dspbuf + half * DSPBUF_LONGS);
     for (i = 0; i < FJOB_LONGS; i++) d[i] = s[i];

@@ -78,5 +78,20 @@ int main(void)
         points = 6000;
         printf("%-16s %08lx\n", "", (unsigned long)sum);
     }
+    /* however fast the DSP: no job is larger than its buffer, also where a
+       symmetric type (which needs half of it) gives way to another */
+    {
+        int bad = 0;
+        for (k = 0; k < 6000; k++) {
+            if (k % 100 == 0) { pw = 100 + (int)dice(500); ph = 80 + (int)dice(400); }
+            if (k % 12 == 0) new_type((int)dice(NTYPES));
+            points += (3000 + (LONG)dice(17480) - points) / 4;
+            if (dice(3)) fly(400, &b);
+            make_work(&b);
+            if ((job.points + 2) * 3 / 2 * (job.lines + 2) > DSPBUF_LONGS) bad++;
+        }
+        printf("%d of %d jobs larger than the DSP's buffer\n", bad, k);
+        if (bad) return 5;
+    }
     return 0;
 }
