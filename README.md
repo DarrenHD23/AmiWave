@@ -98,6 +98,8 @@ don't exist there. Android and iPhone/iPad: see
 - **A DSP that stops or won't start** no longer stops the music: the start is
   tried three times, the message says how far the DSP got, and the 68k decodes
   on from where it was.
+- **ALoadColour**, a new MUI program: Executive's ALoad with its graph in
+  colours; see [ALoadColour](#aloadcolour).
 - **DSP Fractal**, a new Workbench program: 31 fractals worked out by the DSP
   that move to the beat of the music. With brothers for the ZZ9000's ARM and
   for any 68k; see [The Fractals](#the-fractals).
@@ -434,6 +436,29 @@ the classic archive; PPC Monitor with the classic, OS4 and MorphOS archives:
 
 All of them show the recent past as a graph that fits its scale to what it
 shows, and keep their place with Snapshot window (Amiga-S).
+
+## ALoadColour
+
+[Executive](https://aminet.net/package/util/misc/Executive)'s **ALoad** (the
+MUI version) with its graph in DSP Monitor's colours instead of black: green at
+the bottom, through yellow and orange, to red at the top. In the classic
+archive. It needs Executive running (its `SysInfo.library` has the figures)
+and MUI 3 or later, but not AmiWave; Executive's own ALoad stays as it is.
+
+- **Load average** or **Current CPU usage**: Settings ▸ Type. As in ALoad, the
+  load average's graph has a line at every 1.0 and grows by one when the load
+  reaches its top; CPU usage has lines at 25, 50 and 75 %.
+- **Settings** also has Update, Scroll, Scale, Clock (in the title), Stay front
+  and MUI settings. **Project ▸ Save settings** keeps them
+  (`ENVARC:AmiWave/ALoadColour`); New starts the graph again.
+- **The window's place and size** are kept by MUI's own Snapshot, one place for
+  each type, so two can run side by side.
+- **ALoad's tooltypes** work in its icon, or in a Shell: `UPDATE=`, `SCROLL=`,
+  `SCALE=`, `SCALESTEP=`, `CURRENT`, `CLOCK`, `STAYFRONT`, `LABEL=`, `BACKDROP`,
+  `NOSIZEGADGET`; they come before the saved settings. `LOAD` is the load
+  average when CURRENT was saved.
+- **Screens**: smooth colours on a 15-bit or deeper RTG screen, twelve steps on
+  AGA and 256 colour screens, where pens are free.
 
 ## The Fractals
 

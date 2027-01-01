@@ -21,6 +21,7 @@ This archive also has:
 - DSP Monitor, ARM Monitor and PPC Monitor: load meters for the
   DSP, the ZZ9000's ARM and the PowerPC card.
 - FPGA Temp Monitor: the temperatures of the Z3660's FPGA and 68060.
+- ALoadColour: Executive's ALoad (MUI) with its graph in colours.
 - MHITest: checks an MHI hardware decoder driver.
 - MemSpeed: times CPU and DSP3210 access to each kind of RAM.
 - DSP Fractal, ARM Fractal and 68k Fractal: 31 fractals in a window
@@ -129,6 +130,7 @@ History
       New: DSP Fractal (AA3000+), ARM Fractal (ZZ9000) and 68k Fractal: 31
       fractals that move to the beat of the music; zoom and move them with
       the mouse.
+      New: ALoadColour, Executive's ALoad (MUI) with its graph in colours.
       dsp3210mpeg.device (mhimdev): load figures, restarted when it stops,
       Settings > Paula sound to AHI plays its sound through AHI.
       New: PPC Monitor (classic, OS4, MorphOS) and FPGA Temp Monitor (Z3660

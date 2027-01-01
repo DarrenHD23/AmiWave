@@ -423,6 +423,38 @@ def render_fractal(size, selected=False, c=complex(-0.7269, 0.1889), stops=None,
     return out
 
 
+def render_load(size, selected=False):
+    """ALoadColour: its graph, green to red, filling the AmiWave tile"""
+    from PIL import ImageDraw
+    n = size * 4
+    im = Image.new("RGB", (n, n), (16, 20, 40))
+    px = im.load()
+    stops = ((48, 208, 64), (255, 224, 32), (255, 144, 16), (255, 40, 32))
+    bars = (0.16, 0.24, 0.20, 0.40, 0.62, 0.80, 0.72, 0.88, 0.60, 0.46, 0.30, 0.38)
+    x0, x1, y0, y1 = n * 6 // 64, n * 58 // 64, n * 7 // 64, n * 54 // 64
+    for y in range(n):
+        t = min(1.0, max(0.0, (y1 - y) / (y1 - y0))) * 3
+        k = min(2, int(t))
+        c = tuple(int(stops[k][i] + (stops[k + 1][i] - stops[k][i]) * (t - k)) for i in range(3))
+        line = any(abs(y - (y1 - (y1 - y0) * q / 3)) < n / 128 for q in (1, 2))
+        for x in range(n):
+            b = (x - x0) * len(bars) / (x1 - x0)
+            on = 0 <= b < len(bars) and b % 1 < 0.86 and y <= y1 and (y1 - y) < bars[int(b)] * (y1 - y0)
+            if on:
+                px[x, y] = c
+            elif line:
+                px[x, y] = (60, 76, 128)
+    im = im.resize((size, size), Image.LANCZOS)
+    if selected:
+        im = im.point(lambda v: min(255, int(v * 1.3) + 24))
+    s = size / 64.0
+    mask = Image.new("L", (size * 4, size * 4), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([4 * 4 * s, 3 * 4 * s, 60 * 4 * s, 57 * 4 * s], 12 * 4 * s, fill=255)
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    out.paste(im, (0, 0), mask.resize((size, size), Image.LANCZOS))
+    return out
+
+
 if __name__ == "__main__":
     n, s = write_png_icon("extras/AmiWave-png.info")
     write_glow("extras/AmiWave.info", "extras/AmiWave-glow.info")
@@ -439,6 +471,7 @@ if __name__ == "__main__":
                         ("FPGATempMonitor", "FPGA")):
         write_glow("extras/%s.info" % name, "extras/%s-glow.info" % name,
                    draw=lambda sz, sel=False, l=label: render_chip(sz, l, sel))
+    write_glow("extras/ALoadColour.info", "extras/ALoadColour-glow.info", draw=render_load)
     write_glow("extras/DSPFractal.info", "extras/DSPFractal-glow.info", draw=render_fractal)
     write_glow("extras/ARMFractal.info", "extras/ARMFractal-glow.info", draw=lambda sz, sel=False: render_fractal(
         sz, sel, complex(0.285, 0.013), ((0.0, (4, 32, 56)), (0.35, (0, 128, 120)), (0.55, (64, 216, 144)), (0.75, (240, 216, 80)),

@@ -4,7 +4,7 @@ import struct, math
 
 W, H = 56, 30
 
-FONT = {   # 3x5 letters
+FONT = { "L": ["100", "100", "100", "100", "111"], "O": ["111", "101", "101", "101", "111"],   # 3x5 letters
     'D': ["110", "101", "101", "101", "110"], 'S': ["011", "100", "010", "001", "110"],
     'P': ["110", "101", "110", "100", "100"], 'A': ["010", "101", "111", "101", "101"],
     'R': ["110", "101", "110", "101", "101"], 'M': ["101", "111", "111", "101", "101"],
@@ -135,3 +135,5 @@ KIND = "PPC"
 open("extras/PPCMonitor.info", "wb").write(diskobject(3, False))
 KIND = "FPGA"
 open("extras/FPGATempMonitor.info", "wb").write(diskobject(3, False))
+KIND = "LOAD"
+open("extras/ALoadColour.info", "wb").write(diskobject(3, False))

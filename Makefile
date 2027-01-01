@@ -190,6 +190,10 @@ $(B)/Fractal68k: $(FRACTAL_SRC) $(B)/fractalfpu.o
 $(B)/FractalCheck: tools/fractalcheck.c $(FRACTAL_SRC)
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/fractalcheck.c
+# Executive's ALoad in colours (classic; MUI)
+$(B)/ALoadColour: tools/aload.c tools/aloadgraph.h src/awversion.h
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/aload.c
 $(B)/ARMMonitor: tools/meter.c src/meter.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(AAR_INC) $(LDFLAGS) -DMETER_ARM -o $@ tools/meter.c
@@ -251,6 +255,7 @@ dist: $(EXE)
 	  if [ -f DSPFractal.dsp ]; then $(MAKE) TARGET=$(TARGET) $(B)/DSPFractal && cp $(B)/DSPFractal DSPFractal.dsp $(DIST)/AmiWave/ || echo "note: DSPFractal not built"; fi; \
 	  $(MAKE) TARGET=$(TARGET) $(B)/Fractal68k && cp $(B)/Fractal68k $(DIST)/AmiWave/ || echo "note: Fractal68k not built"; \
 	  if [ -n "$(AAR_INC)" ] && [ -f ARMFractal.arm ]; then $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/ARMFractal && cp $(B)/ARMFractal ARMFractal.arm $(DIST)/AmiWave/ || echo "note: ARMFractal not built"; fi; \
+	  $(MAKE) TARGET=$(TARGET) $(B)/ALoadColour && cp $(B)/ALoadColour $(DIST)/AmiWave/ || echo "note: ALoadColour not built"; \
 	  $(MAKE) TARGET=$(TARGET) $(B)/PPCMonitor && cp $(B)/PPCMonitor $(DIST)/AmiWave/ || echo "note: PPCMonitor not built"; \
 	  $(MAKE) TARGET=$(TARGET) $(B)/FPGATempMonitor && cp $(B)/FPGATempMonitor $(DIST)/AmiWave/ || echo "note: FPGATempMonitor not built"; \
 	  if [ -n "$(AAR_INC)" ]; then $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/ARMMonitor && cp $(B)/ARMMonitor $(DIST)/AmiWave/ || echo "note: ARMMonitor not built"; fi; \
@@ -273,6 +278,7 @@ dist: $(EXE)
 	[ ! -f $(DIST)/AmiWave/ARMMonitor ] || cp extras/ARMMonitor-glow.info $(DIST)/AmiWave/ARMMonitor.info
 	[ ! -f $(DIST)/AmiWave/PPCMonitor ] || cp extras/PPCMonitor-glow.info $(DIST)/AmiWave/PPCMonitor.info
 	[ ! -f $(DIST)/AmiWave/FPGATempMonitor ] || cp extras/FPGATempMonitor-glow.info $(DIST)/AmiWave/FPGATempMonitor.info
+	[ ! -f $(DIST)/AmiWave/ALoadColour ] || cp extras/ALoadColour-glow.info $(DIST)/AmiWave/ALoadColour.info
 	[ ! -f $(DIST)/AmiWave/DSPFractal ] || cp extras/DSPFractal-glow.info $(DIST)/AmiWave/DSPFractal.info
 	[ ! -f $(DIST)/AmiWave/ARMFractal ] || cp extras/ARMFractal-glow.info $(DIST)/AmiWave/ARMFractal.info
 	[ ! -f $(DIST)/AmiWave/Fractal68k ] || cp extras/Fractal68k-glow.info $(DIST)/AmiWave/Fractal68k.info
