@@ -139,4 +139,23 @@ extern volatile ULONG aw_net_rx;                /* moves on whenever something c
 extern volatile UBYTE aw_net_want;              /* the player waits for more from the network */
 void player_watch_card(struct PlayerShared *ps);  /* a Z3660's stuck interrupt */
 
+/* does this MHI driver decode on the AA3000+'s DSP3210? mhimdev.library (for
+   dsp3210mpeg.device) does; the others (mhiz3660 and so on) leave it alone */
+static __inline int mhi_drives_dsp(const char *path)
+{
+    const char *f = path, *p;
+    for (p = path; *p; p++) if (*p == '/' || *p == ':') f = p + 1;
+    for (; *f; f++) {
+        char c[4];
+        int i;
+        for (i = 0; i < 4; i++) {
+            c[i] = f[i];
+            if (!c[i]) return 0;
+            if (c[i] >= 'A' && c[i] <= 'Z') c[i] += 32;
+        }
+        if (c[0] == 'm' && c[1] == 'd' && c[2] == 'e' && c[3] == 'v') return 1;
+    }
+    return 0;
+}
+
 #endif

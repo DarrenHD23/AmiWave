@@ -1565,7 +1565,7 @@ static int run_mhi(struct Player *pl, int *finished, int *failed)
         mhi_drain(b, h);                        /* anything left from before */
         SetSignal(0, 1UL << sig);
     } else {
-    if (strstr(ps->mhi_driver, "mdev") || strstr(ps->mhi_driver, "MDEV")) dsp_claim(ps);     /* dsp3210mpeg.device */
+    if (mhi_drives_dsp(ps->mhi_driver)) dsp_claim(ps);     /* dsp3210mpeg.device */
     {
         int dspbufs = 0;            /* dsp3210mpeg: its buffers as always (AllocVec) */
         for (i = 0; i < MHI_NBUF; i++) { bufs[i] = mhi_buf_alloc(MHI_BUFMAX, dspbufs); seq[i] = 0; sizes[i] = 0; }

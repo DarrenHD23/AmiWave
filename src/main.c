@@ -2649,7 +2649,9 @@ static void meter_guest(void)
     if (was && !dsp_guest) dsp_share_due = 5;       /* (it may still be closing the device) */
 
     /* the player wants the DSP from just before a track until a second after the last */
-    if (USES_DSP(app.decoder) && disp_state != PS_STOPPED && disp_state != PS_ERROR) idle = 0;
+    /* (an MHI driver only if it is the DSP's own: with mhiz3660 the DSP is free) */
+    if ((app.decoder == DEC_DSP || (app.decoder == DEC_MHI && mhi_drives_dsp(ps->mhi_driver))) &&
+        disp_state != PS_STOPPED && disp_state != PS_ERROR) idle = 0;
     else if (++idle > 25) ps->dsp_want = 0;
     meter->dsp_wanted = ps->dsp_want;
     meter->playing = disp_state == PS_PLAYING;
