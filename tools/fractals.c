@@ -1,11 +1,14 @@
 /*
  * The Fractals, in a window on Workbench, moving to the beat of what AmiWave
- * plays. One program, three ways to work the points out:
+ * plays. One program, four ways to work the points out:
  *
  *   -DFRACTAL_DSP  DSPFractal: the AA3000+'s DSP3210 (PROGDIR:DSPFractal.dsp,
  *                  made by tools/gendspjulia.py)
  *   -DFRACTAL_ARM  ARMFractal: the ZZ9000's ARM, which draws the whole picture
  *                  too (PROGDIR:ARMFractal.arm, from arm/awarm.c)
+ *   -DFRACTAL_PPC  PPCFractal: the PowerPC, whole pictures too: on a classic
+ *                  Amiga with WarpOS (PROGDIR:PPCFractal.ppc, from
+ *                  ppc/fractal.c), on AmigaOS 4 and MorphOS by itself
  *   -DFRACTAL_68K  Fractal68k: the 68k itself, with its FPU if it has one
  *                  (fractalfpu.c), else with integers
  *
@@ -44,12 +47,27 @@
 #define GW_MAX 640              /* (the grid is worked out and kept on the card) */
 #define GH_MAX 480
 #endif
+#ifdef FRACTAL_PPC
+#define GW_MAX 320              /* (as in ppc/fractal.c) */
+#define GH_MAX 240
+#endif
+#if defined(FRACTAL_ARM) || defined(FRACTAL_PPC)
+#define FRACTAL_WHOLE           /* a whole picture each time, for where the view is */
+#endif
+#if defined(FRACTAL_PPC) && !defined(__mc68000__)
+#define NATIVE                  /* this is a PowerPC program */
+#include <cybergraphx/cybergraphics.h>
+#include <proto/cybergraphics.h>
+#endif
 #include "fractal.h"
 
 /* (AmiWave's Snapshot window looks for the titles) */
 #if defined(FRACTAL_ARM)
 #define TITLE   "ARM Fractal"
 #define VERNAME "ARMFractal"
+#elif defined(FRACTAL_PPC)
+#define TITLE   "PPC Fractal"
+#define VERNAME "PPCFractal"
 #elif defined(FRACTAL_68K)
 #define TITLE   "68k Fractal"
 #define VERNAME "Fractal68k"
@@ -66,6 +84,9 @@ static const char version[] __attribute__((used)) = AW_VERSTAG(VERNAME) " part o
 /* ---- the clock ---- */
 
 __typeof__(TimerBase) TimerBase;
+#ifdef __amigaos4__
+__typeof__(ITimer) ITimer;
+#endif
 static struct timerequest treq;
 static ULONG clock_hz;
 
@@ -303,10 +324,22 @@ static void leave_amiwave(void)
 #include "awarm.h"
 #include "armgfx.h"
 struct Library *CyberGfxBase;          /* (armgfx.c uses it) */
+#elif defined(NATIVE)
+struct Library *CyberGfxBase;
+#ifdef __amigaos4__
+struct CyberGfxIFace *ICyberGfx;
+#endif
 #else
 static struct Library *CyberGfxBase;
 #endif
 static int rtg;
+#ifdef NATIVE
+static ULONG cgx_attr(struct BitMap *bm, ULONG attr) { return GetCyberMapAttr(bm, attr); }
+static void cgx_write(APTR src, UWORD mod, struct RastPort *rp, UWORD dx, UWORD dy, UWORD w, UWORD h)
+{
+    WritePixelArray(src, 0, 0, mod, rp, dx, dy, w, h, RECTFMT_ARGB);
+}
+#else
 #define CYBRMATTR_DEPTH      0x80000003UL
 #define CYBRMATTR_ISCYBERGFX 0x80000007UL
 #define RECTFMT_ARGB         2
@@ -341,10 +374,15 @@ static void cgx_write(APTR src, UWORD mod, struct RastPort *rp, UWORD dx, UWORD 
 }
 
 #endif
+#endif
 
 static void check_rtg(struct Screen *scr)
 {
     CyberGfxBase = OpenLibrary((STRPTR)"cybergraphics.library", 40);
+#ifdef __amigaos4__
+    if (CyberGfxBase) ICyberGfx = (struct CyberGfxIFace *)GetInterface(CyberGfxBase, "main", 1, NULL);
+    if (!ICyberGfx) return;
+#endif
     rtg = CyberGfxBase && cgx_attr(scr->RastPort.BitMap, CYBRMATTR_ISCYBERGFX) &&
           cgx_attr(scr->RastPort.BitMap, CYBRMATTR_DEPTH) >= 15;
 }
@@ -400,7 +438,7 @@ static void budget(ULONG took, ULONG aim, LONG least, LONG most)
     if (points > most) points = most;
 }
 
-#ifndef FRACTAL_ARM
+#ifndef FRACTAL_WHOLE
 static UWORD grid[2][GW_MAX * GH_MAX];
 static struct Frac frac;
 static int newest;
@@ -431,19 +469,17 @@ static void take_work(const ULONG *in, const struct Work *w)
 }
 #endif
 
-#ifdef FRACTAL_DSP
-static ULONG *dspbuf;           /* Chip RAM: where the DSP puts its lines, one half being read */
-static int half;
-static ULONG busy_t, busy_since, part_t, part_lines;    /* for DSP Monitor: how long it really worked */
+#if defined(FRACTAL_DSP) || defined(FRACTAL_PPC)
+/* for DSP Monitor and PPC Monitor: how busy we keep it, and with what */
 static struct FractalMeter *fmeter;
+static ULONG busy_since;
 
-static BOOL eng_init(void)
+static BOOL meter_open(const char *name)
 {
-    dspbuf = AllocMem(DSPBUF_LONGS * 4 * 2, MEMF_CHIP | MEMF_PUBLIC | MEMF_CLEAR);
     fmeter = AllocVec(sizeof(*fmeter), MEMF_PUBLIC | MEMF_CLEAR);
-    if (!dspbuf || !fmeter) return FALSE;
+    if (!fmeter) return FALSE;
     InitSemaphore(&fmeter->sem);
-    fmeter->sem.ss_Link.ln_Name = (char *)FRACTAL_METER_NAME;
+    fmeter->sem.ss_Link.ln_Name = (char *)name;
     fmeter->sem.ss_Link.ln_Pri = 0;
     fmeter->version = FRACTAL_METER_VERSION;
     fmeter->pct = -1;
@@ -451,17 +487,41 @@ static BOOL eng_init(void)
     return TRUE;
 }
 
+static void meter_close(void)
+{
+    if (!fmeter) return;
+    Forbid();
+    RemSemaphore(&fmeter->sem);
+    Permit();
+    ObtainSemaphore(&fmeter->sem);
+    ReleaseSemaphore(&fmeter->sem);
+    FreeVec(fmeter);
+}
+
+static void meter_say(LONG pct, const char *what)
+{
+    Forbid();
+    fmeter->pct = pct > 100 ? 100 : pct;
+    strncpy(fmeter->what, what, sizeof(fmeter->what) - 1);
+    Permit();
+}
+#endif
+
+#ifdef FRACTAL_DSP
+static ULONG *dspbuf;           /* Chip RAM: where the DSP puts its lines, one half being read */
+static int half;
+static ULONG busy_t, part_t, part_lines;    /* for DSP Monitor: how long it really worked */
+
+static BOOL eng_init(void)
+{
+    dspbuf = AllocMem(DSPBUF_LONGS * 4 * 2, MEMF_CHIP | MEMF_PUBLIC | MEMF_CLEAR);
+    return dspbuf && meter_open(FRACTAL_METER_NAME);
+}
+
 static void eng_exit(void)
 {
     dsp_close();
-    if (fmeter && fmeter->version) {
-        Forbid();
-        RemSemaphore(&fmeter->sem);
-        Permit();
-        ObtainSemaphore(&fmeter->sem);
-        ReleaseSemaphore(&fmeter->sem);
-    }
-    if (fmeter) FreeVec(fmeter);
+    meter_close();
     if (dspbuf) FreeMem(dspbuf, DSPBUF_LONGS * 4 * 2);      /* (the DSP has stopped) */
 }
 
@@ -469,11 +529,7 @@ static void eng_exit(void)
 static void eng_meter(const char *what)
 {
     ULONG t = since(busy_since);
-    Forbid();
-    fmeter->pct = running && t ? (LONG)((unsigned long long)busy_t * 100 / t) : running ? 0 : -1;
-    if (fmeter->pct > 100) fmeter->pct = 100;
-    strncpy(fmeter->what, what, sizeof(fmeter->what) - 1);
-    Permit();
+    meter_say(running && t ? (LONG)((unsigned long long)busy_t * 100 / t) : running ? 0 : -1, what);
     busy_t = 0;
     busy_since = now();
 }
@@ -563,12 +619,154 @@ static const ULONG *eng_answer(void) { const ULONG *a = answer[half]; half ^= 1;
 #ifdef FRACTAL_ARM
 /* ---- the ZZ9000's ARM (src/armgfx.c): a whole picture each time ---- */
 static struct ARMGfx *arm;
+#endif
+#if defined(FRACTAL_ARM) || (defined(FRACTAL_PPC) && !defined(NATIVE))
 void aw_strlcpy(char *dst, const char *src, LONG size)
 {
     LONG i;
     if (size <= 0) return;
     for (i = 0; i < size - 1 && src[i]; i++) dst[i] = src[i];
     dst[i] = 0;
+}
+#endif
+
+#ifdef FRACTAL_PPC
+/* ---- the PowerPC: a whole picture each time, while the 68k copies the one
+   before to the screen ---- */
+#ifdef NATIVE
+#define AW_FRACTAL_PICTURES
+#endif
+#include "fractalpic.h"
+
+static int running, cur, psize = 1;
+static struct Shot { APTR mem; ULONG size; int w, h, mod; } shot[2];
+static ULONG *par;              /* what the picture needs (FP_ longs) */
+static ULONG busy_sum;          /* since busy_since: how long it worked, in tb's (WarpOS: the PowerPC's clock) */
+static ULONG took;              /* the last picture, 1/10 ms */
+
+#ifdef NATIVE
+static const char *ppc_open(void)
+{
+    static ULONG mem[FP_WORDS];
+    par = mem;
+    return NULL;
+}
+static void ppc_close(void)
+{
+    int i;
+    for (i = 0; i < 2; i++) if (shot[i].mem) FreeVec(shot[i].mem);
+}
+static APTR shot_mem(ULONG size) { return AllocVec(size, MEMF_ANY); }
+static void shot_free(APTR p) { FreeVec(p); }
+static BOOL ppc_start(APTR out, ULONG size)
+{
+    (void)size;
+    t_job = now();
+    if (!fp_render(par, out)) return FALSE;
+    took = since(t_job);
+    busy_sum += took;
+    return TRUE;
+}
+static BOOL ppc_wait(void) { return TRUE; }
+static LONG ppc_load(void) { ULONG t = since(busy_since); return t ? (LONG)((unsigned long long)busy_sum * 100 / t) : 0; }
+#else
+#include "warpos.h"
+#define PPC_STACK 32768
+static struct Library *PowerPCBase;
+static UBYTE *module, *ppc_stack;
+static ULONG entry;
+static struct AWPPCJob *pjob;
+static struct AWPPCArgs pargs;  /* lives as long as a picture takes */
+static ULONG tb_last, tb_per;   /* the PowerPC's clock: at the end of the last picture, ticks in 1/10 ms */
+static ULONG tb_ref, t_ref, tb_then;
+
+/* NULL: ready */
+static const char *ppc_open(void)
+{
+    static char err[128];
+    PowerPCBase = OpenLibrary((STRPTR)"powerpc.library", 14);
+    if (!PowerPCBase) return "needs a PowerPC card and WarpOS (powerpc.library)";
+    if (!load_module(PowerPCBase, "PPCFractal.ppc", &module, &entry, err)) return err;
+    pjob = AllocVec32(PowerPCBase, sizeof(*pjob), MEMF_PUBLIC | MEMF_CLEAR);
+    ppc_stack = AllocVec32(PowerPCBase, PPC_STACK, MEMF_PUBLIC);
+    par = AllocVec32(PowerPCBase, FP_WORDS * 4, MEMF_PUBLIC | MEMF_CLEAR);
+    if (!pjob || !ppc_stack || !par) return "out of memory";
+    icache_invalidate(PowerPCBase);
+    pjob->stack_top = (ULONG)ppc_stack + PPC_STACK - 64;
+    pjob->cmd = AWPPC_CMD_LAYOUT;
+    if (call_module(PowerPCBase, entry, pjob) != AWPPC_OK) return "the PowerPC did not start";
+    if (pjob->pad[0] != FP_VERSION || pjob->pad[1] != FP_WORDS || pjob->pad[2] != (ULONG)NTYPES)
+        return "PPCFractal.ppc is from another version";
+    return NULL;
+}
+
+static APTR shot_mem(ULONG size) { return AllocVec32(PowerPCBase, size, MEMF_PUBLIC); }
+static void shot_free(APTR p) { FreeVec32(PowerPCBase, p); }
+
+static BOOL ppc_start(APTR out, ULONG size)
+{
+    pjob->cmd = AWPPC_CMD_FRACTAL;
+    pjob->in = (ULONG)par;
+    pjob->in_len = FP_WORDS * 4;
+    pjob->out = (ULONG)out;
+    pjob->out_max = size;
+    pjob->status = AWPPC_ERR_CMD;
+    memset(&pargs, 0, sizeof(pargs));
+    pargs.PP_Code = (APTR)entry;
+    pargs.PP_Regs[0] = (ULONG)pjob;
+    pargs.PP_Flags = PPF_ASYNC;
+    CacheClearU();                      /* push the 68k's writes first */
+    t_job = now();
+    return RunPPC(PowerPCBase, &pargs) == PPERR_SUCCESS;
+}
+
+static BOOL ppc_wait(void)
+{
+    ULONG ticks, t;
+    WaitForPPC(PowerPCBase, &pargs);
+    CacheClearU();                      /* drop what the 68k holds of the picture */
+    if (pjob->status != AWPPC_OK) return FALSE;
+    ticks = pjob->pad[5] - pjob->pad[4];
+    tb_last = pjob->pad[5];
+    busy_sum += ticks;
+    /* its clock's rate, against ours, measured about once a second */
+    t = since(t_ref);
+    if (!t_ref || t > 30000) { t_ref = now(); tb_ref = tb_last; }
+    else if (t > 10000) { tb_per = (tb_last - tb_ref) / t; t_ref = now(); tb_ref = tb_last; }
+    took = tb_per ? ticks / tb_per : since(t_job);
+    return TRUE;
+}
+
+static LONG ppc_load(void)
+{
+    ULONG all = tb_last - tb_then;
+    tb_then = tb_last;
+    return all >= 100 ? (LONG)(busy_sum / (all / 100)) : 0;
+}
+
+static void ppc_close(void)
+{
+    int i;
+    if (!PowerPCBase) return;
+    if (pending) WaitForPPC(PowerPCBase, &pargs);
+    for (i = 0; i < 2; i++) if (shot[i].mem) FreeVec32(PowerPCBase, shot[i].mem);
+    if (par) FreeVec32(PowerPCBase, par);
+    if (ppc_stack) FreeVec32(PowerPCBase, ppc_stack);
+    if (pjob) FreeVec32(PowerPCBase, pjob);
+    if (module) FreeVec32(PowerPCBase, module);
+    CloseLibrary(PowerPCBase);
+}
+#endif
+
+static BOOL eng_init(void) { return meter_open(PPCFRACTAL_METER_NAME); }
+static void eng_exit(void) { ppc_close(); meter_close(); }
+
+/* once a second */
+static void eng_meter(const char *what)
+{
+    meter_say(running ? ppc_load() : -1, what);
+    busy_sum = 0;
+    busy_since = now();
 }
 #endif
 
@@ -592,7 +790,7 @@ static void colours(const struct FType *t, int theme, int shift, int pulse, int 
     (void)lut1;
 }
 
-#ifndef FRACTAL_ARM
+#ifndef FRACTAL_WHOLE
 static APTR pix;
 static ULONG pix_size;
 static int psize = 1;           /* pixels drawn psize x psize, when they'd take too long otherwise */
@@ -741,6 +939,45 @@ static void snapshot(struct Window *w)
     save_var(SNAPVAR, v);
 }
 
+#ifdef FRACTAL_PPC
+/* the next picture, of job_w, begun in the other buffer. NULL, or why not */
+static const char *ppc_picture(int theme, int shift, int pulse)
+{
+    static UBYTE lut1[NLUT];
+    struct Shot *s = &shot[cur ^ 1];
+    ULONG size;
+    int i;
+    s->w = pw;
+    s->h = ph;
+    s->mod = rtg ? pw : (pw + 15) & ~15;
+    size = (ULONG)s->mod * ph * (rtg ? 4 : 1);
+    if (size > s->size) {
+        if (s->mem) shot_free(s->mem);
+        s->mem = shot_mem(size);
+        s->size = s->mem ? size : 0;
+        if (!s->mem) return "out of memory";
+    }
+    for (i = 0; i < FJOB_LONGS; i++) par[FP_JOB + i] = ((ULONG *)&job)[i];
+    par[FP_MAGIC] = FP_VERSION;
+    par[FP_TYPE] = job_w.t - ftype;
+    par[FP_GW] = job_w.gw;
+    par[FP_GH] = job_w.gh;
+    par[FP_TURNS] = job_w.turns;
+    par[FP_SYM] = job_w.sym;
+    par[FP_W] = pw;
+    par[FP_H] = ph;
+    par[FP_MOD] = s->mod;
+    par[FP_DEEP] = rtg != 0;
+    par[FP_PSIZE] = psize;
+    colours(job_w.t, theme, shift, pulse, fade, par + FP_LUT, lut1);
+    if (!rtg) for (i = 0; i < NLUT; i++) par[FP_LUT + i] = lut1[i];
+    if (!ppc_start(s->mem, size)) return "the PowerPC stopped answering";
+    cur ^= 1;
+    pending = 1;
+    return NULL;
+}
+#endif
+
 #ifdef FRACTAL_ARM
 /* what the card needs for a picture (arm/awarm.c, big-endian) */
 static BOOL arm_picture(struct Window *w, LONG punch, int theme, int shift, int pulse)
@@ -782,7 +1019,7 @@ int main(void)
 #ifdef FRACTAL_DSP
     int busy = 1, retry = 0, retries = 0;
 #endif
-#ifndef FRACTAL_ARM
+#ifndef FRACTAL_ARM             /* (the ARM draws straight for the screen) */
     int slow = 0, quick = 0;
     ULONG t_draw = 0, cost = 0;
 #endif
@@ -791,6 +1028,10 @@ int main(void)
     if (((struct Library *)GfxBase)->lib_Version < 40) return 20;      /* WriteChunkyPixels */
     if (OpenDevice((STRPTR)"timer.device", UNIT_ECLOCK, (struct IORequest *)&treq, 0) != 0) return 20;
     TimerBase = (void *)treq.tr_node.io_Device;
+#ifdef __amigaos4__
+    ITimer = (void *)GetInterface((struct Library *)TimerBase, "main", 1, NULL);
+    if (!ITimer) { CloseDevice((struct IORequest *)&treq); return 20; }
+#endif
     rnd = now();
     scr = LockPubScreen(NULL);
     if (!scr) goto out;
@@ -849,6 +1090,15 @@ int main(void)
     old_pri = SetTaskPri(FindTask(NULL), -1);       /* the music comes first */
     rc = 0;
     t_last = t_fps = t_new = now();
+#ifdef FRACTAL_PPC
+    points = 8000;
+    busy_since = now();
+    {
+        const char *e = ppc_open();
+        if (e) why = e;
+        else running = 1;
+    }
+#endif
 #ifdef FRACTAL_ARM
     points = 20000;
     {
@@ -999,7 +1249,7 @@ int main(void)
                 settle(w, 0);
             }
         } else if (fade < 256
-#ifndef FRACTAL_ARM
+#ifndef FRACTAL_WHOLE
                    && pic_w.t == &ftype[set_type]
 #endif
                   ) { fade += (int)dt / 12; if (fade > 256) fade = 256; }
@@ -1027,6 +1277,51 @@ int main(void)
                 budget(since(t0), 300, 8000, (LONG)GW_MAX * GH_MAX);
                 have_picture = 1;
                 frames++;
+            }
+        }
+#elif defined(FRACTAL_PPC)
+        /* up to 25 pictures a second, and never more than some 40 % of the 68k */
+        if (running && pw >= 16 && ph >= 16 && pw <= 4096 && ph <= 4096 &&
+            since(t_draw) >= 300 && since(t_draw) >= cost * 5 / 2) {
+            const struct Shot *s = NULL;
+            const char *e = NULL;
+            ULONG waited = 0;
+            t_draw = now();
+            if (pending) {
+                ULONG t0 = now();
+                if (!ppc_wait()) e = "the PowerPC stopped answering";
+                waited = since(t0);
+                pending = 0;
+                s = &shot[cur];
+#ifdef NATIVE
+                budget(took, 110, 4000, (LONG)GW_MAX * GH_MAX);        /* (the same processor does the rest) */
+#else
+                budget(took, 250, 4000, (LONG)GW_MAX * GH_MAX);
+#endif
+                /* a big window on a slower card: bigger pixels */
+                if (took > 500 && points <= 4000 && psize < 3) { if (++slow >= 8) { psize++; slow = 0; } }
+                else slow = 0;
+                if (psize > 1 && took < 150) { if (++quick >= 25) { psize--; quick = 0; } }
+                else quick = 0;
+            }
+            if (!e) {
+                struct FView keep = view;       /* the beat's push in: a smaller view */
+                view.h = (LONG)((unsigned long long)view.h * 4096 / zoom);
+                make_work(&beat);
+                view = keep;
+                job.seq = ++seq;
+                e = ppc_picture(set_theme, (int)(shift >> 8), (int)beat.pulse);
+            }
+            if (s && !e && s->w == pw && s->h == ph) {
+                if (rtg) cgx_write(s->mem, s->mod * 4, w->RPort, 0, 0, pw, ph);
+                else WriteChunkyPixels(w->RPort, 0, 0, pw - 1, ph - 1, s->mem, s->mod);
+                have_picture = 1;
+                frames++;
+            }
+            if (e) { running = 0; have_picture = 0; said = NULL; why = e; }
+            {
+                ULONG t = since(t_draw);
+                cost = (cost * 3 + (t > waited ? t - waited : 0)) / 4;
             }
         }
 #else
@@ -1102,7 +1397,7 @@ int main(void)
                             "");
 #endif
             else sprintf(s, TITLE ": %s", why);
-#ifdef FRACTAL_DSP
+#if defined(FRACTAL_DSP) || defined(FRACTAL_PPC)
             eng_meter(name);
 #endif
             frames = 0;
@@ -1117,13 +1412,19 @@ out:
     if (arm) armgfx_close(arm);
 #else
     eng_exit();
+#ifndef FRACTAL_PPC
     if (pix) FreeVec(pix);
+#endif
 #endif
     leave_amiwave();
     if (strip) { ClearMenuStrip(w); FreeMenus(strip); }
     if (vi) FreeVisualInfo(vi);
     if (w) CloseWindow(w);
     drop_pens();
+#ifdef __amigaos4__
+    if (ICyberGfx) DropInterface((struct Interface *)ICyberGfx);
+    if (ITimer) DropInterface((struct Interface *)ITimer);
+#endif
     if (CyberGfxBase) CloseLibrary(CyberGfxBase);
     if (dri) FreeScreenDrawInfo(scr, dri);
     if (scr) UnlockPubScreen(NULL, scr);

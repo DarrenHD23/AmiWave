@@ -24,9 +24,9 @@ This archive also has:
 - ALoadColour: Executive's ALoad (MUI) with its graph in colours.
 - MHITest: checks an MHI hardware decoder driver.
 - MemSpeed: times CPU and DSP3210 access to each kind of RAM.
-- DSP Fractal, ARM Fractal and 68k Fractal: 31 fractals in a window
+- DSP, PPC, ARM and 68k Fractal: 31 fractals in a window
   that move to the beat of the music, worked out by the AA3000+'s
-  DSP3210, the ZZ9000's ARM or the 68k (FPU or not).
+  DSP3210, a PowerPC card, the ZZ9000's ARM or the 68k.
 - DSPTest: checks the DSP3210's MP3 decoding against the 68k's.
 
 Features
@@ -127,9 +127,9 @@ History
       A3000's SCSI with an accelerator; no crash on a 68060 with the buffers
       in the A3000's RAM; if the DSP stops or won't start, the 68k decodes
       on. New tool: DSPTest.
-      New: DSP Fractal (AA3000+), ARM Fractal (ZZ9000) and 68k Fractal: 31
-      fractals that move to the beat of the music; zoom and move them with
-      the mouse.
+      New: DSP Fractal (AA3000+), PPC Fractal (WarpOS, OS4, MorphOS), ARM
+      Fractal (ZZ9000) and 68k Fractal: 31 fractals that move to the beat
+      of the music; zoom and move them with the mouse.
       New: ALoadColour, Executive's ALoad (MUI) with its graph in colours.
       dsp3210mpeg.device (mhimdev): load figures, restarted when it stops,
       Settings > Paula sound to AHI plays its sound through AHI.

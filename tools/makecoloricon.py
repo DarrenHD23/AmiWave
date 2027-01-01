@@ -476,6 +476,9 @@ if __name__ == "__main__":
     write_glow("extras/ARMFractal.info", "extras/ARMFractal-glow.info", draw=lambda sz, sel=False: render_fractal(
         sz, sel, complex(0.285, 0.013), ((0.0, (4, 32, 56)), (0.35, (0, 128, 120)), (0.55, (64, 216, 144)), (0.75, (240, 216, 80)),
                                          (1.0, (255, 250, 220))), 2.9))
+    write_glow("extras/PPCFractal.info", "extras/PPCFractal-glow.info", draw=lambda sz, sel=False: render_fractal(
+        sz, sel, complex(-0.835, -0.2321), ((0.0, (6, 8, 48)), (0.35, (32, 56, 190)), (0.55, (70, 150, 255)), (0.75, (190, 232, 255)),
+                                            (1.0, (255, 255, 255))), 2.9))
     write_glow("extras/Fractal68k.info", "extras/Fractal68k-glow.info", draw=lambda sz, sel=False: render_fractal(
         sz, sel, complex(-0.123, 0.745), ((0.0, (32, 0, 0)), (0.35, (170, 20, 0)), (0.55, (240, 80, 0)), (0.75, (255, 176, 16)),
                                           (1.0, (255, 255, 190))), 2.8))

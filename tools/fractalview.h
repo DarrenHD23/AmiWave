@@ -35,7 +35,7 @@ static void choose_grid(struct Work *w)
     if (wx < 1) wx = 1;
     if (hy < 1) hy = 1;
     while (wx > 4000 || hy > 4000) { wx = (wx >> 1) + 1; hy = (hy >> 1) + 1; }
-#ifdef FRACTAL_ARM
+#ifdef FRACTAL_WHOLE
     if (x > pw) x = (pw + 1) & ~1;
 #endif
     while (x > GW_MIN && (x * (x * hy / wx) > p || x * hy / wx > GH_MAX)) x -= 2;
@@ -167,7 +167,7 @@ static void make_work(const struct Beat *b)
     int turns;
     job_w.t = t;
     job_w.v = view;
-#ifndef FRACTAL_ARM
+#ifndef FRACTAL_WHOLE
     if (set_auto && t->flags & F_POINT && flying == 2) job_w.v.h += job_w.v.h / 8 * 3;     /* (going out) */
     else job_w.v.h += job_w.v.h / 24;
 #endif

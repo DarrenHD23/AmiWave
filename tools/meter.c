@@ -289,7 +289,7 @@ static int measure(char *text)
 #endif
 
 #ifdef METER_PPC
-static int measure(char *text)
+static int measure_amiwave(char *text)
 {
     struct AWMeter *m;
     LONG dec = -1, draw = -1;
@@ -328,6 +328,31 @@ static int measure(char *text)
     else
         sprintf(text, native ? "Drawing %ld.%ld%%" : "PPC drawing %ld.%ld%%", (long)(draw / 10), (long)(draw % 10));
     return pct;
+}
+
+/* AmiWave's share, and PPC Fractal's if it runs */
+static int measure(char *text)
+{
+    struct FractalMeter *fm;
+    char what[40];
+    int pct = measure_amiwave(text), f = -1;
+    Forbid();
+    fm = (struct FractalMeter *)FindSemaphore((STRPTR)PPCFRACTAL_METER_NAME);
+    if (fm && fm->version >= 1) {
+        f = (int)fm->pct;
+        memcpy(what, fm->what, sizeof(what));
+        what[sizeof(what) - 1] = 0;
+    }
+    Permit();
+    if (f < 0) return pct;
+    if (source) sprintf(text + strlen(text), ", fractal %d%%", f);      /* (both) */
+    else {
+        strcpy(label, "PPC Fractal");
+        sprintf(text, "Working out: %s", what);
+    }
+    source += 8;
+    pct += f;
+    return pct > 100 ? 100 : pct;
 }
 #endif
 

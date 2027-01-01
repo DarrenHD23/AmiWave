@@ -42,9 +42,10 @@ struct AWMeter {
     ULONG listener_beat;            /* as guest_beat, for programs that only want the beat (ARM and 68k Fractal) */
 };
 
-/* DSP Fractal's own, for DSP Monitor: under a public semaphore while it runs */
+/* DSP Fractal's own, for DSP Monitor (and PPC Fractal's): under a public semaphore while it runs */
 #define FRACTAL_METER_NAME    "AmiWave DSP Fractal"
 #define FRACTAL_METER_VERSION 1
+#define PPCFRACTAL_METER_NAME "AmiWave PPC Fractal"     /* PPC Fractal's, for PPC Monitor */
 struct FractalMeter {
     struct SignalSemaphore sem;
     ULONG version;

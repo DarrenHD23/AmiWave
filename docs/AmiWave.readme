@@ -116,8 +116,8 @@ DSP3210 (AA3000+)
 - ALoadColour, a new MUI program: Executive's ALoad with its graph in
   colours; see ALoadColour.
 - DSP Fractal, a new Workbench program: 31 fractals worked out by the DSP
-  that move to the beat of the music. With brothers for the ZZ9000's ARM and
-  for any 68k; see The Fractals.
+  that move to the beat of the music. With brothers for the PowerPC (WarpOS,
+  AmigaOS 4 and MorphOS), the ZZ9000's ARM and any 68k; see The Fractals.
 - DSPTest, a new Shell tool, checks the DSP's work against the 68k's: see
   Tools.
 
@@ -479,24 +479,31 @@ Executive's own ALoad stays as it is.
 The Fractals
 ------------
 
-Three programs in the classic archive that fill a window on Workbench with
-moving fractals. They look and work alike; what differs is who does the
-sums:
+Programs that fill a window on Workbench with moving fractals: all four in
+the classic archive, PPCFractal in the AmigaOS 4 and MorphOS ones too. They
+look and work alike; what differs is who does the sums:
 
 - DSPFractal (window "DSP Fractal"): the AA3000+'s DSP3210. The 68k only
   colours the points in. Needs Thomas Winischhofer's DSP3210 drivers and
   DSPFractal.dsp in the same drawer.
 - ARMFractal (window "ARM Fractal"): the ZZ9000's ARM, which draws the whole
-  picture as well, so it is the sharpest of the three. Needs the ZZ9000
-  drivers with aar.library (as AmiWave's ARM drawing does), a 15 bit or
-  deeper screen on the card, and ARMFractal.arm in the same drawer.
+  picture as well, so it is the sharpest of them. Needs the ZZ9000 drivers
+  with aar.library (as AmiWave's ARM drawing does), a 15 bit or deeper
+  screen on the card, and ARMFractal.arm in the same drawer.
+- PPCFractal (window "PPC Fractal"): the PowerPC, which also draws the whole
+  picture. On a classic Amiga with a CyberStorm or Blizzard PPC it needs
+  WarpOS (powerpc.library 14 or newer) and PPCFractal.ppc in the same
+  drawer, and the 68k only copies the pictures to the screen. Sonnet cards
+  work by SonnetLibrary, but their pictures come over the PCI bus, which
+  takes more of the 68k: a small window is best. On AmigaOS 4 and MorphOS
+  the program is PowerPC itself and needs nothing else.
 - Fractal68k (window "68k Fractal"): any Amiga with a 68020 or better. It
   uses the FPU if there is one (the title says so); without, it does the
   sums with integers, which don't reach as far when zooming in.
 
 All need AmigaOS 3.1, and draw in true colour on RTG screens of 15 bits and
-more; DSPFractal and Fractal68k also work on AGA and 256 colour screens,
-with the closest colours the screen can give.
+more; all but ARMFractal also work on AGA and 256 colour screens, with the
+closest colours the screen can give.
 
 They move to the beat of what AmiWave plays: the picture jumps closer and
 its colours race on each beat, and the bass changes its shape. Beat in the
@@ -543,8 +550,8 @@ DSP Fractal shares the DSP by itself. While it runs, AmiWave's spectrum
 analyser uses the CPU, and goes back when you close it. When AmiWave decodes
 with the DSP (68k + DSP3210, or dsp3210mpeg.device), DSP Fractal lets go of
 it: the last picture keeps moving to the music, and new ones come when the
-DSP is free again. DSP Monitor shows the load and which fractal it is, ARM
-Monitor the ARM's.
+DSP is free again. DSP Monitor shows the load and which fractal it is, PPC
+Monitor the same for PPC Fractal, ARM Monitor the ARM's.
 
 Tools
 -----

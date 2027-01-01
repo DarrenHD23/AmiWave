@@ -180,6 +180,10 @@ $(B)/DSPFractal: $(FRACTAL_SRC)
 $(B)/ARMFractal: $(FRACTAL_SRC) src/armgfx.c src/armgfx.h src/awarm.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(AAR_INC) $(LDFLAGS) -DFRACTAL_ARM -o $@ tools/fractals.c src/armgfx.c
+# (classic: WarpOS, with PPCFractal.ppc; OS4 and MorphOS: by itself)
+$(B)/PPCFractal: $(FRACTAL_SRC) tools/fractalpic.h src/warpos.h src/awppc.h
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(LDFLAGS) -DFRACTAL_PPC -o $@ tools/fractals.c $(LIBS)
 $(B)/fractalfpu.o: tools/fractalfpu.c $(FRACTAL_SRC)
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) -m68881 -c -o $@ tools/fractalfpu.c
@@ -254,6 +258,7 @@ dist: $(EXE)
 	  $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/DSPMonitor && cp $(B)/DSPMonitor $(DIST)/AmiWave/ || echo "note: DSPMonitor not built"; \
 	  if [ -f DSPFractal.dsp ]; then $(MAKE) TARGET=$(TARGET) $(B)/DSPFractal && cp $(B)/DSPFractal DSPFractal.dsp $(DIST)/AmiWave/ || echo "note: DSPFractal not built"; fi; \
 	  $(MAKE) TARGET=$(TARGET) $(B)/Fractal68k && cp $(B)/Fractal68k $(DIST)/AmiWave/ || echo "note: Fractal68k not built"; \
+	  if [ -f PPCFractal.ppc ]; then $(MAKE) TARGET=$(TARGET) $(B)/PPCFractal && cp $(B)/PPCFractal PPCFractal.ppc $(DIST)/AmiWave/ || echo "note: PPCFractal not built"; fi; \
 	  if [ -n "$(AAR_INC)" ] && [ -f ARMFractal.arm ]; then $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/ARMFractal && cp $(B)/ARMFractal ARMFractal.arm $(DIST)/AmiWave/ || echo "note: ARMFractal not built"; fi; \
 	  $(MAKE) TARGET=$(TARGET) $(B)/ALoadColour && cp $(B)/ALoadColour $(DIST)/AmiWave/ || echo "note: ALoadColour not built"; \
 	  $(MAKE) TARGET=$(TARGET) $(B)/PPCMonitor && cp $(B)/PPCMonitor $(DIST)/AmiWave/ || echo "note: PPCMonitor not built"; \
@@ -267,6 +272,7 @@ dist: $(EXE)
 	  cp AmiWave.arm $(DIST)/AmiWave/ 2>/dev/null || echo "note: AmiWave.arm not built (arm/Makefile)"; \
 	fi
 	if [ "$(TARGET)" = os4 ] || [ "$(TARGET)" = morphos ]; then \
+	  $(MAKE) TARGET=$(TARGET) $(B)/PPCFractal && cp $(B)/PPCFractal $(DIST)/AmiWave/ || echo "note: PPCFractal not built"; \
 	  $(MAKE) TARGET=$(TARGET) $(B)/PPCMonitor && cp $(B)/PPCMonitor $(DIST)/AmiWave/ || echo "note: PPCMonitor not built"; \
 	fi
 	mkdir -p $(DIST)/AmiWave/skins && cp skins/*.wsz $(DIST)/AmiWave/skins/
@@ -281,6 +287,7 @@ dist: $(EXE)
 	[ ! -f $(DIST)/AmiWave/ALoadColour ] || cp extras/ALoadColour-glow.info $(DIST)/AmiWave/ALoadColour.info
 	[ ! -f $(DIST)/AmiWave/DSPFractal ] || cp extras/DSPFractal-glow.info $(DIST)/AmiWave/DSPFractal.info
 	[ ! -f $(DIST)/AmiWave/ARMFractal ] || cp extras/ARMFractal-glow.info $(DIST)/AmiWave/ARMFractal.info
+	[ ! -f $(DIST)/AmiWave/PPCFractal ] || cp extras/PPCFractal-glow.info $(DIST)/AmiWave/PPCFractal.info
 	[ ! -f $(DIST)/AmiWave/Fractal68k ] || cp extras/Fractal68k-glow.info $(DIST)/AmiWave/Fractal68k.info
 	cp $(DRAWER_ICON) $(DIST)/AmiWave.info 2>/dev/null || true
 	# files only, no directory entries: Unix lha writes those as -lhd-

@@ -3261,9 +3261,11 @@ static void save_prefs(void);
 static WORD norm_w, norm_h;        /* (set further down) */
 static void snapshot_windows(void)
 {
-    static const char *const title[6] = { "DSP Monitor", "ARM Monitor", "FPGA Temp Monitor", "DSP Fractal", "ARM Fractal", "68k Fractal" };
-    static const char *const var[6] = { "AmiWave/DSPMonitor.win", "AmiWave/ARMMonitor.win", "AmiWave/FPGATempMonitor.win",
-                                         "AmiWave/DSPFractal.win", "AmiWave/ARMFractal.win", "AmiWave/Fractal68k.win" };
+    static const char *const title[7] = { "DSP Monitor", "ARM Monitor", "FPGA Temp Monitor", "DSP Fractal", "ARM Fractal", "68k Fractal",
+                                           "PPC Fractal" };
+    static const char *const var[7] = { "AmiWave/DSPMonitor.win", "AmiWave/ARMMonitor.win", "AmiWave/FPGATempMonitor.win",
+                                         "AmiWave/DSPFractal.win", "AmiWave/ARMFractal.win", "AmiWave/Fractal68k.win",
+                                         "AmiWave/PPCFractal.win" };
     char got[80];
     int k;
     if (!app.win) return;
@@ -3273,7 +3275,7 @@ static void snapshot_windows(void)
     snap_h = skin_mode ? norm_h : CH;
     save_prefs();
     aw_strlcpy(got, "Snapshot: AmiWave", sizeof(got));
-    for (k = 0; k < 6; k++) {
+    for (k = 0; k < 7; k++) {
         struct Window *w;
         char v[48];
         ULONG lock = LockIBase(0);

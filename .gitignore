@@ -16,3 +16,4 @@ AmiWaveMP3h.dsp
 DSPFractal.dsp
 __pycache__/
 ARMFractal.arm
+PPCFractal.ppc

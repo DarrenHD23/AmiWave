@@ -27,145 +27,15 @@
 #include "ppcdecoder.h"
 #include "shared.h"
 
-#define MODULE_FILE  "PROGDIR:AmiWave.ppc"
+#define MODULE_FILE  "AmiWave.ppc"
 #define PPC_STACK    (64 * 1024)
 #define PPC_HEAP     (128 * 1024)
 
-/* powerpc/powerpc.h (WarpOS) */
-struct AWPPCArgs {
-    APTR  PP_Code;
-    LONG  PP_Offset;
-    ULONG PP_Flags;
-    APTR  PP_Stack;
-    ULONG PP_StackSize;
-    ULONG PP_Regs[15];
-    double PP_FRegs[8];
-};
-#define PPERR_SUCCESS     0
-#define PPF_ASYNC         1        /* RunPPC returns at once; WaitForPPC later */
-#define CACHE_ICACHEINV   10
-#define LVO_SETCACHE_PPC  (-510)   /* PPC-side SetCache, called via RunPPC */
-
-/* ---- powerpc.library 68k calls (no proto headers needed) --------------- */
-
-static LONG RunPPC(struct Library *base, struct AWPPCArgs *pa)
-{
-    register LONG d0 __asm("d0");
-    register struct Library *a6 __asm("a6") = base;
-    register struct AWPPCArgs *a0 __asm("a0") = pa;
-    __asm volatile ("jsr a6@(-30:W)"
-                    : "=r"(d0), "+r"(a0)
-                    : "r"(a6)
-                    : "d1", "a1", "fp0", "fp1", "cc", "memory");
-    return d0;
-}
-
-static LONG WaitForPPC(struct Library *base, struct AWPPCArgs *pa)
-{
-    register LONG d0 __asm("d0");
-    register struct Library *a6 __asm("a6") = base;
-    register struct AWPPCArgs *a0 __asm("a0") = pa;
-    __asm volatile ("jsr a6@(-36:W)"
-                    : "=r"(d0), "+r"(a0)
-                    : "r"(a6)
-                    : "d1", "a1", "fp0", "fp1", "cc", "memory");
-    return d0;
-}
-
-static APTR AllocVec32(struct Library *base, ULONG size, ULONG flags)
-{
-    register APTR d0 __asm("d0");
-    register ULONG sz __asm("d0") = size;
-    register ULONG fl __asm("d1") = flags;
-    register struct Library *a6 __asm("a6") = base;
-    __asm volatile ("jsr a6@(-54:W)"
-                    : "=r"(d0), "+r"(fl)
-                    : "0"(sz), "r"(a6)
-                    : "a0", "a1", "fp0", "fp1", "cc", "memory");
-    return d0;
-}
-
-static void FreeVec32(struct Library *base, APTR mem)
-{
-    register APTR a1 __asm("a1") = mem;
-    register struct Library *a6 __asm("a6") = base;
-    __asm volatile ("jsr a6@(-60:W)"
-                    : "+r"(a1)
-                    : "r"(a6)
-                    : "d0", "d1", "a0", "fp0", "fp1", "cc", "memory");
-}
-
-/* ------------------------------------------------------------------------ */
+#include "warpos.h"
 
 static LONG call(struct PPCDecoder *d)
 {
-    struct AWPPCArgs pa;
-    memset(&pa, 0, sizeof(pa));
-    pa.PP_Code = (APTR)d->entry;
-    pa.PP_Regs[0] = (ULONG)d->job;          /* r3 */
-    CacheClearU();
-    if (RunPPC(d->base, &pa) != PPERR_SUCCESS) return AWPPC_ERR_CMD;
-    return d->job->status;
-}
-
-static BOOL load_module(struct PPCDecoder *d, char *err)
-{
-    struct AWPPCFileHeader h;
-    ULONG *rel = NULL, i;
-    BPTR fh;
-    BOOL ok = FALSE;
-
-    fh = Open((STRPTR)MODULE_FILE, MODE_OLDFILE);
-    if (!fh) {
-        aw_strlcpy(err, "AmiWave.ppc is missing", 128);
-        return FALSE;
-    }
-    if (Read(fh, &h, sizeof(h)) != sizeof(h) || h.magic != AWPPC_MAGIC ||
-        h.version != AWPPC_VERSION || h.image_size > h.mem_size || h.mem_size > 4 * 1024 * 1024 ||
-        h.entry >= h.image_size || h.nrelocs > 100000) {
-        aw_strlcpy(err, "AmiWave.ppc is damaged or the wrong version", 128);
-        goto out;
-    }
-    rel = AllocVec(h.nrelocs * 8 + 8, MEMF_ANY);
-    d->module = AllocVec32(d->base, h.mem_size, MEMF_PUBLIC | MEMF_CLEAR);
-    if (!rel || !d->module) {
-        aw_strlcpy(err, "Not enough memory for the PPC decoder", 128);
-        goto out;
-    }
-    if (Read(fh, rel, h.nrelocs * 8) != (LONG)(h.nrelocs * 8) ||
-        Read(fh, d->module, h.image_size) != (LONG)h.image_size) {
-        aw_strlcpy(err, "Can't read AmiWave.ppc", 128);
-        goto out;
-    }
-    for (i = 0; i < h.nrelocs; i++) {
-        ULONG off = rel[i * 2], add = rel[i * 2 + 1];
-        if (off + 4 > h.mem_size || (off & 3)) {
-            aw_strlcpy(err, "AmiWave.ppc has a bad relocation", 128);
-            goto out;
-        }
-        *(ULONG *)(d->module + off) = (ULONG)d->module + add;
-    }
-    d->entry = (ULONG)d->module + h.entry;
-    CacheClearU();
-    ok = TRUE;
-
-out:
-    if (rel) FreeVec(rel);
-    Close(fh);
-    return ok;
-}
-
-static void icache_invalidate(struct PPCDecoder *d)
-{
-    struct AWPPCArgs pa;
-    memset(&pa, 0, sizeof(pa));
-    pa.PP_Code = d->base;
-    pa.PP_Offset = LVO_SETCACHE_PPC;
-    pa.PP_Regs[0] = (ULONG)d->base;        /* r3: library base   */
-    pa.PP_Regs[1] = CACHE_ICACHEINV;       /* r4: what to do     */
-    pa.PP_Regs[8] = 0;                     /* r5: start (0: all) */
-    pa.PP_Regs[9] = 0;                     /* r6: length         */
-    RunPPC(d->base, &pa);
+    return call_module(d->base, d->entry, d->job);
 }
 
 struct PPCDecoder *ppcdec_open(char *err)
@@ -184,7 +54,7 @@ struct PPCDecoder *ppcdec_open(char *err)
         FreeVec(d);
         return NULL;
     }
-    if (!load_module(d, err)) {
+    if (!load_module(d->base, MODULE_FILE, &d->module, &d->entry, err)) {
         ppcdec_close(d);
         return NULL;
     }
@@ -199,7 +69,7 @@ struct PPCDecoder *ppcdec_open(char *err)
         return NULL;
     }
 
-    icache_invalidate(d);
+    icache_invalidate(d->base);
 
     d->job->stack_top = (ULONG)d->stack + PPC_STACK - 64;
     d->job->heap = (ULONG)d->heap;
@@ -349,7 +219,7 @@ struct PPCGfx *ppcgfx_open(ULONG max_pixels, char *err)
         FreeVec(g);
         return NULL;
     }
-    if (!load_module(&g->d, err)) { ppcgfx_close(g); return NULL; }
+    if (!load_module(g->d.base, MODULE_FILE, &g->d.module, &g->d.entry, err)) { ppcgfx_close(g); return NULL; }
     /* background and overlay buffers, plus room for fonts and the rest */
     g->gheap_size = max_pixels * 8 + 3 * 1024 * 1024;
     g->d.job = AllocVec32(g->d.base, sizeof(struct AWPPCJob), MEMF_PUBLIC | MEMF_CLEAR);
@@ -365,7 +235,7 @@ struct PPCGfx *ppcgfx_open(ULONG max_pixels, char *err)
         ppcgfx_close(g);
         return NULL;
     }
-    icache_invalidate(&g->d);
+    icache_invalidate(g->d.base);
     j = g->d.job;
     j->stack_top = (ULONG)g->d.stack + PPC_STACK - 64;
 

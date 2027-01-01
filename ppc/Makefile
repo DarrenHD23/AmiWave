@@ -12,7 +12,7 @@ MAD = bit fixed frame huffman layer12 layer3 stream synth timer version
 GFX = hqrender rgbgfx viz fontdata inflate
 OBJ = entry.o ppcdec.o ppcgfx.o libc.o $(MAD:%=mad_%.o) $(GFX:%=gfx_%.o)
 
-all: ../AmiWave.ppc
+all: ../AmiWave.ppc ../PPCFractal.ppc
 
 ppcdec.so: $(OBJ)
 	$(PPCCC) -shared -nostdlib -Wl,-Bsymbolic -Wl,--no-undefined -Wl,-z,notext \
@@ -20,6 +20,15 @@ ppcdec.so: $(OBJ)
 
 ../AmiWave.ppc: ppcdec.so ../tools/mkblob.py
 	python3 ../tools/mkblob.py ppcdec.so $@
+
+# PPC Fractal's sums and pictures (floats; multiply-adds where it can)
+LINK = $(PPCCC) -shared -nostdlib -Wl,-Bsymbolic -Wl,--no-undefined -Wl,-z,notext \
+	  -Wl,-e,aw_ppc_entry -Wl,--hash-style=sysv -Wl,-z,max-page-size=4096 -Wl,-z,common-page-size=4096 -Wl,-z,norelro
+ppcfractal.so: entry.o fractal.o libc.o
+	$(LINK) -o $@ entry.o fractal.o libc.o -lgcc
+fractal.o: ../tools/fractal.h ../tools/fractalcalc.h ../tools/fractalpic.h
+../PPCFractal.ppc: ppcfractal.so ../tools/mkblob.py
+	python3 ../tools/mkblob.py ppcfractal.so $@
 
 entry.o: entry.S
 	$(PPCCC) $(PPCFLAGS) -c -o $@ $<
@@ -31,6 +40,6 @@ mad_%.o: ../libmad/%.c
 	$(PPCCC) $(PPCFLAGS) -c -o $@ $<
 
 clean:
-	rm -f *.o *.so ../AmiWave.ppc
+	rm -f *.o *.so ../AmiWave.ppc ../PPCFractal.ppc
 
 .PHONY: all clean

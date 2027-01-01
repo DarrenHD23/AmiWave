@@ -37,7 +37,9 @@ enum {
     AWPPC_CMD_GFX_INIT = 3,       /* heap/heap_size: the renderer's memory */
     AWPPC_CMD_GFX_RENDER = 4,     /* in: struct HQState *, out: pixels    */
     AWPPC_CMD_GFX_FREE = 5,       /* drop the caches (smaller window...)  */
-    AWPPC_CMD_LAYOUT = 6          /* pad[]: structure sizes, to compare   */
+    AWPPC_CMD_LAYOUT = 6,         /* pad[]: structure sizes, to compare   */
+    /* PPCFractal.ppc (ppc/fractal.c) only */
+    AWPPC_CMD_FRACTAL = 7         /* in: FP_ longs (tools/fractalpic.h), out: pixels */
 };
 
 enum {

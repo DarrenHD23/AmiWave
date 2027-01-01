@@ -39,9 +39,9 @@ BUILDS = {
             "- ALoadColour: Executive's ALoad (MUI) with its graph in colours.",
             "- MHITest: checks an MHI hardware decoder driver.",
             "- MemSpeed: times CPU and DSP3210 access to each kind of RAM.",
-            "- DSP Fractal, ARM Fractal and 68k Fractal: 31 fractals in a window",
+            "- DSP, PPC, ARM and 68k Fractal: 31 fractals in a window",
             "  that move to the beat of the music, worked out by the AA3000+'s",
-            "  DSP3210, the ZZ9000's ARM or the 68k (FPU or not).",
+            "  DSP3210, a PowerPC card, the ZZ9000's ARM or the 68k.",
             "- DSPTest: checks the DSP3210's MP3 decoding against the 68k's.",
         ]),
     "vampire": dict(
@@ -65,7 +65,8 @@ BUILDS = {
         requires="AHI; TCP/IP stack for radio; AmiSSL 5 for https",
         intro="for AmigaOS 4.1, native PowerPC.",
         extra=["This archive also has PPC Monitor: a load meter showing",
-               "AmiWave's decoding and drawing on the PowerPC."]),
+               "AmiWave's decoding and drawing on the PowerPC; and PPC Fractal:",
+               "31 fractals in a window that move to the beat of the music."]),
     "morphos": dict(
         short="Internet radio and MP3 player",
         arch="ppc-morphos >= 3.0.0",
@@ -73,7 +74,8 @@ BUILDS = {
         intro="for MorphOS 3.x, native PowerPC. https:// streams need\n"
               "MorphOS 3.20 or newer (openssl4.library).",
         extra=["This archive also has PPC Monitor: a load meter showing",
-               "AmiWave's decoding and drawing on the PowerPC."]),
+               "AmiWave's decoding and drawing on the PowerPC; and PPC Fractal:",
+               "31 fractals in a window that move to the beat of the music."]),
     "aros": dict(
         short="Internet radio and MP3 player",
         arch="x86_64-aros",
@@ -181,9 +183,9 @@ History
       A3000's SCSI with an accelerator; no crash on a 68060 with the buffers
       in the A3000's RAM; if the DSP stops or won't start, the 68k decodes
       on. New tool: DSPTest.
-      New: DSP Fractal (AA3000+), ARM Fractal (ZZ9000) and 68k Fractal: 31
-      fractals that move to the beat of the music; zoom and move them with
-      the mouse.
+      New: DSP Fractal (AA3000+), PPC Fractal (WarpOS, OS4, MorphOS), ARM
+      Fractal (ZZ9000) and 68k Fractal: 31 fractals that move to the beat
+      of the music; zoom and move them with the mouse.
       New: ALoadColour, Executive's ALoad (MUI) with its graph in colours.
       dsp3210mpeg.device (mhimdev): load figures, restarted when it stops,
       Settings > Paula sound to AHI plays its sound through AHI.

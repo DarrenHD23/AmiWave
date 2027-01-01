@@ -133,6 +133,7 @@ KIND = "68K"
 open("extras/Fractal68k.info", "wb").write(diskobject(3, False))
 KIND = "PPC"
 open("extras/PPCMonitor.info", "wb").write(diskobject(3, False))
+open("extras/PPCFractal.info", "wb").write(diskobject(3, False))
 KIND = "FPGA"
 open("extras/FPGATempMonitor.info", "wb").write(diskobject(3, False))
 KIND = "LOAD"
