@@ -33,12 +33,36 @@ static void mix(const void *p, int n, int each)     /* the same whatever the byt
 static UWORD grid[GW_MAX * GH_MAX];
 static ULONG answer[GW_MAX * 3 / 2 * 96], pix[96 * 64], lut[NLUT];
 
-int main(void)
+#ifndef HOST
+#include "bigstack.h"
+#endif
+
+/* what it runs on: this much is used, and must be there (bigstack.h; vamos
+   starts it with 4 KB) */
+static int deep_enough(void)
+{
+#ifndef HOST
+    struct Task *me = FindTask(NULL);
+    ULONG here = (ULONG)&me;
+    if (here < (ULONG)me->tc_SPLower || here > (ULONG)me->tc_SPUpper || here - (ULONG)me->tc_SPLower < 29000) return 0;
+#endif
+    {
+        volatile UBYTE room[20000];
+        int i, n = 0;
+        for (i = 0; i < 20000; i++) room[i] = (UBYTE)i;
+        for (i = 0; i < 20000; i++) n += room[i] == (UBYTE)i;
+        return n == 20000;
+    }
+}
+
+static int real_main(int argc, char **argv)
 {
     static const int size[4][2] = { { 288, 200 }, { 200, 300 }, { 600, 200 }, { 100, 70 } };
     struct Beat b;
     struct Frac f;
     int t, k, i;
+    (void)argc; (void)argv;
+    printf("stack: %s\n", deep_enough() ? "enough" : "TOO SMALL");
     memset(&b, 0, sizeof(b));
     points = 6000;
     for (t = 0; t < NTYPES; t++) {
@@ -95,3 +119,9 @@ int main(void)
     }
     return 0;
 }
+
+#ifdef HOST
+int main(void) { return real_main(0, NULL); }
+#else
+AW_MAIN(real_main)
+#endif

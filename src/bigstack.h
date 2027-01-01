@@ -52,7 +52,7 @@ static int aw_main(int (*fn)(int, char **), int argc, char **argv)
     mem = AllocVec(AW_STACK_NEW, MEMF_PUBLIC);
     if (!mem) return 20;
     s.stk_Lower = mem;
-    s.stk_Upper = (ULONG)mem + AW_STACK_NEW;
+    s.stk_Upper = (ULONG)(mem + AW_STACK_NEW);
     s.stk_Pointer = (APTR)(mem + AW_STACK_NEW - 16);
     rc = aw_on_stack(fn, argc, argv, &s);
     FreeVec(mem);

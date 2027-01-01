@@ -188,10 +188,10 @@ jobs:
           name: fractalcheck
       - name: Compare
         run: |
-          pip install -q amitools machine68k greenlet
+          for n in 1 2 3 4 5; do pip install -q --retries 10 amitools machine68k greenlet && break; sleep 15; done
           gcc -DHOST -O1 -Isrc -o hostcheck tools/fractalcheck.c
           ./hostcheck > host.txt
-          vamos -q -C 68020 -s 64 FractalCheck | tr -d '\r' > amiga.txt
+          vamos -q -C 68020 -s 4 FractalCheck | tr -d '\r' > amiga.txt
           cat amiga.txt
           diff host.txt amiga.txt
 
