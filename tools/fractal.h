@@ -201,9 +201,10 @@ static void make_job(struct FJob *j, const struct FType *t, int gw, int gh, cons
     j->dxy = ieee(dy, 28);
     j->dyx = ieee(-dy, 28);
     j->dyy = ieee(dx, 28);
-    /* the point before the first */
-    j->x = ieee(in8((long long)v->x - ((long long)(gw + 1) * dx - (long long)(gh - 1) * dy) / 2), 28);
-    j->y = ieee(in8((long long)v->y - ((long long)(gw + 1) * dy + (long long)(gh - 1) * dx) / 2), 28);
+    /* the point before the first. (>> 1 and not / 2: m68k-amigaos-gcc 6.5
+       loses the lower half of a signed 64-bit number it halves with / 2) */
+    j->x = ieee(in8((long long)v->x - (((long long)(gw + 1) * dx - (long long)(gh - 1) * dy) >> 1)), 28);
+    j->y = ieee(in8((long long)v->y - (((long long)(gw + 1) * dy + (long long)(gh - 1) * dx) >> 1)), 28);
 }
 
 /* ---- what comes back --------------------------------------------------- */

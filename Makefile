@@ -173,7 +173,7 @@ $(B)/DSPMonitor: tools/meter.c src/meter.h
 # the Fractals, moving to AmiWave's beat (classic): worked out by the DSP3210,
 # the ZZ9000's ARM, or the 68k (with its FPU if there is one: only
 # fractalfpu.c has FPU instructions)
-FRACTAL_SRC = tools/fractals.c tools/fractal.h tools/fractalcalc.h src/meter.h src/tables.h
+FRACTAL_SRC = tools/fractals.c tools/fractal.h tools/fractalview.h tools/fractalcalc.h src/meter.h src/tables.h
 $(B)/DSPFractal: $(FRACTAL_SRC)
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(LDFLAGS) -DFRACTAL_DSP -o $@ tools/fractals.c
@@ -186,6 +186,10 @@ $(B)/fractalfpu.o: tools/fractalfpu.c $(FRACTAL_SRC)
 $(B)/Fractal68k: $(FRACTAL_SRC) $(B)/fractalfpu.o
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(LDFLAGS) -DFRACTAL_68K -o $@ tools/fractals.c $(B)/fractalfpu.o
+# the Fractals' sums as this compiler makes them, to run under vamos (CI)
+$(B)/FractalCheck: tools/fractalcheck.c $(FRACTAL_SRC)
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/fractalcheck.c
 $(B)/ARMMonitor: tools/meter.c src/meter.h
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(AAR_INC) $(LDFLAGS) -DMETER_ARM -o $@ tools/meter.c

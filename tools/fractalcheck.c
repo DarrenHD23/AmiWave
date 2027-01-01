@@ -1,0 +1,82 @@
+/*
+ * The Fractals' sums as the Amiga's compiler makes them: prints what comes out
+ * for every type and many views. Built for the Amiga (run under vamos) and for
+ * this machine, both must print the same:
+ *   gcc -DHOST -Isrc -o t tools/fractalcheck.c -lm && ./t > a; vamos FractalCheck > b; cmp a b
+ */
+#include <stdio.h>
+#include <string.h>
+#ifdef HOST
+#include <stdint.h>
+typedef uint32_t ULONG; typedef int32_t LONG; typedef uint16_t UWORD; typedef int16_t WORD; typedef uint8_t UBYTE; typedef int BOOL;
+#else
+#include <exec/types.h>
+#endif
+#define FRACTAL_DSP
+#define DSPBUF_LONGS (160 * 3 / 2 * (128 / 2))
+#include "fractal.h"
+#define FC_NAME calc_int
+#include "fractalcalc.h"
+static int set_type, set_auto = 1, set_beat = 1;
+struct Window;
+static void settle(struct Window *w, int keep) { (void)w; (void)keep; }
+#include "fractalview.h"
+
+static ULONG sum;
+static void mix(const void *p, int n, int each)     /* the same whatever the byte order */
+{
+    int i;
+    for (i = 0; i < n; i++)
+        sum = (sum << 5 | sum >> 27) ^ (each == 4 ? ((const ULONG *)p)[i] : each == 2 ? ((const UWORD *)p)[i] : ((const UBYTE *)p)[i]);
+}
+
+static UWORD grid[GW_MAX * GH_MAX];
+static ULONG answer[GW_MAX * 3 / 2 * 96], pix[96 * 64], lut[NLUT];
+
+int main(void)
+{
+    static const int size[4][2] = { { 288, 200 }, { 200, 300 }, { 600, 200 }, { 100, 70 } };
+    struct Beat b;
+    struct Frac f;
+    int t, k, i;
+    memset(&b, 0, sizeof(b));
+    points = 6000;
+    for (t = 0; t < NTYPES; t++) {
+        new_type(t);
+        sum = 0;
+        for (k = 0; k < 24; k++) {
+            pw = size[k & 3][0];
+            ph = size[k & 3][1];
+            for (i = 0; i < 60; i++) { beat_feed(&b, 2000 + (i % 12 == 0) * 6000); th += 800 * (12 + b.level / 8); fly(800, &b); }
+            if (k > 16) { zoom_at(NULL, (LONG)dice(60000) - 20000, (int)dice(pw), (int)dice(ph)); move_by(NULL, (int)dice(90) - 45, (int)dice(90) - 45); }
+            make_work(&b);
+            mix(&job, FJOB_LONGS - 1, 4);
+            if (k == 0) {
+                /* where the grid is, to be read: its edges against the view's middle, 1/1000 */
+                LONG x = unieee(job.x, 28), y = unieee(job.y, 28), dx = unieee(job.dxx, 28), dy = unieee(job.dxy, 28);
+                LONG mx = x + dx * ((job_w.gw + 1) >> 1) - dy * ((job_w.gh - 1) >> 1);
+                LONG my = y + dy * ((job_w.gw + 1) >> 1) + dx * ((job_w.gh - 1) >> 1);
+                printf("%-16s %3dx%-3d middle %5ld %5ld, view %5ld %5ld\n", ftype[t].name, job_w.gw, job_w.gh,
+                       (long)((mx >> 12) * 1000 / 65536), (long)((my >> 12) * 1000 / 65536),
+                       (long)((view.x >> 12) * 1000 / 65536), (long)((view.y >> 12) * 1000 / 65536));
+            }
+        }
+        set_auto = 1;
+        /* one small grid all the way to pixels, with the integers */
+        points = 2000;
+        pw = 96; ph = 64;
+        new_type(t);
+        make_work(&b);
+        make_tables(job_w.t);
+        for (i = 0; i < (int)job.lines + 2; i++) calc_int(&job, i, answer + i * (job_w.gw + job_w.gw / 2));
+        take_grid(grid, answer, job_w.gw, job_w.gh, job_w.turns, job_w.t->kernel, job_w.sym);
+        mix(grid, job_w.gw * job_w.gh, 2);
+        for (i = 0; i < NLUT; i++) { int c, d; shade(i, job_w.t, 77, 99, 256, &c, &d); lut[i] = theme_rgb(t % NTHEMES, c, d); }
+        f.was = f.now = grid; f.gw = job_w.gw; f.gh = job_w.gh;
+        draw_pixels(&f, 256, 4300, 20000, -9000, 96, 64, 1 + t % 3, lut, pix, NULL, NULL, 96);
+        mix(pix, 96 * 64, 4);
+        points = 6000;
+        printf("%-16s %08lx\n", "", (unsigned long)sum);
+    }
+    return 0;
+}

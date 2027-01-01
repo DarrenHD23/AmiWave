@@ -155,12 +155,37 @@ jobs:
           test "$n" = 0
           # the link map, for the crash offsets in T:AmiWave.log
           cp build/classic/AmiWave.map AmiWave-classic.map
+          make TARGET=classic build/classic/FractalCheck
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fractalcheck
+          path: build/classic/FractalCheck
 
       - uses: actions/upload-artifact@v4
         with:
           name: AmiWave-classic
           path: AmiWave-classic.*
 
+
+  # The Fractals' sums as the Amiga's compiler made them (it has got 64-bit
+  # ones wrong), run here and compared with this machine's.
+  fractalcheck:
+    needs: [build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: fractalcheck
+      - name: Compare
+        run: |
+          pip install -q amitools machine68k greenlet
+          gcc -DHOST -O1 -Isrc -o hostcheck tools/fractalcheck.c
+          ./hostcheck > host.txt
+          vamos -q -C 68020 -s 64 FractalCheck | tr -d '\r' > amiga.txt
+          cat amiga.txt
+          diff host.txt amiga.txt
 
   # The other systems, each from its own cross compiler image.
   ports:
@@ -315,8 +340,8 @@ jobs:
   # Keeps one rolling pre-release, "latest-build", with the newest files from
   # main, so there is always a direct download link.
   publish:
-    needs: [build, ports, desktop-windows, desktop-mac]
-    if: always() && needs.build.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build, fractalcheck, ports, desktop-windows, desktop-mac]
+    if: always() && needs.build.result == 'success' && needs.fractalcheck.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
