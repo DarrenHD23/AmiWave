@@ -464,6 +464,8 @@ Executive's own ALoad stays as it is.
 - Load average or Current CPU usage: Settings > Type. As in ALoad, the load
   average's graph has a line at every 1.0 and grows by one when the load
   reaches its top; CPU usage has lines at 25, 50 and 75 %.
+- The CPU usage in figures ("CPU 12%") is in white at the bottom, whichever
+  of the two the graph shows; Settings > CPU % at the bottom turns it off.
 - Settings also has Update, Scroll, Scale, Clock (in the title), Stay front
   and MUI settings. Project > Save settings keeps them
   (ENVARC:AmiWave/ALoadColour); New starts the graph again.
@@ -472,7 +474,7 @@ Executive's own ALoad stays as it is.
 - ALoad's tooltypes work in its icon, or in a Shell: UPDATE=, SCROLL=,
   SCALE=, SCALESTEP=, CURRENT, CLOCK, STAYFRONT, LABEL=, BACKDROP,
   NOSIZEGADGET; they come before the saved settings. LOAD is the load
-  average when CURRENT was saved.
+  average when CURRENT was saved, NOPERCENT leaves the figures out.
 - Screens: smooth colours on a 15-bit or deeper RTG screen, twelve steps on
   AGA and 256 colour screens, where pens are free.
 

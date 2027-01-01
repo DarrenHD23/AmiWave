@@ -6,7 +6,8 @@
  * The figures are Executive's, by its SysInfo.library (Petri Nordlund; the
  * interface is public domain). Needs Executive running and MUI 3 or later.
  * Takes ALoad's options, as tooltypes or in a Shell: UPDATE, SCROLL, SCALE,
- * SCALESTEP, CURRENT, CLOCK, STAYFRONT, LABEL, BACKDROP, NOSIZEGADGET.
+ * SCALESTEP, CURRENT, CLOCK, STAYFRONT, LABEL, BACKDROP, NOSIZEGADGET; and
+ * NOPERCENT, without the CPU usage in figures at the bottom.
  *
  * MUI and SysInfo.library are called by their offsets, so this builds
  * without their developer files.
@@ -104,6 +105,7 @@ struct SI_CpuUsage {
     ULONG used_cputime_lastsec, used_cputime_lastsec_hz;
     ULONG more[32];                         /* the rest isn't used here (and room to spare) */
 };
+static struct SysInfo *si;
 #define LOADAVG_FIXEDPNT 1
 #define CPU_USAGEF_LASTSEC_IMPLEMENTED 2
 
@@ -163,7 +165,8 @@ struct RenderInfo {
 struct Area {
     LONG notify[7];
     struct RenderInfo *ri;
-    APTR background, font;
+    APTR background;
+    struct TextFont *font;
     struct MinMax mm;
     WORD left, top, width, height;
     BYTE addleft, addtop, subwidth, subheight;
@@ -199,7 +202,7 @@ static ULONG get(Object *o, ULONG attr)
 
 /* ---- options ----------------------------------------------------------- */
 
-static int opt_update = 1, opt_clock, opt_front, opt_backdrop, opt_nosize;
+static int opt_update = 1, opt_clock, opt_front, opt_backdrop, opt_nosize, opt_percent = 1;
 static char opt_label[64] = "ALoad";
 
 /* "WORD" or "WORD=value": the value, "" when it has none, NULL: not this */
@@ -236,6 +239,8 @@ static int parse_option(const char *s)
     else if (option(s, "STAYFRONT")) opt_front = 1;
     else if (option(s, "BACKDROP") || option(s, "BACK")) opt_backdrop = 1;
     else if (option(s, "NOSIZEGADGET")) opt_nosize = 1;
+    else if (option(s, "NOPERCENT")) opt_percent = 0;
+    else if (option(s, "PERCENT")) opt_percent = 1;
     else return 0;
     return 1;
 }
@@ -256,8 +261,9 @@ static void load_settings(void)
 static void save_settings(void)
 {
     char v[128];
-    sprintf(v, "UPDATE=%d SCROLL=%d SCALE=%d SCALESTEP=%d%s%s%s", opt_update, opt_scroll, opt_scale, opt_step,
-            opt_cpu ? " CURRENT" : "", opt_clock ? " CLOCK" : "", opt_front ? " STAYFRONT" : "");
+    sprintf(v, "UPDATE=%d SCROLL=%d SCALE=%d SCALESTEP=%d%s%s%s%s", opt_update, opt_scroll, opt_scale, opt_step,
+            opt_cpu ? " CURRENT" : "", opt_clock ? " CLOCK" : "", opt_front ? " STAYFRONT" : "",
+            opt_percent ? "" : " NOPERCENT");
     SetVar((STRPTR)SAVEVAR, (STRPTR)v, strlen(v), GVF_GLOBAL_ONLY | GVF_SAVE_VAR);
 }
 
@@ -265,7 +271,7 @@ static void save_settings(void)
 
 #define NRAMP 12
 static struct ColorMap *cmap;
-static LONG ramp[NRAMP], ground = -1, grid = -1;
+static LONG ramp[NRAMP], ground = -1, grid = -1, white = -1, black = -1;
 static int have_pens, rtg, graph_w;
 static ULONG *pix;
 static ULONG pix_size;
@@ -312,6 +318,8 @@ static void graph_setup(struct Screen *scr)
     for (i = 0; i < NRAMP; i++) if ((ramp[i] = get_pen(ramp_rgb(i * 4096 / (NRAMP - 1)))) < 0) have_pens = 0;
     if ((ground = get_pen(0x101428)) < 0) have_pens = 0;
     if ((grid = get_pen(0x303860)) < 0) have_pens = 0;
+    white = get_pen(0xffffff);
+    black = get_pen(0x000000);
 }
 
 static void graph_cleanup(void)
@@ -321,6 +329,9 @@ static void graph_cleanup(void)
     for (i = 0; i < NRAMP; i++) if (ramp[i] >= 0) ReleasePen(cmap, ramp[i]);
     if (ground >= 0) ReleasePen(cmap, ground);
     if (grid >= 0) ReleasePen(cmap, grid);
+    if (white >= 0) ReleasePen(cmap, white);
+    if (black >= 0) ReleasePen(cmap, black);
+    white = black = -1;
     cmap = NULL;
 }
 
@@ -369,6 +380,38 @@ static void graph_draw(struct RastPort *rp, UWORD *pens, int x0, int y0, int w, 
     }
 }
 
+/* the CPU usage in figures, in the middle at the bottom: white, with a thin
+   dark edge for where the graph is yellow behind it */
+static void percent_draw(struct RastPort *rp, UWORD *pens, struct TextFont *font, int x0, int y0, int w, int h)
+{
+    static const BYTE edge[8][2] = { { -1, 0 }, { 1, 0 }, { 0, -1 }, { 0, 1 }, { -1, -1 }, { 1, -1 }, { -1, 1 }, { 1, 1 } };
+    char t[16];
+    int i, x, y, n, tw;
+    if (!opt_percent || !hcount || !(si->cpu_usage_implemented & CPU_USAGEF_LASTSEC_IMPLEMENTED)) return;
+    sprintf(t, "CPU %d%%", (hist[1][(hpos + HIST - 1) % HIST] * 100 + FULL / 2) / FULL);
+    n = strlen(t);
+    if (font) SetFont(rp, font);
+    SetSoftStyle(rp, FS_NORMAL, 0xff);
+    tw = TextLength(rp, (STRPTR)t, n);
+    if (tw + 4 > w) {                   /* narrow: the figure alone */
+        memmove(t, t + 4, n - 3);
+        n -= 4;
+        tw = TextLength(rp, (STRPTR)t, n);
+    }
+    if (tw + 4 > w || rp->TxHeight + 3 > h) return;
+    x = x0 + (w - tw) / 2;
+    y = y0 + h - 2 - rp->TxHeight + rp->TxBaseline;
+    SetDrMd(rp, JAM1);
+    SetAPen(rp, black >= 0 ? (ULONG)black : pens[SHADOWPEN]);
+    for (i = 0; i < 8; i++) {
+        Move(rp, x + edge[i][0], y + edge[i][1]);
+        Text(rp, (STRPTR)t, n);
+    }
+    SetAPen(rp, white >= 0 ? (ULONG)white : pens[SHINEPEN]);
+    Move(rp, x, y);
+    Text(rp, (STRPTR)t, n);
+}
+
 /* ---- the graph's MUI class --------------------------------------------- */
 
 ULONG aload_dispatch(struct IClass *cl, Object *obj, ULONG *msg) __asm("aload_dispatch");
@@ -408,9 +451,11 @@ __attribute__((used)) ULONG aload_dispatch(struct IClass *cl, Object *obj, ULONG
     }
     case MUIM_Draw:
         call_class(cl->cl_Super, obj, msg);
-        if (msg[1] & (MADF_DRAWOBJECT | MADF_DRAWUPDATE))
-            graph_draw(a->ri->rp, a->ri->dri->dri_Pens, a->left + a->addleft, a->top + a->addtop,
-                       a->width - a->subwidth, a->height - a->subheight);
+        if (msg[1] & (MADF_DRAWOBJECT | MADF_DRAWUPDATE)) {
+            int x = a->left + a->addleft, y = a->top + a->addtop, w = a->width - a->subwidth, h = a->height - a->subheight;
+            graph_draw(a->ri->rp, a->ri->dri->dri_Pens, x, y, w, h);
+            percent_draw(a->ri->rp, a->ri->dri->dri_Pens, a->font, x, y, w, h);
+        }
         return 0;
     }
     return call_class(cl->cl_Super, obj, msg);
@@ -418,7 +463,7 @@ __attribute__((used)) ULONG aload_dispatch(struct IClass *cl, Object *obj, ULONG
 
 /* ---- the menus --------------------------------------------------------- */
 
-enum { M_NEW = 1, M_SAVE, M_ABOUT, M_ABOUTMUI, M_CLOCK, M_FRONT, M_MUIPREFS,
+enum { M_NEW = 1, M_PERCENT, M_SAVE, M_ABOUT, M_ABOUTMUI, M_CLOCK, M_FRONT, M_MUIPREFS,
        M_LOAD, M_CPU, M_UPDATE = 1000, M_SCROLL = 5000, M_SCALE = 9000 };
 
 #define ITEM(t, k, id)   { NM_ITEM, (STRPTR)(t), (STRPTR)(k), 0, 0, (APTR)(id) }
@@ -446,7 +491,7 @@ static struct NewMenu menus[] = {
     PICK("5", 4, M_SCALE + 5), PICK("6", 5, M_SCALE + 6), PICK("7", 6, M_SCALE + 7), PICK("8", 7, M_SCALE + 8),
     ITEM("Type", 0, 0),
     PICK("Load average", 0, M_LOAD), PICK("Current CPU usage", 1, M_CPU), BAR,
-    SWITCH("Clock", "K", M_CLOCK), SWITCH("Stay front", "F", M_FRONT), BAR,
+    SWITCH("CPU % at the bottom", "P", M_PERCENT), SWITCH("Clock", "K", M_CLOCK), SWITCH("Stay front", "F", M_FRONT), BAR,
     ITEM("MUI settings...", 0, M_MUIPREFS),
     { NM_END, 0, 0, 0, 0, 0 }
 };
@@ -458,14 +503,13 @@ static void tick_menus(void)
         ULONG id = (ULONG)m->nm_UserData;
         if (id == (ULONG)(M_UPDATE + opt_update) || id == (ULONG)(M_SCROLL + opt_scroll) ||
             id == (ULONG)(M_SCALE + opt_scale) || id == (ULONG)(opt_cpu ? M_CPU : M_LOAD) ||
-            (id == M_CLOCK && opt_clock) || (id == M_FRONT && opt_front))
+            (id == M_CLOCK && opt_clock) || (id == M_PERCENT && opt_percent) || (id == M_FRONT && opt_front))
             if (m->nm_Flags & CHECKIT) m->nm_Flags |= CHECKED;
     }
 }
 
 /* ---- the program ------------------------------------------------------- */
 
-static struct SysInfo *si;
 static Object *app, *win, *graph;
 
 static void say(const char *text)
@@ -579,11 +623,11 @@ static int menu(ULONG id)
     else if (id == M_ABOUT) about();
     else if (id == M_ABOUTMUI) DO(app, MUIM_Application_AboutMUI, (ULONG)win);
     else if (id == M_MUIPREFS) DO(app, MUIM_Application_OpenConfigWindow, 0, 0);
-    else if (id == M_CLOCK || id == M_FRONT) {
-        int on = id == M_CLOCK ? !opt_clock : !opt_front;
+    else if (id == M_CLOCK || id == M_FRONT || id == M_PERCENT) {
+        int *opt = id == M_CLOCK ? &opt_clock : id == M_FRONT ? &opt_front : &opt_percent, on = !*opt;
         o = (Object *)DO(app, MUIM_FindUData, id);
         if (o) on = get(o, MUIA_Menuitem_Checked) != 0;
-        if (id == M_CLOCK) opt_clock = on; else opt_front = on;
+        *opt = on;
         new_title();
     }
     else if (id == M_LOAD || id == M_CPU) opt_cpu = id == M_CPU;
@@ -661,7 +705,7 @@ int main(int argc, char **argv)
         for (i = 1; i < argc; i++)
             if (!parse_option(argv[i])) {
                 printf("ALoadColour: UPDATE=<seconds> SCROLL=<pixels> SCALE=<n> SCALESTEP=<n>\n"
-                       "  CURRENT LOAD CLOCK STAYFRONT LABEL=<title> BACKDROP NOSIZEGADGET\n");
+                       "  CURRENT LOAD CLOCK STAYFRONT LABEL=<title> BACKDROP NOSIZEGADGET PERCENT NOPERCENT\n");
                 if (IconBase) CloseLibrary(IconBase);
                 return 5;
             }
