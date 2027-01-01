@@ -42,6 +42,8 @@ __asm(".text\n"
       "	moveml sp@+,d2-d3/a2-a3/a6\n"
       "	rts\n");
 
+static UBYTE *aw_stack_mem;             /* the stack of its own, if it has one */
+
 static int aw_main(int (*fn)(int, char **), int argc, char **argv)
 {
     static struct StackSwapStruct s;            /* (not on either stack) */
@@ -54,6 +56,7 @@ static int aw_main(int (*fn)(int, char **), int argc, char **argv)
     s.stk_Lower = mem;
     s.stk_Upper = (ULONG)(mem + AW_STACK_NEW);
     s.stk_Pointer = (APTR)(mem + AW_STACK_NEW - 16);
+    aw_stack_mem = mem;
     rc = aw_on_stack(fn, argc, argv, &s);
     FreeVec(mem);
     return rc;

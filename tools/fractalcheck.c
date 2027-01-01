@@ -43,11 +43,12 @@ static int deep_enough(void)
 {
 #ifndef HOST
     struct Task *me = FindTask(NULL);
-    ULONG here = (ULONG)&me;
-    if (here < (ULONG)me->tc_SPLower || here > (ULONG)me->tc_SPUpper || here - (ULONG)me->tc_SPLower < 29000) return 0;
+    /* (vamos moves to the new stack but leaves tc_SPLower as it was) */
+    ULONG here = (ULONG)&me, low = aw_stack_mem ? (ULONG)aw_stack_mem : (ULONG)me->tc_SPLower;
+    if (here < low || here > low + 1000000 || here - low < 9000) return 0;
 #endif
     {
-        volatile UBYTE room[20000];
+        volatile UBYTE room[20000];             /* (here may be below it: 9000 more) */
         int i, n = 0;
         for (i = 0; i < 20000; i++) room[i] = (UBYTE)i;
         for (i = 0; i < 20000; i++) n += room[i] == (UBYTE)i;
