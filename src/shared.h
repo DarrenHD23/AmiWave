@@ -17,7 +17,8 @@
 
 /* MP3 decoder choice */
 enum {
-    DEC_AUTO = 0,               /* PowerPC if WarpOS is there, else 68k  */
+    DEC_AUTO = 0,               /* the ZZ9000 if aar.library is there, else
+                                   PowerPC if WarpOS is, else 68k        */
     DEC_68K,
     DEC_PPC,
     DEC_MHI,                    /* an MHI hardware decoder (mhi_driver)  */

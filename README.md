@@ -98,6 +98,9 @@ don't exist there. Android and iPhone/iPad: see
 - **A DSP that stops or won't start** no longer stops the music: the start is
   tried three times, the message says how far the DSP got, and the 68k decodes
   on from where it was.
+- **Auto finds the ZZ9000**: with Settings ▸ MP3 decoder ▸ Auto (the default)
+  the card's ARM decodes by itself where `aar.library` is installed; see
+  [ZZ9000](#zz9000-blitterstudio-firmware-3).
 - **ALoadColour**, a new MUI program: Executive's ALoad with its graph in
   colours; see [ALoadColour](#aloadcolour).
 - **DSP Fractal**, a new Workbench program: 31 fractals worked out by the DSP
@@ -394,6 +397,11 @@ zz9000-drivers):
   and seeking in files; FLAC may have up to 24 bits. The status line says
   `ZZ9000`, `ZZ9000 FLAC` or `ZZ9000 Ogg`; if the card can't take an MP3 it
   plays on the 68k and says why. FLAC and Ogg only play on the card.
+- **Settings ▸ MP3 decoder ▸ Auto** (the default) uses the card by itself when
+  `aar.library` is installed and `zz9k.library` can take streams: first the
+  ZZ9000, else a PowerPC with WarpOS, else the 68k. AmiWave looks once, when it
+  first plays something, and the log says what it found. Any other choice in
+  the menu is kept as it is.
 - **Settings ▸ Draw on the ZZ9000** (on by default): the smooth graphics run
   as a native ARM app (`AmiWave.arm`, beside the program) on the card's second
   core, and the card copies the changed parts straight into the screen, so

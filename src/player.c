@@ -1218,6 +1218,11 @@ begin:
     goto out;
 
 broken:
+    if (!started && ps->decoder_pref == DEC_AUTO && in.codec == ZZ9K_CODEC_MP3) {
+        /* nobody asked for the card, and nothing has been heard yet */
+        aw_strlcpy(why, c == ZZ9K_UNSUPPORTED ? "not this kind of file" : "the card didn't start decoding", sizeof(why));
+        goto refuse;
+    }
     set_state(pl, PS_ERROR, c == ZZ9K_UNSUPPORTED ? "The ZZ9000 can't decode this kind of file"
                                                   : "The ZZ9000 stopped decoding");
     *failed = 1;
@@ -2228,6 +2233,35 @@ out:
 /* ---- PowerPC decoding ------------------------------------------------ */
 
 /* Should this track be decoded on the PPC? Loads the module on first use. */
+/* does the ZZ9000's ARM decode? When it is chosen, and with Auto where
+   aar.library is installed and zz9k.library can take streams (looked for
+   once: a ZZ9000 doesn't come and go) */
+static BOOL want_zz9k(struct Player *pl)
+{
+    int pref = pl->ps->decoder_pref;
+    if (pref == DEC_ZZ9K) return TRUE;
+#if defined(__mc68000__) && !defined(__AROS__)
+    if (pref == DEC_AUTO) {
+        static int found = -1;
+        if (found < 0) {
+            struct Library *aar = OpenLibrary((STRPTR)"aar.library", 0);
+            found = 0;
+            if (aar) {
+                char why[64], l[128];
+                CloseLibrary(aar);
+                why[0] = 0;
+                found = zz_open(why) ? 1 : 0;
+                strcpy(l, found ? "Auto: aar.library is there, the ZZ9000 decodes" : "Auto: aar.library is there, but ");
+                if (!found) strncat(l, why, 63);
+                aw_log(l, pl);
+            }
+        }
+        return found ? TRUE : FALSE;
+    }
+#endif
+    return FALSE;
+}
+
 static BOOL want_ppc(struct Player *pl)
 {
     int pref = pl->ps->decoder_pref;
@@ -2869,7 +2903,7 @@ static int play(struct Player *pl)
     }
     g_pl = pl;
     src_progress = connect_note;
-    src_other_codecs = ps->decoder_pref == DEC_ZZ9K;
+    src_other_codecs = want_zz9k(pl);
     r = src_open(&pl->src, pl->url, CMD_SIGS);
     if (r == SRC_INTR) {
         src_close(&pl->src);
@@ -2979,7 +3013,7 @@ static int play(struct Player *pl)
         ReleaseSemaphore(&ps->lock);
     }
 
-    if (ps->decoder_pref == DEC_ZZ9K) {
+    if (want_zz9k(pl)) {
         int failed = 0;
         ps->mhi_note[0] = 0;
         result = run_zz9k(pl, &finished, &failed);

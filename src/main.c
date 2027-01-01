@@ -1188,7 +1188,8 @@ static void build_texts(const char **title, const char **artist, char *status, i
             if (app.decoder == DEC_PPC && strcmp(disp_decoder, "PPC")) strcat(status, " (no PPC)");
 #endif
             /* the MHI driver chosen but not playing: say why, for as long as it lasts */
-            if (app.decoder == DEC_ZZ9K && strncmp(disp_decoder, "ZZ9000", 6) && disp_mhi_note[0]) {
+            if ((app.decoder == DEC_ZZ9K || (app.decoder == DEC_AUTO && !strncmp(disp_mhi_note, "ZZ9000: ", 8))) &&
+                strncmp(disp_decoder, "ZZ9000", 6) && disp_mhi_note[0]) {
                 strcat(status, " - ");
                 strncat(status, disp_mhi_note, 60);
             }
