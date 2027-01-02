@@ -2548,6 +2548,7 @@ static void dsp_giveup(struct Player *pl, struct DspFrames **pdf, struct Decoder
     dsp_frames_finish(df);
     dspmp3_free(df);
     *pdf = NULL;
+    pl->ps->dsp_want = 0;               /* others may have it */
     ObtainSemaphore(&pl->ps->lock);
     aw_strlcpy(pl->ps->decoder, AW_CPU, sizeof(pl->ps->decoder));
     aw_strlcpy(pl->ps->message, "The DSP3210 stopped answering: 68k decoding from here", AW_STR);
@@ -3021,7 +3022,14 @@ static int play(struct Player *pl)
                 return result;
             }
         }
-        /* no driver (or it refused): software decoding, if AHI is there */
+        /* no driver (or it refused): software decoding, if AHI is there.
+           mhimdev is closed, library and all: the DSP is free for DSP Fractal
+           and DSP Galaxy until the next track, which starts it afresh */
+        if (mhi_drives_dsp(ps->mhi_driver)) {
+            mhi_release(pl);
+            if (pl->mhi_base) { CloseLibrary(pl->mhi_base); pl->mhi_base = NULL; }
+        }
+        ps->dsp_want = 0;
         if (!ahi_ensure(pl)) {
             set_state(pl, PS_ERROR, "MHI driver didn't open, and no AHI");
             src_close(&pl->src);
@@ -3130,6 +3138,7 @@ static int play(struct Player *pl)
         } else {
             dspmp3_free(df);
             df = NULL;
+            ps->dsp_want = 0;           /* the 68k does it all: others may have the DSP */
             if (!err[0]) aw_strlcpy(err, "Out of memory", sizeof(err));
             ObtainSemaphore(&ps->lock);
             aw_strlcpy(ps->message, err, AW_STR);
