@@ -201,7 +201,50 @@ static BOOL apply(BOOL save)
     return bad == 0;
 }
 
+#define HELP_LINES 6
+static char help_buf[NVARS][200];           /* the help, a 0 where a line ends */
+static const char *help_at[NVARS][HELP_LINES];
+static WORD help_n[NVARS], low_h;
+
+/* vars[i].help in lines of at most width pixels, broken between words */
+static void wrap_help(struct RastPort *rp, int i, WORD width, int lim)
+{
+    char *p = help_buf[i];
+    int n = 0;
+    aw_strlcpy(p, vars[i].help, sizeof(help_buf[i]));
+    for (;;) {
+        char *q = p, *cut = NULL;
+        help_at[i][n++] = p;
+        if (n >= lim) break;                /* the rest in the last one */
+        for (;;) {
+            while (*q && *q != ' ') q++;
+            if (cut && TextLength(rp, (STRPTR)p, q - p) > width) break;
+            cut = q;                        /* one word at least */
+            if (!*q) break;
+            q++;
+        }
+        if (!*cut) break;
+        *cut = 0;
+        p = cut + 1;
+    }
+    help_n[i] = n;
+}
+
 /* the gadgets for an inner size of iw x ih */
+static WORD needed_height(WORD bh, WORD fh, WORD gap, int lim)
+{
+    WORD h = 6 + 2 * bh + gap + 6;
+    int i;
+    for (i = 0; i < NVARS; i++) {
+        int n = help_n[i] < lim ? help_n[i] : lim;
+        h += bh + 1 + n * (fh + 1) - 1 + 2 * gap;
+    }
+    return h;
+}
+
+/* min_h: the height everything needs at this width, its help in several lines
+   where it has to be. Given less (ih), fewer lines are used, down to one
+   (low_h), the last one cut off at the edge */
 static struct Gadget *make_gadgets(WORD iw, WORD ih, WORD *min_w, WORD *min_h)
 {
     struct NewGadget ng;
@@ -213,11 +256,13 @@ static struct Gadget *make_gadgets(WORD iw, WORD ih, WORD *min_w, WORD *min_h)
     WORD y0 = app.scr->WBorTop + app.scr->Font->ta_YSize + 1 + 6;
     struct TextFont *tf = OpenFont(ta);
 
-    WORD cw[NVARS], k, widest = 0;
+    WORD cw[NVARS], nw[NVARS], k, widest = 0, avail;
+    int lim = HELP_LINES;
     InitRastPort(&rp);
     if (tf) SetFont(&rp, tf);
     for (i = 0; i < NVARS; i++) {
         WORD w = TextLength(&rp, (STRPTR)vars[i].name, strlen(vars[i].name));
+        nw[i] = w;
         if (w > lw) lw = w;
         cw[i] = 0;
         if (vars[i].choices) {          /* a cycle just wide enough for its longest choice */
@@ -232,11 +277,18 @@ static struct Gadget *make_gadgets(WORD iw, WORD ih, WORD *min_w, WORD *min_h)
         }
         if (cw[i] > widest) widest = cw[i];
     }
-    if (tf) CloseFont(tf);
     lw += 12;
     *min_w = lw + (widest > 200 ? widest : 200) + 12;
-    *min_h = 6 + NVARS * (bh + 1 + fh + 2 * gap) + 2 * bh + gap + 6;
-    if (ih < *min_h) ih = *min_h;
+    for (i = 0; i < NVARS; i++) wrap_help(&rp, i, iw - 12 - 8 - 4, HELP_LINES);
+    avail = app.scr->Height - (app.scr->WBorTop + fh + 1) - app.scr->WBorBottom - 20;
+    while (lim > 1 && needed_height(bh, fh, gap, lim) > avail) lim--;
+    *min_h = needed_height(bh, fh, gap, lim);
+    if (ih > 0)
+        while (lim > 1 && needed_height(bh, fh, gap, lim) > ih) lim--;
+    low_h = needed_height(bh, fh, gap, 1);
+    for (i = 0; i < NVARS; i++) wrap_help(&rp, i, iw - 12 - 8 - 4, lim);
+    if (tf) CloseFont(tf);
+    if (ih < needed_height(bh, fh, gap, lim)) ih = needed_height(bh, fh, gap, lim);
 
     glist = NULL;
     memset(g_var, 0, sizeof(g_var));
@@ -257,6 +309,14 @@ static struct Gadget *make_gadgets(WORD iw, WORD ih, WORD *min_w, WORD *min_h)
             g = g_var[i] = CreateGadget(CYCLE_KIND, g, &ng, GTCY_Labels, AWT vars[i].choices, GTCY_Active, sel[i], TAG_DONE);
         } else if (vars[i].flags) {
             WORD x = ng.ng_LeftEdge, top = ng.ng_TopEdge;
+            /* the name: check boxes have their own words beside them */
+            ng.ng_LeftEdge = x - 8 - nw[i];
+            ng.ng_TopEdge = top + (bh - fh) / 2;
+            ng.ng_Width = nw[i] + 2;
+            ng.ng_Height = fh + 1;
+            ng.ng_GadgetText = NULL;
+            ng.ng_GadgetID = 0;
+            g = CreateGadget(TEXT_KIND, g, &ng, GTTX_Text, AWT vars[i].name, TAG_DONE);
             for (k = 0; vars[i].flags[k] && k < MAXFLAGS; k++) {
                 struct RastPort r2;
                 WORD tw;
@@ -286,8 +346,11 @@ static struct Gadget *make_gadgets(WORD iw, WORD ih, WORD *min_w, WORD *min_h)
         ng.ng_Height = fh + 1;
         ng.ng_GadgetText = NULL;
         ng.ng_GadgetID = 0;
-        g = CreateGadget(TEXT_KIND, g, &ng, GTTX_Text, AWT vars[i].help, GTTX_Clipped, TRUE, TAG_DONE);
-        ng.ng_TopEdge += fh + 2 * gap;
+        for (k = 0; k < help_n[i]; k++) {
+            g = CreateGadget(TEXT_KIND, g, &ng, GTTX_Text, AWT help_at[i][k], GTTX_Clipped, TRUE, TAG_DONE);
+            ng.ng_TopEdge += fh + 1;
+        }
+        ng.ng_TopEdge += 2 * gap - 1;
     }
 
     /* buttons, at the bottom */
@@ -342,6 +405,12 @@ static void relayout(void)
         GT_RefreshWindow(win, NULL);
     }
     RefreshWindowFrame(win);
+    if (glist && mh > ih) {             /* narrower, so more lines: taller (IDCMP_NEWSIZE follows) */
+        WORD h = win->Height + mh - ih, y = win->TopEdge;
+        if (h > app.scr->Height) h = app.scr->Height;
+        if (y + h > app.scr->Height) y = app.scr->Height - h;
+        if (h > win->Height) ChangeWindowBox(win, win->LeftEdge, y, win->Width, h);
+    }
 }
 
 void envwin_close(void)
@@ -360,7 +429,7 @@ void envwin_close(void)
 
 BOOL envwin_open(void)
 {
-    WORD iw, ih, mw, mh, fh, top_h;
+    WORD iw, ih, mw, mh, fh, top_h, i;
     if (win) { WindowToFront(win); ActivateWindow(win); return TRUE; }
     load_values();
     status[0] = 0;
@@ -371,8 +440,10 @@ BOOL envwin_open(void)
     make_gadgets(400, 0, &mw, &mh);
     if (glist) { FreeGadgets(glist); glist = NULL; }
     iw = win_w > 0 ? win_w : mw + 200;
-    ih = win_h > 0 ? win_h : mh;
     if (iw > app.scr->Width - 20) iw = app.scr->Width - 20;
+    make_gadgets(iw, 0, &i, &mh);       /* how tall, at that width */
+    if (glist) { FreeGadgets(glist); glist = NULL; }
+    ih = win_h > mh ? win_h : mh;
     if (ih > app.scr->Height - top_h - 20) ih = app.scr->Height - top_h - 20;
     if (!make_gadgets(iw, ih, &mw, &mh)) { FreeVisualInfo(vi); vi = NULL; return FALSE; }
     win_w = iw;
@@ -392,7 +463,7 @@ BOOL envwin_open(void)
         WA_SizeGadget, TRUE,
         WA_SizeBBottom, TRUE,
         WA_MinWidth, mw + app.scr->WBorLeft + app.scr->WBorRight + 18,
-        WA_MinHeight, mh + top_h + app.scr->WBorBottom + 10,
+        WA_MinHeight, low_h + top_h + app.scr->WBorBottom + 10,
         WA_MaxWidth, -1,
         WA_MaxHeight, -1,
         WA_Activate, TRUE,
