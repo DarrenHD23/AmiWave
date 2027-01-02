@@ -103,7 +103,9 @@ static unsigned long lighter(unsigned long c)
 /* the whole graph as 32-bit pixels */
 static void graph_pixels(ULONG *pix, int w, int h)
 {
+    static short high[HIST];            /* each column's rows: worked out once, not for every pixel */
     int x, y, d, divs, every, top = graph_top(w, &divs);
+    for (x = 0; x < w && x < HIST; x++) high[x] = (short)rows(column(x), top, h);
     for (y = 0; y < h; y++) {           /* the ground: dark navy, a little lighter at the bottom */
         ULONG c = 0x0c1020 + (ULONG)(y * 0x0c / h) * 0x010101, *p = pix + y * w;
         for (x = 0; x < w; x++) p[x] = c;
@@ -112,17 +114,17 @@ static void graph_pixels(ULONG *pix, int w, int h)
         ULONG c = ramp_rgb((h - 1 - y) * 4096 / (h > 1 ? h - 1 : 1)), l = lighter(c), *p = pix + y * w;
         int r = h - y, any = 0;
         for (x = 0; x < used; x++) {
-            int n = rows(column(x), top, h);
+            int n = high[x];
             if (n >= r) { p[x] = n == r ? l : c; any = 1; }
         }
         if (!any) break;
     }
     every = line_every(divs, h);
     for (d = every; d < divs; d += every) {     /* the lines, darker where they cross the graph */
-        ULONG *p = pix + line_row(d, divs, h) * w;
+        int row = line_row(d, divs, h);
+        ULONG *p = pix + row * w;
         for (x = 0; x < w; x++) {
-            int v = column(x);
-            p[x] = v > 0 && rows(v, top, h) >= h - line_row(d, divs, h) ? (p[x] >> 1) & 0x7f7f7f : GRID_RGB;
+            p[x] = x < HIST && high[x] > 0 && high[x] >= h - row ? (p[x] >> 1) & 0x7f7f7f : GRID_RGB;
         }
     }
 }

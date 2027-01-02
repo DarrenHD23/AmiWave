@@ -374,15 +374,26 @@ static void glow(UBYTE *p, int cls, int v)
     else *p = (UBYTE)((*p & 0xc0) | (i + v > 63 ? 63 : i + v));
 }
 
+#define BALL_MAX 24
 static void glow_ball(UBYTE *b, int w, int h, int mod, int x, int y, int r, int cls)
 {
+    /* how bright, by the square of how far from the middle: a divide each, so
+       worked out once for a radius (each has a place of its own in here) */
+    static UBYTE lit[BALL_MAX * (BALL_MAX + 1) * (2 * BALL_MAX + 1) / 6 + BALL_MAX + 1], known[BALL_MAX + 1];
     int i, j, rr = r * r;
+    UBYTE *l;
+    if (r < 1 || r > BALL_MAX) return;
+    l = lit + (r - 1) * r * (2 * r - 1) / 6 + r;
+    if (!known[r]) {
+        for (i = 0; i <= rr; i++) l[i] = (UBYTE)(64 * (rr - i) / (rr + 7 * i));
+        known[r] = 1;
+    }
     for (j = -r; j <= r; j++) {
         if (y + j < 0 || y + j >= h) continue;
         for (i = -r; i <= r; i++) {
             int d = i * i + j * j;
             if (d > rr || x + i < 0 || x + i >= w) continue;
-            d = 64 * (rr - d) / (rr + 7 * d);
+            d = l[d];
             if (d > 1) glow(b + (y + j) * mod + x + i, cls, d);
         }
     }

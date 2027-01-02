@@ -380,7 +380,8 @@ static void draw_pixels(const struct Frac *f, int t, LONG zoom, LONG ox, LONG oy
             if (w & 1) *P = LUT[AT(u)]; \
         } else for (x = w; x > 0; x -= s) { \
             int k = x < s ? x : s; \
-            for (i = 0; i < k; i++) P[i] = LUT[AT(u)]; \
+            LONG v = AT(u); \
+            for (i = 0; i < k; i++) P[i] = LUT[v]; \
             P += k; u += du; \
         }
         if (pix4) {

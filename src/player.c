@@ -22,6 +22,9 @@
 #include "shared.h"
 #include "source.h"
 #include "mad.h"
+#ifdef AW_SYNTH060
+#include "synth060.h"
+#endif
 #include "ppcdecoder.h"
 #include "mhi.h"
 #include "zz9k.h"
@@ -84,6 +87,10 @@ struct Decoder {
     struct mad_stream stream;
     struct mad_frame  frame;
     struct mad_synth  synth;
+#ifdef AW_SYNTH060
+    struct AWSynth    syn;          /* used instead of it: 68060 code, straight to 16 bit */
+    WORD              pcm[1152 * 2];
+#endif
     UBYTE inbuf[INBUF_SIZE + MAD_BUFFER_GUARD];
 };
 
@@ -3169,10 +3176,16 @@ static int play(struct Player *pl)
     mad_stream_init(&d->stream);
     mad_frame_init(&d->frame);
     mad_synth_init(&d->synth);
+#ifdef AW_SYNTH060
+    aw_synth_init(&d->syn);
+#endif
     mad_used = 1;
 
     for (;;) {
         int c;
+#ifdef AW_SYNTH060
+        WORD *pcm = NULL;
+#endif
 
         if (SetSignal(0, 0) & CMD_SIGS) {
             c = take_cmd(pl);
@@ -3187,6 +3200,9 @@ static int play(struct Player *pl)
                     mad_stream_init(&d->stream);
                     mad_frame_init(&d->frame);
                     mad_synth_init(&d->synth);
+#ifdef AW_SYNTH060
+                    aw_synth_init(&d->syn);
+#endif
                     if (df) {
                         dspmp3_reset();             /* drops what was queued */
                         xr_calm_t = pl_eclock() + 3 * pl_eclock_hz;
@@ -3311,8 +3327,16 @@ static int play(struct Player *pl)
             CRASH_WHERE("68k+DSP: taking the DSP's sound");
             while (dsp_output(pl, 0)) ;
             CRASH_WHERE("68k+DSP: decoding");
-        } else
+        } else {
+#ifdef AW_SYNTH060
+            /* into the AHI buffer where there is room for all of it */
+            ULONG n = 32 * MAD_NSBSAMPLES(&d->frame.header);
+            pcm = pl->fill + n <= pl->afr ? pl->buf[pl->cur] + pl->fill * 2 : d->pcm;
+            aw_synth_frame(&d->syn, &d->frame, pcm);
+#else
             mad_synth_frame(&d->synth, &d->frame);
+#endif
+        }
         t_c = pl_eclock();
         acc_dec += t_b - t_a;
         acc_syn += t_c - t_s;
@@ -3325,6 +3349,21 @@ static int play(struct Player *pl)
             acc_dec = acc_syn = 0;
             t_win = t_c;
         }
+#ifdef AW_SYNTH060
+        if (!df) {
+            ULONG n = 32 * MAD_NSBSAMPLES(&d->frame.header), part;
+            if (pcm != d->pcm) {
+                pl->fill += n;
+                if (pl->fill == pl->afr) ahi_send(pl);
+            } else for (; n; n -= part, pcm += part * 2) {
+                part = pl->afr - pl->fill;
+                if (part > n) part = n;
+                memcpy(pl->buf[pl->cur] + pl->fill * 2, pcm, part * 4);
+                pl->fill += part;
+                if (pl->fill == pl->afr) ahi_send(pl);
+            }
+        }
+#else
         if (!df) {
             struct mad_pcm *pcm = &d->synth.pcm;
             const mad_fixed_t *left = pcm->samples[0];
@@ -3337,6 +3376,7 @@ static int play(struct Player *pl)
                 if (++pl->fill == pl->afr) ahi_send(pl);
             }
         }
+#endif
     }
 
 finish:

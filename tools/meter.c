@@ -516,31 +516,54 @@ static ULONG lighter(ULONG c)
     return r << 16 | g << 8 | b;
 }
 
-/* the graph inside its bevel, as pixels: returns FALSE if there is no memory */
+/* the graph inside its bevel, as pixels: returns FALSE if there is no memory.
+   The rows' colours are worked out once for a size. A second later with the
+   same scale, the picture only moves on by a column: that one is all there is
+   to work out (dividing for every pixel took 3 % of a 68060) */
+static ULONG *row_rgb;                      /* for each row: the ground, the graph, its top */
+static int pix_scale, pix_hpos = -1;        /* what the picture shows; -1: nothing yet */
+
+static void graph_column(int cx, int v, int w, int h)
+{
+    int top = v ? (h - 1) * (v > scale ? scale : v) / scale : -1, y;
+    ULONG *p = pix + cx, *r = row_rgb;
+    for (y = h - 1; y > top; y--, p += w, r += 3) *p = r[0];
+    if (y >= 0) { *p = r[2]; p += w; r += 3; y--; }
+    for (; y >= 0; y--, p += w, r += 3) *p = r[1];
+}
+
 static BOOL graph_rtg(struct RastPort *rp, int x0, int y0, int w, int h)
 {
     int x, y, n;
     if (w <= 0 || h <= 0) return TRUE;
     if (!pix || w != pix_w || h != pix_h) {
         if (pix) FreeVec(pix);
-        pix = AllocVec((ULONG)w * h * 4, MEMF_ANY);
-        pix_w = w; pix_h = h;
+        pix = AllocVec((ULONG)(w + 3) * h * 4, MEMF_ANY);
+        pix_w = pix_h = 0;
+        pix_hpos = -1;
         if (!pix) return FALSE;
-    }
-    for (y = 0; y < h; y++) {               /* the ground: dark navy, a little lighter at the bottom */
-        ULONG c = 0x0c1020 + (ULONG)(y * 0x0c / h) * 0x010101, *p = pix + y * w;
-        if (y == h / 4 || y == h / 2 || y == h * 3 / 4) c = 0x283458;
-        for (x = 0; x < w; x++) p[x] = c;
-    }
-    n = w > HIST ? HIST : w;
-    for (x = 0; x < n; x++) {
-        int k = (hpos - n + x + HIST * 4) % HIST, v = hist[k] > scale ? scale : hist[k];
-        int top = (h - 1) * v / scale, i, cx = w - n + x;
-        for (i = 0; i <= top && hist[k]; i++) {
-            ULONG c = ramp_rgb(heat(i, h));
-            pix[(h - 1 - i) * w + cx] = i == top ? lighter(c) : c;
+        pix_w = w; pix_h = h;
+        row_rgb = pix + (ULONG)w * h;
+        for (y = 0; y < h; y++) {           /* the ground: dark navy, a little lighter at the bottom */
+            ULONG c = 0x0c1020 + (ULONG)(y * 0x0c / h) * 0x010101, *r = row_rgb + y * 3;
+            if (y == h / 4 || y == h / 2 || y == h * 3 / 4) c = 0x283458;
+            r[0] = c;
+            r[1] = ramp_rgb(heat(h - 1 - y, h));
+            r[2] = lighter(r[1]);
         }
     }
+    n = w > HIST ? HIST : w;
+    if (pix_hpos >= 0 && scale == pix_scale && hpos == (pix_hpos + 1) % HIST) {
+        ULONG *d = pix, k;
+        for (k = (ULONG)w * h - 1; k; k--, d++) d[0] = d[1];    /* all of it a column to the left */
+        graph_column(w - 1, hist[(hpos - 1 + HIST) % HIST], w, h);
+        if (w > HIST) graph_column(w - n - 1, 0, w, h);     /* (wider than there is history) */
+    } else if (pix_hpos < 0 || scale != pix_scale || hpos != pix_hpos) {
+        for (x = 0; x < w - n; x++) graph_column(x, 0, w, h);
+        for (x = 0; x < n; x++) graph_column(w - n + x, hist[(hpos - n + x + HIST * 4) % HIST], w, h);
+    }
+    pix_scale = scale;
+    pix_hpos = hpos;
     cgx_write(pix, w * 4, rp, x0, y0, w, h);
     return TRUE;
 }
@@ -833,6 +856,7 @@ static int real_main(int argc, char **argv)
                 if (source != was) {        /* something else on the DSP: a new graph */
                     memset(hist, 0, sizeof(hist));
                     hpos = 0;
+                    pix_hpos = -1;
                 }
             }
             last_pct = pct;

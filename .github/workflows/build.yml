@@ -164,7 +164,7 @@ jobs:
           test "$n" = 0
           # the link map, for the crash offsets in T:AmiWave.log
           cp build/classic/AmiWave.map AmiWave-classic.map
-          make TARGET=classic build/classic/FractalCheck build/classic/GalaxyCheck
+          make TARGET=classic build/classic/FractalCheck build/classic/GalaxyCheck build/classic/SynthCheck
 
       - uses: actions/upload-artifact@v4
         with:
@@ -172,6 +172,7 @@ jobs:
           path: |
             build/classic/FractalCheck
             build/classic/GalaxyCheck
+            build/classic/SynthCheck
 
       - uses: actions/upload-artifact@v4
         with:
@@ -199,6 +200,7 @@ jobs:
           diff host.txt amiga.txt
           gcc -DHOST -O1 -Isrc -o hostgalaxy tools/galaxycheck.c
           ./hostgalaxy > host.txt
+          vamos -q -C 68020 -s 4 SynthCheck
           vamos -q -C 68020 -s 4 GalaxyCheck | tr -d '\r' > amiga.txt
           cat amiga.txt
           diff host.txt amiga.txt
