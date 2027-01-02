@@ -3299,8 +3299,9 @@ static void menu_pick(UWORD code)
         }
         case MI_DSPHALF:
             app.ps.dsp_half = (it->Flags & CHECKED) ? 1 : 0;
-            aw_strlcpy(dsp_note, app.ps.dsp_half ? "68k + DSP3210: half quality, 22 kHz (from the next track)"
-                                                 : "68k + DSP3210: full quality (from the next track)", sizeof(dsp_note));
+            if (app.decoder == DEC_DSP) restart_current();      /* now, from where it is */
+            aw_strlcpy(dsp_note, app.ps.dsp_half ? "68k + DSP3210: half quality, 22 kHz"
+                                                 : "68k + DSP3210: full quality", sizeof(dsp_note));
             decoder_note = 125;
             render();
             break;

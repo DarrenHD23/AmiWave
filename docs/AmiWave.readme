@@ -123,6 +123,8 @@ DSP3210 (AA3000+)
   three tries AmiWave leaves the DSP alone for the next tracks too, until
   you choose the decoder again (or change the driver's settings, or start
   AmiWave again).
+- DSP3210 half quality works at once, no longer from the next track. (It is
+  for 68k + DSP3210; dsp3210mpeg has its own, DSP3210MPEG.)
 - The Fractals have a manual mode: double click to go in, Shift and click to
   go out; the picture stands still meanwhile.
 - Settings are safe: they are kept in ENVARC:AmiWave/, no longer in
