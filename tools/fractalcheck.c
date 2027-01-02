@@ -118,6 +118,33 @@ static int real_main(int argc, char **argv)
         printf("%d of %d jobs larger than the DSP's buffer\n", bad, k);
         if (bad) return 5;
     }
+    /* manual: what is under the pointer stays there, closer and out again, and nothing moves by itself */
+    {
+        int bad = 0;
+        pw = 288; ph = 200;
+        for (t = 0; t < NTYPES; t++) {
+            for (k = 0; k < 20; k++) {
+                int mx = (int)dice(pw), my = (int)dice(ph), out = k >= 12;
+                LONG x0, y0, x1, y1, h, tol;
+                struct FView v;
+                if (!k) { set_auto = 1; new_type(t); fly(3000, &b); set_auto = 0; }
+                turned((LONG)(mx - pw / 2) * (view.h / ph), (LONG)(my - ph / 2) * (view.h / ph), view.rot, &x0, &y0);
+                x0 += view.x; y0 += view.y; h = view.h;
+                zoom_at(NULL, out ? -(1L << 16) : 1L << 16, mx, my);
+                turned((LONG)(mx - pw / 2) * (view.h / ph), (LONG)(my - ph / 2) * (view.h / ph), view.rot, &x1, &y1);
+                x1 += view.x; y1 += view.y;
+                tol = (h > view.h ? h : view.h) / ph + 300;             /* a pixel */
+                if (x1 - x0 > tol || x0 - x1 > tol || y1 - y0 > tol || y0 - y1 > tol) bad++;
+                if (out ? view.h < h : view.h > h) bad++;
+                v = view;
+                fly(5000, &b);
+                if (v.x != view.x || v.y != view.y || v.h != view.h || v.rot != view.rot) bad++;
+            }
+        }
+        set_auto = 1;
+        printf("by hand: %d wrong\n", bad);
+        if (bad) return 5;
+    }
     return 0;
 }
 

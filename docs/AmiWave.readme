@@ -117,6 +117,8 @@ DSP3210 (AA3000+)
 - A DSP that stops or won't start no longer stops the music: the start is
   tried three times, the message says how far the DSP got, and the 68k
   decodes on from where it was.
+- The Fractals have a manual mode: double click to go in, Shift and click to
+  go out; the picture stands still meanwhile.
 - Settings are safe: they are kept in ENVARC:AmiWave/, no longer in
   AmiWave's own drawer, and saved as soon as you change them, so neither an
   update nor a reset loses them.
@@ -550,18 +552,24 @@ Moving around:
   Drag with the mouse
       move the picture
   Double click
-      closer, to that place
+      twice as close, to that place
+  Shift and click
+      twice as far out again, from that place
   Mouse wheel
       closer and further, where the pointer is
   Cursor keys, + and -
       move, closer and further
   View > Whole picture (Amiga-0)
       back to the start
-  View > Move by itself (Amiga-A)
+  View > Manual (Amiga-M)
+      the picture stands still, for you to move
+  View > Automatic (Amiga-A)
       the program flies again
 
-Once you move it yourself it stays where you put it, still dancing to the
-beat.
+Any of these by hand switches to Manual: the picture stops turning and
+changing its shape, and Random waits, so that what you point at stays there;
+only the colours move to the beat. The window's title says how much closer
+you are. Manual stays on for the next start, until you choose Automatic.
 
 Colours: twelve sets, or a new one with each fractal (Amiga-C).
 

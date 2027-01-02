@@ -97,8 +97,8 @@ static void fly(ULONG dt, const struct Beat *b)
     const struct FType *t = &ftype[set_type];
     LONG f, d = (LONG)dt, push = set_beat == 2 ? b->pulse * 2 : set_beat ? b->pulse : b->pulse / 2;
     age += dt;
+    if (!set_auto) return;              /* (manual: it stands still, so that what is pointed at stays there) */
     if (t->flags & F_TURN) view.rot = (view.rot + ((dt * (16 + push / 4)) >> 2)) & 0xffffff;
-    if (!set_auto) return;
     if (t->flags & F_POINT) {
         /* in at a third of an octave a second, faster on the beat; then out */
         if (flying == 0) { lz += d * (20 + push / 12) / 10; if (lz >= aim_lz) { lz = aim_lz; flying = 1; stay = 0; } }
@@ -165,8 +165,10 @@ static void move_by(struct Window *w, int dx, int dy)
 static void make_work(const struct Beat *b)
 {
     const struct FType *t = &ftype[set_type];
+    static LONG level;                  /* the bass: manual keeps the shape as it was */
     LONG cx = t->cx, cy = t->cy, r;
     int turns;
+    if (set_auto) level = b->level;
     job_w.t = t;
     job_w.v = view;
 #ifndef FRACTAL_WHOLE
@@ -180,11 +182,11 @@ static void make_work(const struct Beat *b)
     if (turns > TURNS_MAX) turns = TURNS_MAX;
     job_w.turns = turns;
     if (t->flags & F_HEART) {
-        LONG push = 4096 + 140 + b->level;                  /* 4096: on the edge itself */
+        LONG push = 4096 + 140 + level;                  /* 4096: on the edge itself */
         cx = ((fcos(th >> 8) / 2 - fcos((th >> 8) * 2) / 4) * push) * 2;
         cy = ((fsin(th >> 8) / 2 - fsin((th >> 8) * 2) / 4) * push) * 2;
     } else if (t->r) {
-        r = t->r / 2 + (LONG)(((long long)t->r * b->level) >> 8);
+        r = t->r / 2 + (LONG)(((long long)t->r * level) >> 8);
         cx += (LONG)(((long long)r * fcos(th >> 8)) >> 15);
         cy += (LONG)(((long long)r * fsin(th >> 8)) >> 15);
     }

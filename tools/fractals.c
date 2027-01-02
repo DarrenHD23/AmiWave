@@ -27,8 +27,8 @@
 #include <dos/dos.h>
 #include <dos/var.h>
 #include <devices/timer.h>
-#include <devices/inputevent.h>
 #include <libraries/gadtools.h>
+#include <devices/inputevent.h>
 #include <intuition/intuition.h>
 #include <intuition/screens.h>
 #include <graphics/gfxbase.h>
@@ -852,10 +852,10 @@ static void say(struct Window *w, UWORD *dpens, const char *s)
 
 /* ---- the settings and the menus ---- */
 
-enum { ID_SNAP = 1, ID_QUIT, ID_RANDOM, ID_NEXT, ID_AUTO, ID_IN, ID_OUT, ID_RESET, ID_MIX,
+enum { ID_SNAP = 1, ID_QUIT, ID_RANDOM, ID_NEXT, ID_AUTO, ID_IN, ID_OUT, ID_RESET, ID_MIX, ID_MANUAL,
        ID_BEAT = 20, ID_THEME = 40, ID_TYPE = 100 };
 
-static struct NewMenu menus[24 + NTYPES + NTHEMES];
+static struct NewMenu menus[32 + NTYPES + NTHEMES];
 static struct Menu *strip;
 
 static struct NewMenu *add(struct NewMenu *m, int type, const char *label, const char *key, int id, int check)
@@ -887,7 +887,8 @@ static void build_menus(void)
     m = add(m, NM_ITEM, "Sets to fly into", NULL, 0, 0);
     for (; i < NTYPES; i++) m = add(m, NM_SUB, ftype[i].name, NULL, ID_TYPE + i, 1);
     m = add(m, NM_TITLE, "View", NULL, 0, 0);
-    m = add(m, NM_ITEM, "Move by itself", "A", ID_AUTO, 1);
+    m = add(m, NM_ITEM, "Automatic", "A", ID_AUTO, 1);
+    m = add(m, NM_ITEM, "Manual (mouse)", "M", ID_MANUAL, 1);
     m = add(m, NM_ITEM, NULL, NULL, 0, 0);
     m = add(m, NM_ITEM, "Zoom in", "+", ID_IN, 0);
     m = add(m, NM_ITEM, "Zoom out", "-", ID_OUT, 0);
@@ -907,7 +908,7 @@ static void check(struct MenuItem *it)
         int id = (int)(ULONG)GTMENUITEM_USERDATA(it), on;
         if (it->SubItem) check(it->SubItem);
         if (!(it->Flags & CHECKIT)) continue;
-        on = id == ID_RANDOM ? set_random : id == ID_AUTO ? set_auto : id == ID_MIX ? set_mix :
+        on = id == ID_RANDOM ? set_random : id == ID_AUTO ? set_auto : id == ID_MANUAL ? !set_auto : id == ID_MIX ? set_mix :
              id >= ID_TYPE ? id - ID_TYPE == set_type : id >= ID_THEME ? id - ID_THEME == set_theme : id - ID_BEAT == set_beat;
         if (on) it->Flags |= CHECKED;
         else it->Flags &= ~CHECKED;
@@ -1063,7 +1064,7 @@ static int real_main(int argc, char **argv)
             (sx < 0 || sy < 0 || sw < 80 || sh < 60 || sx + sw > scr->Width || sy + sh > scr->Height))
             sx = -1;
     }
-    if (set_random) { set_auto = 1; set_type = dice(NTYPES); if (set_mix) set_theme = dice(NTHEMES); }
+    if (set_random && set_auto) { set_type = dice(NTYPES); if (set_mix) set_theme = dice(NTHEMES); }
     new_type(set_type);
     take_pens(set_theme);
     build_menus();
@@ -1125,7 +1126,7 @@ static int real_main(int argc, char **argv)
         int n, pick = -1;               /* a type to go to */
         while ((im = (struct IntuiMessage *)GetMsg(w->UserPort)) != NULL) {
             ULONG class = im->Class, sec = im->Seconds, mic = im->Micros;
-            UWORD code = im->Code;
+            UWORD code = im->Code, qual = im->Qualifier;
             int mx = w->GZZMouseX, my = w->GZZMouseY;
             ReplyMsg((struct Message *)im);
             if (class == IDCMP_CLOSEWINDOW) quit = 1;
@@ -1140,7 +1141,8 @@ static int real_main(int argc, char **argv)
                     else if (id == ID_QUIT) quit = 1;
                     else if (id == ID_RANDOM) { set_random = !set_random; if (set_random) { set_auto = 1; pick = dice(NTYPES); } }
                     else if (id == ID_NEXT) pick = set_random ? (int)dice(NTYPES) : (set_type + 1) % NTYPES;
-                    else if (id == ID_AUTO) { set_auto = !set_auto; if (set_auto) pick = set_type; }
+                    else if (id == ID_AUTO) { if (!set_auto) { set_auto = 1; pick = set_type; } }
+                    else if (id == ID_MANUAL) set_auto = 0;
                     else if (id == ID_IN) zoom_at(w, 1L << 15, pw / 2, ph / 2);
                     else if (id == ID_OUT) zoom_at(w, -(1L << 15), pw / 2, ph / 2);
                     else if (id == ID_RESET) { by_hand(w); view.x = home.x; view.y = home.y; view.h = home.h; view.rot = 0; lz = 0; }
@@ -1154,7 +1156,8 @@ static int real_main(int argc, char **argv)
             }
             if (class == IDCMP_MOUSEBUTTONS) {
                 if (code == SELECTDOWN) {
-                    if (click_s && DoubleClick(click_s, click_m, sec, mic)) { zoom_at(w, 1L << 16, mx, my); click_s = 0; }
+                    if (qual & (IEQUALIFIER_LSHIFT | IEQUALIFIER_RSHIFT)) { zoom_at(w, -(1L << 16), mx, my); click_s = 0; }
+                    else if (click_s && DoubleClick(click_s, click_m, sec, mic)) { zoom_at(w, 1L << 16, mx, my); click_s = 0; }
                     else { click_s = sec; click_m = mic; drag = 1; dmx = mx; dmy = my; }
                 } else if (code == SELECTUP) drag = 0;
             }
@@ -1230,14 +1233,14 @@ static int real_main(int argc, char **argv)
 #endif
 
         /* the movement: always slowly on, faster with the music */
-        th += dt * (12 + beat.level / 8);
+        if (set_auto) th += dt * (12 + beat.level / 8);
         shift += dt * (1 + beat.level / 64 + (beat.pulse << set_beat) / 48);
         punch -= punch / 64 * (LONG)(dt > 1500 ? 1500 : dt) / 32;
         if (punch < 0) punch = 0;
         fly(dt, &beat);
 
         /* random: another one when this has been seen, on a beat if there are any */
-        if (set_random && pick < 0 && next_type < 0 &&
+        if (set_random && set_auto && pick < 0 && next_type < 0 &&
             (ftype[set_type].flags & F_POINT ? flying == 2 : age > 250000) &&
             (!aw_playing || beat.since < 3 || age > 600000)) {
             pick = dice(NTYPES - 1);
@@ -1260,7 +1263,7 @@ static int real_main(int argc, char **argv)
                   ) { fade += (int)dt / 12; if (fade > 256) fade = 256; }
 
         {
-        LONG zoom = 4096 + (set_beat == 2 ? punch / 64 : set_beat ? punch / 128 : punch / 320);
+        LONG zoom = !set_auto ? 4096 : 4096 + (set_beat == 2 ? punch / 64 : set_beat ? punch / 128 : punch / 320);
 #ifdef FRACTAL_ARM
         if (arm && pw >= 16 && ph >= 16) {
             ULONG t0 = now();
@@ -1388,6 +1391,7 @@ static int real_main(int argc, char **argv)
             char *s = title[tsel ^ 1];
             ULONG t = since(t_fps);
             const char *name = ftype[set_type].name;
+            char closer[24];
             int on;
 #ifdef FRACTAL_ARM
             on = arm != NULL;
@@ -1395,7 +1399,9 @@ static int real_main(int argc, char **argv)
             on = running;
 #endif
             t_fps = now();
-            if (on) sprintf(s, TITLE ": %s, %dx%d, %ld/s%s", name, job_w.gw, job_w.gh, (long)((frames * 10000L + t / 2) / t),
+            closer[0] = 0;
+            if (!set_auto && view.h > 0 && home.h / view.h >= 2) sprintf(closer, " %ldx closer", (long)(home.h / view.h));
+            if (on) sprintf(s, TITLE ": %s%s, %dx%d, %ld/s%s", name, closer, job_w.gw, job_w.gh, (long)((frames * 10000L + t / 2) / t),
 #ifdef FRACTAL_68K
                             has_fpu ? " (FPU)" : "");
 #else
