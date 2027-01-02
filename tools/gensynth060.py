@@ -20,7 +20,7 @@ player.c does it. What makes it faster:
       t = a * (x + y)     p1 = t - (a + b) * y      p2 = t + (b - a) * x
   The sums are modulo 2^32, so nothing is lost or rounded differently.
 - The DCT is laid out for the 68060's two pipelines, in an order found by
-
+  trying many (--search n; the best one is in synth_a060.order).
 
 Usage: gensynth060.py <libmad> [--search n [seed]] > libmad/synth_a060.S"""
 import random, re, sys
