@@ -173,8 +173,8 @@ static int measure(char *text)
     label[0] = 0;
     source = 0;
     mp = mpeg_pct(dt);              /* every time: it compares with the time before */
-    if (!dev) { strcpy(text, "No DSP3210 driver"); pct = 0; }
-    else if (active) {
+    /* (dsp3210.device needn't be there: dsp3210mpeg.device drives the DSP by itself) */
+    if (active) {
         ULONG f = frames - last_frames;
         if (dt && us) pct = (int)((unsigned long long)f * us / 10UL / dt);
         if (pct > 100) pct = 100;
@@ -203,7 +203,7 @@ static int measure(char *text)
         pct = gpct;
     }
     else if (opens) { strcpy(text, "In use by another program"); pct = -1; }
-    else strcpy(text, "Idle");
+    else strcpy(text, dev ? "Idle" : "Idle (dsp3210.device not in memory)");
     last_frames = frames;
     last_ms = ms;
     return pct;

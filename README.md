@@ -95,7 +95,8 @@ don't exist there. Android and iPhone/iPad: see
   corrupt transfers on the A3000's own SCSI. Every build is checked for it.
 - **No more crash** with the DSP's buffers in the A3000's RAM or Chip RAM on a
   68060 (they were copied with MOVE16, which those can't do).
-- **DSP Monitor shows dsp3210mpeg's load** also when it is opened after the
+- **DSP Monitor shows dsp3210mpeg's load** also when `dsp3210.device` isn't in
+  memory (dsp3210mpeg drives the DSP without it), and when it is opened after the
   music started, and no longer 100 % or next to nothing by mistake.
 - **A DSP that stops or won't start** no longer stops the music: the start is
   tried three times, the message says how far the DSP got, and the 68k decodes
