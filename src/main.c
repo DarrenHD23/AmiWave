@@ -2691,7 +2691,7 @@ static void dsp_share(void)
     }
 }
 
-/* DSP Fractal (tools/dspfractal.c): lends it the DSP while it runs, and
+/* DSP Fractal and DSP Galaxy (tools/fractals.c, galaxy.c): lends it the DSP while it runs, and
    tells it 25 times a second how much bass is playing now */
 static void meter_guest(void)
 {
@@ -2761,7 +2761,7 @@ static void set_dspvis(int on)
     if (on && USES_DSP(app.decoder)) {
         aw_strlcpy(dsp_note, app.decoder == DEC_DSP ? "DSP visualiser: the DSP is decoding" : "DSP visualiser: after MHI", sizeof(dsp_note));
     } else if (on && dsp_guest) {
-        aw_strlcpy(dsp_note, "DSP visualiser: after DSP Fractal", sizeof(dsp_note));
+        aw_strlcpy(dsp_note, "DSP visualiser: after DSP Fractal or Galaxy", sizeof(dsp_note));
     } else if (on) {
         char err[128];
         if (dspvis_open(err)) aw_strlcpy(dsp_note, "Visualiser: DSP3210", sizeof(dsp_note));
@@ -3322,18 +3322,18 @@ static void menu_pick(UWORD code)
 }
 
 /* Snapshot windows: AmiWave's place and size, and DSP Monitor's, ARM
-   Monitor's, FPGA Temp Monitor's and the Fractals' if they are open on the same screen (in
+   Monitor's, FPGA Temp Monitor's, the Fractals' and DSP Galaxy's if they are open on the same screen (in
    ENV: and ENVARC: AmiWave/DSPMonitor.win and so on, which they read when
    they start) */
 static void save_prefs(void);
 static WORD norm_w, norm_h;        /* (set further down) */
 static void snapshot_windows(void)
 {
-    static const char *const title[7] = { "DSP Monitor", "ARM Monitor", "FPGA Temp Monitor", "DSP Fractal", "ARM Fractal", "68k Fractal",
-                                           "PPC Fractal" };
-    static const char *const var[7] = { "AmiWave/DSPMonitor.win", "AmiWave/ARMMonitor.win", "AmiWave/FPGATempMonitor.win",
+    static const char *const title[8] = { "DSP Monitor", "ARM Monitor", "FPGA Temp Monitor", "DSP Fractal", "ARM Fractal", "68k Fractal",
+                                           "PPC Fractal", "DSP Galaxy" };
+    static const char *const var[8] = { "AmiWave/DSPMonitor.win", "AmiWave/ARMMonitor.win", "AmiWave/FPGATempMonitor.win",
                                          "AmiWave/DSPFractal.win", "AmiWave/ARMFractal.win", "AmiWave/Fractal68k.win",
-                                         "AmiWave/PPCFractal.win" };
+                                         "AmiWave/PPCFractal.win", "AmiWave/DSPGalaxy.win" };
     char got[80];
     int k;
     if (!app.win) return;
@@ -3343,7 +3343,7 @@ static void snapshot_windows(void)
     snap_h = skin_mode ? norm_h : CH;
     save_prefs();
     aw_strlcpy(got, "Snapshot: AmiWave", sizeof(got));
-    for (k = 0; k < 7; k++) {
+    for (k = 0; k < 8; k++) {
         struct Window *w;
         char v[48];
         ULONG lock = LockIBase(0);

@@ -131,6 +131,9 @@ DSP3210 (AA3000+)
   ZZ9000.
 - ALoadColour, a new MUI program: Executive's ALoad with its graph in
   colours; see ALoadColour.
+- DSP Galaxy, a new Workbench program for the AA3000+: galaxies that
+  collide, a planet's rings, star clusters. The DSP3210 works out how up to
+  1900 stars are pulled about, and you throw in your own; see DSP Galaxy.
 - DSP Fractal, a new Workbench program: 31 fractals worked out by the DSP
   that move to the beat of the music. With brothers for the PowerPC (WarpOS,
   AmigaOS 4 and MorphOS), the ZZ9000's ARM and any 68k; see The Fractals.
@@ -583,6 +586,59 @@ with the DSP (68k + DSP3210, or dsp3210mpeg.device), DSP Fractal lets go of
 it: the last picture keeps moving to the music, and new ones come when the
 DSP is free again. DSP Monitor shows the load and which fractal it is, PPC
 Monitor the same for PPC Fractal, ARM Monitor the ARM's.
+
+DSP Galaxy
+----------
+
+Stars that pull on each other, in a window on Workbench (classic archive).
+The AA3000+'s DSP3210 does all of the gravity, about half a million pulls of
+one star on another in a second (reckoned for 50 MHz), and turns the stars
+into the view; the 68k only paints them. It needs Thomas Winischhofer's
+DSP3210 drivers, DSPGalaxy.dsp in the same drawer and AmigaOS 3.1, and draws
+in true colour on RTG screens of 15 bits and more, with the closest pens on
+AGA and 256 colour screens.
+
+Nothing in it is drawn by a recipe: each scene only says where the stars are
+at first and how fast they go, and the arms, tails, rings and gaps come by
+themselves. So no two are quite the same.
+
+- Spiral Galaxy: a heavy disc, whose own pull makes the arms.
+- Colliding Galaxies: they pass, throw out long tails, fall back and become
+  one.
+- Cartwheel: a small galaxy goes right through a large one, and rings run
+  outwards.
+- Galaxy Group: four, falling together.
+- Star Cluster: a ball of stars, every one of which pulls on every other.
+- Star Nursery: the same in a flat disc, which breaks up into knots.
+- Planet Rings: three rings, and the moons that herd them and cut gaps.
+- Two Black Holes: a pair circling each other, which clears out the middle.
+
+Random (Amiga-R) shows one after another; Next is Amiga-N or the space bar,
+From the start Amiga-F.
+
+  Drag with the mouse
+      throw in a heavy star: it starts where you press, and flies the way
+      you pull, faster the further
+  Shift and drag, cursor keys
+      turn the view
+  Mouse wheel, + and -
+      closer and further
+  View > As at first (Amiga-0)
+      back to the scene's own view
+  Amiga-P
+      pause (you can still turn the view)
+
+Stars > Throw with the mouse chooses what you throw: Light, Heavy or a Black
+hole, which pulls a galaxy apart. The last 16 stay. How many sets the number
+of stars: with Few, slow machines and big windows move more smoothly. Trails
+are what the stars leave behind, and Time goes sets the pace.
+
+Colours: seven sets; By speed shows slow stars in red and fast ones in blue.
+
+It moves to the beat of what AmiWave plays, and shares the DSP as DSP
+Fractal does: while AmiWave decodes with the DSP, the stars stand still. DSP
+Fractal and DSP Galaxy can't both have the DSP; the second one waits. DSP
+Monitor shows its load, and AmiWave's Snapshot windows keeps its place too.
 
 Tools
 -----

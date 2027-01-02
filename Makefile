@@ -175,7 +175,7 @@ $(B)/DSPMonitor: tools/meter.c src/meter.h
 # the Fractals, moving to AmiWave's beat (classic): worked out by the DSP3210,
 # the ZZ9000's ARM, or the 68k (with its FPU if there is one: only
 # fractalfpu.c has FPU instructions)
-FRACTAL_SRC = tools/fractals.c tools/fractal.h tools/fractalview.h tools/fractalcalc.h src/meter.h src/tables.h
+FRACTAL_SRC = tools/fractals.c tools/fractalsys.h tools/fractal.h tools/fractalview.h tools/fractalcalc.h src/meter.h src/tables.h
 $(B)/DSPFractal: $(FRACTAL_SRC)
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(LDFLAGS) -DFRACTAL_DSP -o $@ tools/fractals.c
@@ -192,6 +192,14 @@ $(B)/fractalfpu.o: tools/fractalfpu.c $(FRACTAL_SRC)
 $(B)/Fractal68k: $(FRACTAL_SRC) $(B)/fractalfpu.o
 	@mkdir -p $(B)
 	$(CC) $(CFLAGS) $(LDFLAGS) -DFRACTAL_68K -o $@ tools/fractals.c $(B)/fractalfpu.o
+# DSP Galaxy: stars that pull on each other, on the DSP3210 (classic)
+GALAXY_SRC = tools/galaxy.h tools/fractal.h src/meter.h src/tables.h src/bigstack.h
+$(B)/DSPGalaxy: tools/galaxy.c tools/fractalsys.h $(GALAXY_SRC)
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/galaxy.c
+$(B)/GalaxyCheck: tools/galaxycheck.c $(GALAXY_SRC)
+	@mkdir -p $(B)
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ tools/galaxycheck.c
 # the Fractals' sums as this compiler makes them, to run under vamos (CI)
 $(B)/FractalCheck: tools/fractalcheck.c $(FRACTAL_SRC)
 	@mkdir -p $(B)
@@ -259,6 +267,7 @@ dist: $(EXE)
 	  $(MAKE) TARGET=$(TARGET) $(B)/DSPTest && cp $(B)/DSPTest $(DIST)/AmiWave/ || echo "note: DSPTest not built"; \
 	  $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/DSPMonitor && cp $(B)/DSPMonitor $(DIST)/AmiWave/ || echo "note: DSPMonitor not built"; \
 	  if [ -f DSPFractal.dsp ]; then $(MAKE) TARGET=$(TARGET) $(B)/DSPFractal && cp $(B)/DSPFractal DSPFractal.dsp $(DIST)/AmiWave/ || echo "note: DSPFractal not built"; fi; \
+	  if [ -f DSPGalaxy.dsp ]; then $(MAKE) TARGET=$(TARGET) $(B)/DSPGalaxy && cp $(B)/DSPGalaxy DSPGalaxy.dsp $(DIST)/AmiWave/ || echo "note: DSPGalaxy not built"; fi; \
 	  $(MAKE) TARGET=$(TARGET) $(B)/Fractal68k && cp $(B)/Fractal68k $(DIST)/AmiWave/ || echo "note: Fractal68k not built"; \
 	  if [ -f PPCFractal.ppc ]; then $(MAKE) TARGET=$(TARGET) $(B)/PPCFractal && cp $(B)/PPCFractal PPCFractal.ppc $(DIST)/AmiWave/ || echo "note: PPCFractal not built"; fi; \
 	  if [ -n "$(AAR_INC)" ] && [ -f ARMFractal.arm ]; then $(MAKE) TARGET=$(TARGET) AAR=$(AAR) $(B)/ARMFractal && cp $(B)/ARMFractal ARMFractal.arm $(DIST)/AmiWave/ || echo "note: ARMFractal not built"; fi; \
@@ -288,6 +297,7 @@ dist: $(EXE)
 	[ ! -f $(DIST)/AmiWave/FPGATempMonitor ] || cp extras/FPGATempMonitor-glow.info $(DIST)/AmiWave/FPGATempMonitor.info
 	[ ! -f $(DIST)/AmiWave/ALoadColour ] || cp extras/ALoadColour-glow.info $(DIST)/AmiWave/ALoadColour.info
 	[ ! -f $(DIST)/AmiWave/DSPFractal ] || cp extras/DSPFractal-glow.info $(DIST)/AmiWave/DSPFractal.info
+	[ ! -f $(DIST)/AmiWave/DSPGalaxy ] || cp extras/DSPGalaxy-glow.info $(DIST)/AmiWave/DSPGalaxy.info
 	[ ! -f $(DIST)/AmiWave/ARMFractal ] || cp extras/ARMFractal-glow.info $(DIST)/AmiWave/ARMFractal.info
 	[ ! -f $(DIST)/AmiWave/PPCFractal ] || cp extras/PPCFractal-glow.info $(DIST)/AmiWave/PPCFractal.info
 	[ ! -f $(DIST)/AmiWave/Fractal68k ] || cp extras/Fractal68k-glow.info $(DIST)/AmiWave/Fractal68k.info

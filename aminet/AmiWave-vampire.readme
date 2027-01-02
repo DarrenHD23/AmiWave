@@ -111,6 +111,8 @@ History
       New: DSP Fractal (AA3000+), PPC Fractal (WarpOS, OS4, MorphOS), ARM
       Fractal (ZZ9000) and 68k Fractal: 31 fractals that move to the beat
       of the music; zoom and move them with the mouse.
+      New: DSP Galaxy (AA3000+): stars that pull on each other, worked out
+      by the DSP3210; throw in your own with the mouse.
       New: ALoadColour, Executive's ALoad (MUI) with its graph in colours.
       dsp3210mpeg.device (mhimdev): load figures, restarted when it stops,
       Settings > Paula sound to AHI plays its sound through AHI.

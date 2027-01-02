@@ -47,6 +47,7 @@ struct AWMeter {
 /* DSP Fractal's own, for DSP Monitor (and PPC Fractal's): under a public semaphore while it runs */
 #define FRACTAL_METER_NAME    "AmiWave DSP Fractal"
 #define FRACTAL_METER_VERSION 1
+#define GALAXY_METER_NAME     "AmiWave DSP Galaxy"      /* DSP Galaxy's */
 #define PPCFRACTAL_METER_NAME "AmiWave PPC Fractal"     /* PPC Fractal's, for PPC Monitor */
 struct FractalMeter {
     struct SignalSemaphore sem;

@@ -423,6 +423,41 @@ def render_fractal(size, selected=False, c=complex(-0.7269, 0.1889), stops=None,
     return out
 
 
+def render_galaxy(size, selected=False):
+    """DSP Galaxy: a spiral of stars filling the AmiWave tile"""
+    import random
+    from PIL import ImageChops, ImageDraw, ImageFilter
+    n = size * 4
+    rnd = random.Random(7)
+    im = Image.new("RGB", (n, n), (6, 6, 22))
+    dr = ImageDraw.Draw(im)
+    tilt, lean = 0.62, -0.45
+    for i in range(1500):
+        t = rnd.random() ** 0.7
+        a = (i & 1) * math.pi + t * 5.2 + rnd.gauss(0, 0.20 + 0.10 * t)
+        r = (0.05 + 0.50 * t) * n
+        x, y = r * math.cos(a), r * math.sin(a) * tilt
+        x, y = n * .5 + x * math.cos(lean) - y * math.sin(lean), n * .47 + x * math.sin(lean) + y * math.cos(lean)
+        c = (255, 205, 130) if t < .22 else rnd.choice(((110, 170, 255), (110, 170, 255), (190, 215, 255), (255, 120, 180)))
+        q = n / 64 * rnd.choice((.45, .6, .9))
+        dr.ellipse([x - q, y - q, x + q, y + q], fill=c)
+    glow = im.filter(ImageFilter.GaussianBlur(n / 26))
+    im = ImageChops.add(im, glow)
+    core = Image.new("RGB", (n, n))
+    q = n * .085
+    ImageDraw.Draw(core).ellipse([n * .5 - q, n * .47 - q, n * .5 + q, n * .47 + q], fill=(255, 240, 205))
+    im = ImageChops.add(im, core.filter(ImageFilter.GaussianBlur(n / 32)))
+    im = im.resize((size, size), Image.LANCZOS)
+    if selected:
+        im = im.point(lambda v: min(255, int(v * 1.3) + 24))
+    s = size / 64.0
+    mask = Image.new("L", (size * 4, size * 4), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([4 * 4 * s, 3 * 4 * s, 60 * 4 * s, 57 * 4 * s], 12 * 4 * s, fill=255)
+    out = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    out.paste(im, (0, 0), mask.resize((size, size), Image.LANCZOS))
+    return out
+
+
 def render_load(size, selected=False):
     """ALoadColour: its graph, green to red, filling the AmiWave tile"""
     from PIL import ImageDraw
@@ -473,6 +508,7 @@ if __name__ == "__main__":
                    draw=lambda sz, sel=False, l=label: render_chip(sz, l, sel))
     write_glow("extras/ALoadColour.info", "extras/ALoadColour-glow.info", draw=render_load)
     write_glow("extras/DSPFractal.info", "extras/DSPFractal-glow.info", draw=render_fractal)
+    write_glow("extras/DSPGalaxy.info", "extras/DSPGalaxy-glow.info", draw=render_galaxy)
     write_glow("extras/ARMFractal.info", "extras/ARMFractal-glow.info", draw=lambda sz, sel=False: render_fractal(
         sz, sel, complex(0.285, 0.013), ((0.0, (4, 32, 56)), (0.35, (0, 128, 120)), (0.55, (64, 216, 144)), (0.75, (240, 216, 80)),
                                          (1.0, (255, 250, 220))), 2.9))

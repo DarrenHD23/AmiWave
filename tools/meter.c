@@ -146,7 +146,7 @@ static int measure(char *text)
     struct AWMeter *m;
     struct FractalMeter *fm;
     char gwhat[40];
-    int gpct = -1;
+    int gpct = -1, galaxy = 0;
     ULONG opens = 0, active = 0, frames = 0, us = 0, ms = now_ms(), dt, mpeg = 0, mode = 0, guest = 0;
     LONG dec = -1;
     int pct = 0, mp;
@@ -161,6 +161,7 @@ static int measure(char *text)
     if (m && m->version >= 2) { dec = m->dec_pct; mode = m->dec_mode; }
     if (m && m->version >= 6 && m->mhi_dsp) mpeg = 1;
     fm = (struct FractalMeter *)FindSemaphore((STRPTR)FRACTAL_METER_NAME);
+    if (!fm || fm->pct < 0) { fm = (struct FractalMeter *)FindSemaphore((STRPTR)GALAXY_METER_NAME); galaxy = 1; }
     if (fm && fm->version >= 1 && fm->pct >= 0) {
         guest = 1;
         gpct = (int)fm->pct;
@@ -197,9 +198,9 @@ static int measure(char *text)
         else strcpy(text, "Decoding MP3 (dsp3210mpeg: no figure)");     /* started before AmiWave or DSP Monitor */
     }
     else if (guest && opens) {
-        strcpy(label, "DSP Fractal");
-        source = 11;
-        sprintf(text, "Working out: %s", gwhat);
+        strcpy(label, galaxy ? "DSP Galaxy" : "DSP Fractal");
+        source = 11 + galaxy;
+        sprintf(text, galaxy ? "Gravity: %s" : "Working out: %s", gwhat);
         pct = gpct;
     }
     else if (opens) { strcpy(text, "In use by another program"); pct = -1; }

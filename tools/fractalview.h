@@ -14,7 +14,9 @@ static struct FJob job;
 static ULONG seq, t_job, t_new, step = 1000;    /* when the job began, when the newest grid came, how long they take */
 static int pending, frames;
 static int asp_x = 1, asp_y = 1;        /* a pixel's width and height */
+#ifndef AW_FRACTALSYS_H
 static int pw, ph;                      /* the window's inside */
+#endif
 static LONG points = 5000;              /* how many it does in time */
 static int have_picture;
 static const struct FType *tables_for;

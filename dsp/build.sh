@@ -20,8 +20,10 @@ python3 "$ROOT/tools/gendspmp3.py" --half > "$W/mp3h.s"
 python3 "$ROOT/tools/gendspmp3.py" --half --sim > "$W/mp3simh.s"
 python3 "$ROOT/tools/gendspjulia.py" > "$W/julia.s"
 python3 "$ROOT/tools/gendspjulia.py" --sim > "$W/juliasim.s"
+python3 "$ROOT/tools/gendspgalaxy.py" > "$W/galaxy.s"
+python3 "$ROOT/tools/gendspgalaxy.py" --sim > "$W/galaxysim.s"
 # nothing that runs on-chip may touch host memory itself (STATUS.doc)
-python3 "$ROOT/dsp/hostcheck.py" "$W/vis.s" "$W/mp3.s" "$W/mp3h.s" "$W/julia.s"
+python3 "$ROOT/dsp/hostcheck.py" "$W/vis.s" "$W/mp3.s" "$W/mp3h.s" "$W/julia.s" "$W/galaxy.s"
 cp "$ROOT/dsp/simstub.s" "$ROOT/dsp/sim.ifile" "$ROOT/dsp/probe.s" "$W/"
 cd "$W"
 $V dsp:bin/d32as -a32 vis.s -o vis.o
@@ -48,6 +50,13 @@ $V dsp:bin/d32as -a32 juliastub.s -o juliastub.o
 $V dsp:bin/d32as -a32 juliasim.s -o juliasim.o
 $V dsp:bin/d32ld juliastub.o juliasim.o sim.ifile -o juliasim.x
 test -s DSPFractal.dsp && test -s juliasim.x
+$V dsp:bin/d32as -a32 galaxy.s -o galaxy.o
+$V dsp:bin/d32ld -r galaxy.o -o DSPGalaxy.dsp
+sed 's/vismain/galaxymain/' simstub.s > galaxystub.s
+$V dsp:bin/d32as -a32 galaxystub.s -o galaxystub.o
+$V dsp:bin/d32as -a32 galaxysim.s -o galaxysim.o
+$V dsp:bin/d32ld galaxystub.o galaxysim.o sim.ifile -o galaxysim.x
+test -s DSPGalaxy.dsp && test -s galaxysim.x
 test -s AmiWave.dsp && test -s vissim.x && test -s MemSpeed.dsp && test -s AmiWaveMP3.dsp && test -s AmiWaveMP3h.dsp
 python3 "$ROOT/dsp/simtest.py" "$W" "$V"
 python3 "$ROOT/dsp/mp3test.py" "$W" "$V" "$ROOT"
@@ -55,12 +64,14 @@ AW_HALF=1 python3 "$ROOT/dsp/mp3test.py" "$W" "$V" "$ROOT"
 python3 "$ROOT/dsp/mp3atest.py" "$W" "$V" "$ROOT"
 AW_HALF=1 python3 "$ROOT/dsp/mp3atest.py" "$W" "$V" "$ROOT"
 python3 "$ROOT/dsp/juliatest.py" "$W" "$V"
+python3 "$ROOT/dsp/galaxytest.py" "$W" "$V"
 # the Fractals' sums on this machine
 gcc -Wall -O1 -fsanitize=address,undefined -I"$ROOT/src" -o fractaltest "$ROOT/dsp/fractaltest.c" -lm
 ./fractaltest
 gcc -Wall -Wno-format-extra-args -fsanitize=address,undefined -o idletest "$ROOT/dsp/idletest.c"
 ./idletest
 cp DSPFractal.dsp "$ROOT/DSPFractal.dsp"
+cp DSPGalaxy.dsp "$ROOT/DSPGalaxy.dsp"
 cp AmiWave.dsp "$ROOT/AmiWave.dsp"
 cp MemSpeed.dsp "$ROOT/MemSpeed.dsp"
 cp AmiWaveMP3.dsp "$ROOT/AmiWaveMP3.dsp"
