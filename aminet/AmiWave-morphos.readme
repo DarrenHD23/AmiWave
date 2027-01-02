@@ -120,6 +120,8 @@ History
       New: ALoadColour, Executive's ALoad (MUI) with its graph in colours.
       dsp3210mpeg.device (mhimdev): load figures, restarted when it stops,
       Settings > Paula sound to AHI plays its sound through AHI.
+      Settings > Sound straight to Paula: no AHI, less CPU (22 kHz in a
+      15 kHz screen mode, the full rate in a 31 kHz one).
       New: PPC Monitor (classic, OS4, MorphOS) and FPGA Temp Monitor (Z3660
       FPGA and 68060 temperatures). DSP and ARM Monitor: resizable, colour
       graphs that fit their scale.
