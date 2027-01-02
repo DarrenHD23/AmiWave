@@ -36,6 +36,7 @@
 #endif
 #include "mp3spec.h"
 #include "paula2ahi.h"
+#include "paula.h"
 #include "awversion.h"
 #include "meter.h"
 #include "z3660.h"
@@ -118,6 +119,9 @@ struct Player {
     ULONG                played_rate;
     ULONG                back_t;     /* E-clock: when AHI last gave a buffer back */
     BOOL                 ahi_open;
+    BOOL                 paula;         /* open: Paula itself, not AHI */
+    BOOL                 paula_band;    /* nothing above half the rate's limit is in the sound */
+    ULONG                paula_end[NBUF_MAX];
     BOOL                 ahi_susp;      /* device closed for a pause, buffers kept */
     BOOL                 ahi_dead;      /* AHI stopped giving buffers back */
     APTR                 bufmem[NBUF_MAX];  /* unaligned blocks behind buf[] */
@@ -338,6 +342,7 @@ void aw_crash_land(void)
     dspmp3_abandon();
     dspmp3_close();                 /* the DSP free for DSPTest and the rest */
 #endif
+    paula_close();                  /* quiet, and its interrupt taken out */
     if (crash_ps) {
         ObtainSemaphore(&crash_ps->lock);
         aw_strlcpy(crash_ps->message, "The player crashed: details in T:AmiWave.log", AW_STR);
@@ -362,8 +367,33 @@ static void crash_catch(struct PlayerShared *ps)
 
 /* ---- AHI ----------------------------------------------------------- */
 
+/* the sound goes through AHI, or straight to Paula (paula.c): the same
+   buffers, and the same "has it been played" */
+static BOOL out_done(struct Player *pl, int i)
+{
+    return pl->paula ? paula_done(pl->paula_end[i]) : CheckIO((struct IORequest *)pl->req[i]) != NULL;
+}
+
+static BOOL paula_wanted(struct Player *pl)
+{
+    struct PlayerShared *ps = pl->ps;
+    char err[40];
+    if (!ps->paula) { ps->paula_note[0] = 0; return FALSE; }
+    if (paula_open(err, sizeof(err))) { ps->paula_note[0] = 0; return TRUE; }
+    if (!ps->paula_note[0]) {
+        char l[100];
+        sprintf(l, "Paula: %s; through AHI", err);
+        aw_strlcpy(ps->paula_note, l, sizeof(ps->paula_note));
+        aw_log(l, pl);
+    }
+    return FALSE;
+}
+
 static BOOL ahi_open(struct Player *pl)
 {
+    int i;
+    pl->paula = paula_wanted(pl);
+    if (pl->paula) goto buffers;
     pl->port = CreateMsgPort();
     if (!pl->port) return FALSE;
     pl->req[0] = (struct AWAHIRequest *)CreateIORequest(pl->port, sizeof(struct AWAHIRequest));
@@ -374,19 +404,17 @@ static BOOL ahi_open(struct Player *pl)
         pl->req[0] = NULL;
         return FALSE;
     }
-    {
-        int i;
-        for (i = 1; i < NBUF_MAX; i++) {
-            pl->req[i] = AllocVec(sizeof(struct AWAHIRequest), MEMF_PUBLIC);
-            if (!pl->req[i]) return FALSE;
-            CopyMem(pl->req[0], pl->req[i], sizeof(struct AWAHIRequest));
-        }
-        /* 32-byte aligned so a PowerPC decoder can write into them safely */
-        for (i = 0; i < NBUF_MAX; i++) {
-            pl->bufmem[i] = AllocVec(AUDIO_BYTES + 64, MEMF_PUBLIC);
-            if (!pl->bufmem[i]) return FALSE;
-            pl->buf[i] = (WORD *)(((aw_uptr)pl->bufmem[i] + 31) & ~(aw_uptr)31);
-        }
+    for (i = 1; i < NBUF_MAX; i++) {
+        pl->req[i] = AllocVec(sizeof(struct AWAHIRequest), MEMF_PUBLIC);
+        if (!pl->req[i]) return FALSE;
+        CopyMem(pl->req[0], pl->req[i], sizeof(struct AWAHIRequest));
+    }
+buffers:
+    /* 32-byte aligned so a PowerPC decoder can write into them safely */
+    for (i = 0; i < NBUF_MAX; i++) {
+        pl->bufmem[i] = AllocVec(AUDIO_BYTES + 64, MEMF_PUBLIC);
+        if (!pl->bufmem[i]) return FALSE;
+        pl->buf[i] = (WORD *)(((aw_uptr)pl->bufmem[i] + 31) & ~(aw_uptr)31);
     }
     if (pl->nb < 2) pl->nb = NBUF_FILE;
     if (!pl->afr) pl->afr = FRAMES_FILE;
@@ -398,7 +426,10 @@ static BOOL ahi_open(struct Player *pl)
 static void ahi_close(struct Player *pl)
 {
     int i;
-    if (pl->ahi_open) CloseDevice((struct IORequest *)pl->req[0]);
+    if (pl->paula) paula_close();
+    else if (pl->ahi_open) CloseDevice((struct IORequest *)pl->req[0]);
+    pl->paula = FALSE;
+    pl->ps->paula_hz = 0;
     for (i = 1; i < NBUF_MAX; i++) if (pl->req[i]) FreeVec(pl->req[i]);
     if (pl->req[0]) DeleteIORequest((struct IORequest *)pl->req[0]);
     for (i = 0; i < NBUF_MAX; i++) {
@@ -421,7 +452,8 @@ static void ahi_suspend(struct Player *pl)
     int i;
     if (!pl->ahi_open) return;
     for (i = 0; i < NBUF_MAX; i++) if (pl->pending[i]) return;
-    CloseDevice((struct IORequest *)pl->req[0]);
+    if (pl->paula) paula_close();
+    else CloseDevice((struct IORequest *)pl->req[0]);
     pl->ahi_open = FALSE;
     pl->ahi_susp = TRUE;
 }
@@ -429,6 +461,12 @@ static void ahi_suspend(struct Player *pl)
 static BOOL ahi_resume(struct Player *pl)
 {
     if (!pl->ahi_susp) return pl->ahi_open;
+    if (pl->paula) {
+        if (!paula_open(NULL, 0)) return FALSE;
+        pl->ahi_susp = FALSE;
+        pl->ahi_open = TRUE;
+        return TRUE;
+    }
     pl->req[0]->ahir_Version = 4;
     if (OpenDevice((STRPTR)AHI_DEVNAME, AHI_DEFAULT_UNIT, (struct IORequest *)pl->req[0], 0) != 0) return FALSE;
     {
@@ -440,9 +478,19 @@ static BOOL ahi_resume(struct Player *pl)
     return TRUE;
 }
 
+static void ahi_stop(struct Player *pl);
+
 /* AHI open for software decoding; a failed attempt leaves nothing behind */
 static BOOL ahi_ensure(struct Player *pl)
 {
+    /* the other one is wanted now (Settings / Sound straight to Paula) */
+    if ((pl->ahi_open || pl->ahi_susp) && !pl->paula != !pl->ps->paula &&
+        (pl->paula || paula_wanted(pl))) {
+        BOOL was = pl->paula;
+        ahi_stop(pl);
+        ahi_close(pl);
+        if (!was) paula_close();        /* (only tried; ahi_open() opens it) */
+    }
     if (pl->ahi_susp && ahi_resume(pl)) return TRUE;
     if (pl->ahi_open) return TRUE;
     if (ahi_open(pl)) return TRUE;
@@ -473,6 +521,7 @@ static void publish_vis(struct Player *pl, int idx)
 static void ahi_lost(struct Player *pl)
 {
     int i;
+    if (pl->paula) { paula_close(); pl->paula = FALSE; }
     for (i = 0; i < NBUF_MAX; i++) {
         pl->req[i] = NULL;
         pl->bufmem[i] = NULL;       /* (buf[] stays: written to harmlessly until the loop stops) */
@@ -486,7 +535,6 @@ static void ahi_lost(struct Player *pl)
     pl->play_len = 0;
 }
 
-static BOOL ahi_open(struct Player *pl);
 
 #ifdef Z_INT_STATUS
 /* A Z3660's sound (and network) can stop because its interrupt has got
@@ -615,7 +663,7 @@ static BOOL z3660_wake(struct Player *pl, int idx)
 {
     volatile UBYTE *regs = z3660_regs();
     int i, k;
-    if (!regs) return FALSE;
+    if (!regs || pl->paula) return FALSE;
     for (k = 0; k < 3; k++) {           /* (again if another one came in just then) */
         ULONG stuck = 7;
         for (i = 0; i < 5; i++) {       /* normally each is taken back at once */
@@ -624,7 +672,7 @@ static BOOL z3660_wake(struct Player *pl, int idx)
         }
         z3660_take_back(regs, stuck, pl);
         for (i = 0; i < 50; i++) {
-            if (CheckIO((struct IORequest *)pl->req[idx])) { aw_log("the Z3660's sound goes on", pl); return TRUE; }
+            if (out_done(pl, idx)) { aw_log("the Z3660's sound goes on", pl); return TRUE; }
             Delay(1);
         }
         if (!stuck) break;
@@ -645,10 +693,11 @@ static void ahi_restart(struct Player *pl)
     for (i = NBUF_MAX - 1; i >= 0; i--) {
         if (pl->pending[i]) {
             int n;
-            AbortIO((struct IORequest *)pl->req[i]);
-            for (n = 0; n < 50 && !CheckIO((struct IORequest *)pl->req[i]); n++) Delay(1);
-            if (!CheckIO((struct IORequest *)pl->req[i])) { stuck = 1; break; }
-            WaitIO((struct IORequest *)pl->req[i]);
+            if (pl->paula) paula_flush();
+            else AbortIO((struct IORequest *)pl->req[i]);
+            for (n = 0; n < 50 && !out_done(pl, i); n++) Delay(1);
+            if (!out_done(pl, i)) { stuck = 1; break; }
+            if (!pl->paula) WaitIO((struct IORequest *)pl->req[i]);
             pl->pending[i] = 0;
         }
     }
@@ -656,6 +705,10 @@ static void ahi_restart(struct Player *pl)
     pl->cur = 0;
     pl->play_len = 0;
     pl->ps->ahi_restarts++;
+    if (pl->paula) {                /* (its buffers are back: that can't fail) */
+        aw_log("Paula stopped: playing on", pl);
+        return;
+    }
 #ifdef Z_INT_STATUS
     /* not closed with a Z3660: its AHI driver waits without a limit for its
        own process there, and AmiWave hung with it. The track stops instead */
@@ -690,19 +743,19 @@ static void ahi_wait(struct Player *pl, int idx)
 {
     if (pl->pending[idx]) {
         /* not for ever: as long as what is queued takes to play, and 3 s more */
-        if (!CheckIO((struct IORequest *)pl->req[idx])) {
+        if (!out_done(pl, idx)) {
             ULONG frames = 0, rate = pl->played_rate ? pl->played_rate : 44100, ticks, n = 0;
             int k;
             for (k = 0; k < NBUF_MAX; k++) if (pl->pending[k]) frames += pl->frames_in[k];
             ticks = frames / (rate / 50 ? rate / 50 : 1) + 50;
             aw_player_where = "AHI: waiting for a buffer to play";
-            while (!CheckIO((struct IORequest *)pl->req[idx]) && n++ < ticks) {
+            while (!out_done(pl, idx) && n++ < ticks) {
 #ifdef Z_INT_STATUS
                 z3660_check(pl);
 #endif
                 Delay(1);
             }
-            if (!CheckIO((struct IORequest *)pl->req[idx])) {
+            if (!out_done(pl, idx)) {
                 /* The driver has stopped (its card goes on playing the last
                    bit of sound over and over). Take everything back and
                    open AHI afresh: that starts the driver again. */
@@ -720,7 +773,7 @@ static void ahi_wait(struct Player *pl, int idx)
             }
             aw_player_where = NULL;
         }
-        WaitIO((struct IORequest *)pl->req[idx]);
+        if (!pl->paula) WaitIO((struct IORequest *)pl->req[idx]);
         pl->pending[idx] = 0;
         pl->back_t = pl_eclock();
         pl->played += pl->frames_in[idx];
@@ -748,13 +801,14 @@ static void ahi_send(struct Player *pl)
 {
     int c = pl->cur, o = (c + pl->nb - 1) % pl->nb, k;   /* o: the one queued before */
     struct AWAHIRequest *r = pl->req[c];
-    if (pl->ahi_dead || !r) { pl->fill = 0; return; }      /* AHI stopped answering */
+    if (pl->ahi_dead || (!r && !pl->paula)) { pl->fill = 0; return; }      /* AHI stopped answering */
     if (pl->fill == 0) return;
 
 #if !defined(AW_NO_DSP) && defined(__mc68000__)
     /* the DSP wrote part of it behind the caches' back */
     if (pl->dsp_direct) CacheClearE(pl->buf[c], pl->fill * 4, CACRF_ClearD);
 #endif
+    if (pl->paula) goto check_gap;
     r->ahir_Std.io_Message.mn_Node.ln_Pri = 0;
     r->ahir_Std.io_Command = CMD_WRITE;
     r->ahir_Std.io_Data = pl->buf[c];
@@ -765,8 +819,9 @@ static void ahi_send(struct Player *pl)
     r->ahir_Volume = (LONG)pl->ps->volume << 10;     /* 64 -> 0x10000 */
     r->ahir_Position = 0x8000;
     r->ahir_Link = pl->pending[o] ? pl->req[o] : NULL;
+check_gap:
     /* the one before already finished: the sound had a gap */
-    if (pl->pending[o] && CheckIO((struct IORequest *)pl->req[o])) {
+    if (pl->pending[o] && out_done(pl, o)) {
         pl->ps->ahi_dry++;
         if (aw_l3_xr_out && (!pl->src.is_net || src_buffered(&pl->src) >= 32768)) {
             ULONG now = pl_eclock();
@@ -776,7 +831,11 @@ static void ahi_send(struct Player *pl)
             }
         }
     }
-    SendIO((struct IORequest *)r);
+    if (pl->paula) {
+        pl->paula_end[c] = paula_send(pl->buf[c], pl->fill, pl->rate, pl->ps->volume, pl->paula_band);
+        pl->ps->paula_hz = paula_rate();
+    } else
+        SendIO((struct IORequest *)r);
     pl->pending[c] = 1;
     pl->frames_in[c] = pl->fill;
     pl->played_rate = pl->rate;
@@ -829,16 +888,17 @@ static void ahi_stop(struct Player *pl)
     for (i = NBUF_MAX - 1; i >= 0; i--) {
         if (pl->pending[i]) {
             int n;
-            AbortIO((struct IORequest *)pl->req[i]);
-            for (n = 0; n < 50 && !CheckIO((struct IORequest *)pl->req[i]); n++) Delay(1);
-            if (!CheckIO((struct IORequest *)pl->req[i])) {     /* AHI stuck */
+            if (pl->paula) paula_flush();
+            else AbortIO((struct IORequest *)pl->req[i]);
+            for (n = 0; n < 50 && !out_done(pl, i); n++) Delay(1);
+            if (!out_done(pl, i)) {     /* AHI stuck */
                 aw_log("stopping: AHI didn't give its buffers back within a second", pl);
 #ifdef Z_INT_STATUS
                 if (!z3660_wake(pl, i))
 #endif
                 { ahi_lost(pl); return; }
             }
-            WaitIO((struct IORequest *)pl->req[i]);
+            if (!pl->paula) WaitIO((struct IORequest *)pl->req[i]);
             pl->pending[i] = 0;
         }
     }
@@ -2944,6 +3004,8 @@ static int play(struct Player *pl)
         set_state(pl, PS_ERROR, "ahi.device not found - please install AHI");
         return PC_NONE;
     }
+    paula_look();
+    pl->paula_band = FALSE;
 
     set_state(pl, PS_CONNECTING, ps->is_stream ? "Connecting..." : NULL);
     if (ps->is_stream) {
@@ -3292,6 +3354,16 @@ static int play(struct Player *pl)
         if (pl->src.is_net && (++net_tick & 3) == 0) src_pump(&pl->src);
         ahi_pace(pl);
 
+        /* Paula too slow for the full rate: no treble it can't play, instead
+           of hearing it folded down */
+        pl->paula_band = pl->paula && !xr_used && paula_halves(fp->header.samplerate >> (df && pl->dsp_sps == 16));
+        if (pl->paula_band && !df) {
+            int ch, k, sb, ns = MAD_NSBSAMPLES(&fp->header);
+            for (ch = 0; ch < MAD_NCHANNELS(&fp->header); ch++)
+                for (k = 0; k < ns; k++)
+                    for (sb = 16; sb < 32; sb++) fp->sbsample[ch][k][sb] = 0;
+        }
+
         if (!started || (fp->header.samplerate >> (df && pl->dsp_sps == 16)) != pl->rate) {
             if (df) while (dsp_output(pl, 1)) ;     /* what's queued is at the old rate */
             if (pl->fill) ahi_send(pl);
@@ -3330,7 +3402,7 @@ static int play(struct Player *pl)
                     }
                 }
                 CRASH_WHERE("68k+DSP: handing a frame to the DSP");
-                if (!xr_used) dsp_send(df, dsub % DSP_NFR, fp, pl->dsp_sps == 16 ? 16 : 32);
+                if (!xr_used) dsp_send(df, dsub % DSP_NFR, fp, pl->dsp_sps == 16 || pl->paula_band ? 16 : 32);
                 else dsp_sb_hi[dsub % DSP_NFR] = 32;    /* the DSP's IMDCT writes there */
                 ok = dspmp3_submit(df->sb[dsub % DSP_NFR], MAD_NCHANNELS(&fp->header), ns, dst, nd,
                                    xr_used ? dspmp3_xr(dsub % DSP_NFR) : NULL);

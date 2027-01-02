@@ -1192,6 +1192,12 @@ static void build_texts(const char **title, const char **artist, char *status, i
 #ifndef AW_NO_PPC
             if (app.decoder == DEC_PPC && strcmp(disp_decoder, "PPC")) strcat(status, " (no PPC)");
 #endif
+            if (app.ps.paula_hz)
+                sprintf(status + strlen(status), ", Paula %lu kHz", (unsigned long)((app.ps.paula_hz + 500) / 1000));
+            else if (app.ps.paula && app.ps.paula_note[0] && strncmp(disp_decoder, "MHI", 3) && strcmp(disp_decoder, "DSP decoding")) {
+                strcat(status, " - ");
+                strcat(status, app.ps.paula_note);
+            }
             /* the MHI driver chosen but not playing: say why, for as long as it lasts */
             if ((app.decoder == DEC_ZZ9K || (app.decoder == DEC_AUTO && !strncmp(disp_mhi_note, "ZZ9000: ", 8))) &&
                 strncmp(disp_decoder, "ZZ9000", 6) && disp_mhi_note[0]) {
@@ -2872,7 +2878,7 @@ enum {
     MI_MODE_SPECTRUM, MI_MODE_MIRROR, MI_MODE_SCOPE,
     MI_MODE_BB, MI_MODE_LAST = MI_MODE_BB + VIZ_STYLES - 2,
     MI_THEME_0, MI_THEME_1, MI_THEME_2, MI_THEME_3,
-    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_LOGWIN, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX, MI_TITLEMOVE, MI_PAULA2AHI, MI_DSPHALF, MI_ENVWIN, MI_SNAPSHOT, MI_FIG0, MI_FIG1, MI_FIG2, MI_FIG3, MI_FIG4, MI_FIG5, MI_FIG10,
+    MI_WS_BORDERLESS, MI_WS_STANDARD, MI_HQ, MI_HQ_OFF, MI_VIS_OFF, MI_FPS_25, MI_FPS_12, MI_TIMINGS, MI_LOGWIN, MI_NET8, MI_NET16, MI_NET32, MI_NET64, MI_NET128, MI_PPCGFX, MI_DIRECT, MI_ARMGFX, MI_TITLEMOVE, MI_PAULA2AHI, MI_PAULA, MI_DSPHALF, MI_ENVWIN, MI_SNAPSHOT, MI_FIG0, MI_FIG1, MI_FIG2, MI_FIG3, MI_FIG4, MI_FIG5, MI_FIG10,
     MI_EQ0, MI_EQ_LAST = MI_EQ0 + NEQ - 1,
     MI_SKIN0, MI_SKIN_LAST = MI_SKIN0 + MAX_SKINS, MI_SKINSZ1, MI_SKINSZ15, MI_SKINSZ2, MI_SKINSMOOTH
 };
@@ -2963,6 +2969,7 @@ static struct NewMenu newmenu[] = {
     {  NM_ITEM, (STRPTR)"Draw on the PowerPC",  0, CHECKIT | MENUTOGGLE | ONLY_PPC, 0, (APTR)MI_PPCGFX },
     {  NM_ITEM, (STRPTR)"Write straight to the screen", 0, CHECKIT | MENUTOGGLE | ONLY_68K, 0, (APTR)MI_DIRECT },
     {  NM_ITEM, (STRPTR)"Draw on the ZZ9000",   0, CHECKIT | MENUTOGGLE | ONLY_68K, 0, (APTR)MI_ARMGFX },
+    {  NM_ITEM, (STRPTR)"Sound straight to Paula (no AHI)", 0, CHECKIT | MENUTOGGLE | ONLY_68K, 0, (APTR)MI_PAULA },
     {  NM_ITEM, (STRPTR)"Paula sound to AHI (DSP3210mpeg)", 0, CHECKIT | MENUTOGGLE | ONLY_68K, 0, (APTR)MI_PAULA2AHI },
     {  NM_ITEM, (STRPTR)"Figures under the buttons", 0, 0, 0, 0 },
     {   NM_SUB, (STRPTR)"Off",                  0, CHECKIT, MX(7, 0), (APTR)MI_FIG0 },
@@ -3022,6 +3029,7 @@ static void sync_menus(void)
     check_item(menustrip, MI_LOGWIN, log_win != 0);
     check_item(menustrip, MI_TITLEMOVE, title_move != 0);
     check_item(menustrip, MI_PAULA2AHI, paula2ahi != 0);
+    check_item(menustrip, MI_PAULA, app.ps.paula != 0);
     check_item(menustrip, MI_DSPHALF, app.ps.dsp_half != 0);
     for (i = 0; i < 7; i++) check_item(menustrip, MI_FIG0 + i, fig_every == fig_choices[i]);
     for (i = 0; i < 5; i++) check_item(menustrip, MI_NET8 + i, src_rcvbuf_kb == (8 << i));
@@ -3297,6 +3305,15 @@ static void menu_pick(UWORD code)
             render();
             break;
         }
+        case MI_PAULA:
+            app.ps.paula = (it->Flags & CHECKED) ? 1 : 0;
+            app.ps.paula_note[0] = 0;
+            if (app.decoder != DEC_MHI) restart_current();      /* now, from where it is */
+            aw_strlcpy(dsp_note, app.decoder == DEC_MHI ? "Not for MHI drivers: they play the sound themselves" :
+                                 app.ps.paula ? "Sound straight to Paula: the Amiga's own sound sockets" : "Sound through AHI", sizeof(dsp_note));
+            decoder_note = 125;
+            render();
+            break;
         case MI_DSPHALF:
             app.ps.dsp_half = (it->Flags & CHECKED) ? 1 : 0;
             if (app.decoder == DEC_DSP) restart_current();      /* now, from where it is */
@@ -4219,6 +4236,8 @@ static void load_prefs(void)
             if (sscanf(line + 5, "%d %d %d %d", &x, &y, &w, &h) == 4 && x >= 0 && w >= 280 && h >= 130) {
                 snap_x = x; snap_y = y; snap_w = w; snap_h = h;
             }
+        } else if (strncmp(line, "paula=", 6) == 0) {
+            app.ps.paula = atoi(line + 6) ? 1 : 0;
         } else if (strncmp(line, "paula2ahi=", 10) == 0) {
             paula2ahi = atoi(line + 10) ? 1 : 0;
         } else if (strncmp(line, "logwin=", 7) == 0) {
@@ -4263,7 +4282,7 @@ static void prefs_text(char *b, BOOL settings_only)
     if (snap_x >= 0) sprintf(b, "snap=%d %d %d %d\n", snap_x, snap_y, snap_w, snap_h);
     b += strlen(b);
     /* (chosen, but it couldn't be turned on this time: still chosen) */
-    sprintf(b, "paula2ahi=%d\nlogwin=%d\ntitlemove=%d\nnetwin=%d\n", paula2ahi || paula2ahi_failed, log_win, title_move, src_rcvbuf_kb);
+    sprintf(b, "paula=%d\npaula2ahi=%d\nlogwin=%d\ntitlemove=%d\nnetwin=%d\n", app.ps.paula, paula2ahi || paula2ahi_failed, log_win, title_move, src_rcvbuf_kb);
     b += strlen(b);
     sprintf(b, "eq=%d %d %d %d %d %d %d %d %d %d %d %d\n", app.ps.eq_on, app.ps.eq_pre,
             app.ps.eq_band[0], app.ps.eq_band[1], app.ps.eq_band[2], app.ps.eq_band[3], app.ps.eq_band[4],

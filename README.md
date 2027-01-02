@@ -50,6 +50,8 @@ don't exist there. Android and iPhone/iPad: see
 
 **Sound that keeps going**
 
+- **Sound straight to Paula** (68k): the Amiga's own sound chip, without AHI
+  and the work its driver gives the 68k (Settings menu)
 - **Z3660: the sound no longer stops after a while.** The card's firmware can
   leave its interrupt stuck when sound and network are busy together (radio,
   above all); the sound driver then never gets called again. AmiWave notices
@@ -159,6 +161,17 @@ don't exist there. Android and iPhone/iPad: see
   With Show timings, `Holds n back n` shows the buffers the driver holds
   and has given back. If the device keeps stopping, the 68k decodes on from
   there.
+- **Settings ▸ Sound straight to Paula (no AHI)** (68k builds): AmiWave drives
+  the Amiga's own sound chip itself, in 14-bit stereo, without AHI and its
+  driver, which saves the 68k their work. It changes at once and is
+  remembered. The sound comes out of the Amiga's own sockets, not a sound
+  card's. In a 15 kHz screen mode Paula can't play more than 28 kHz (also
+  behind most RTG screens), so 44.1 kHz music is played at 22 kHz there, without the
+  highest treble; in a 31 kHz mode (Multiscan, DblPAL and the like) it plays
+  at the full rate. The line under the buttons says which. It needs 132 KB of
+  Chip RAM, and turns the power light's sound filter off while it plays. If
+  another program has the sound channels, AHI is used. MHI drivers play the
+  sound themselves and are not changed by it.
 - **Settings ▸ Paula sound to AHI (DSP3210mpeg)** (68k builds): dsp3210mpeg
   plays its sound itself, through Paula. With this on, AmiWave catches what
   the device's play task sends to audio.device, puts the 14-bit sound back
@@ -755,8 +768,8 @@ Hold the right mouse button over the AmiWave window:
   Window (AmiWave style / Standard window / Snapshot windows), Winamp skin (None / the skins in
   `skins` / Normal, 1.5x or Double size), Graphics (Smooth true colour /
   Classic, fewer colours), Frame rate (25 / 12 per second), Draw on the PowerPC,
-  Write straight to the screen, Draw on the ZZ9000, Paula sound to AHI
-  (DSP3210mpeg), Figures under the
+  Write straight to the screen, Draw on the ZZ9000, Sound straight to Paula
+  (no AHI), Paula sound to AHI (DSP3210mpeg), Figures under the
   buttons (Off / every 1, 2, 3, 4, 5 or 10 seconds), Move long titles, Show
   timings, Show log window, Network receive window (32 / 64 / 128 KB),
   Environment variables...
