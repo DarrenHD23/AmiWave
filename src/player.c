@@ -2428,13 +2428,34 @@ static int run_ppc(struct Player *pl, int *finished, int *failed)
 /* ---- 68k + DSP3210: libmad up to the subband samples, the DSP does the rest ---- */
 
 #define DSP_NFR (DSPMP3_QUEUE + 1)      /* frames: the queued ones and the one being decoded */
-struct DspFrames { struct mad_frame fr[DSP_NFR]; };
+struct DspFrames { mad_fixed_t sb[DSP_NFR][2][36][32]; };
+static UBYTE dsp_sb_hi[DSP_NFR];            /* in each: the subbands from here on are 0 in all of it */
 
-/* the frames share one Layer III overlap buffer (it carries over between frames) */
-static void dsp_share_overlap(struct DspFrames *df, int k)
+/* A decoded frame's subbands to where the DSP reads them. The frame is
+   decoded in the 68k's own RAM: libmad reads back what it has written, and
+   in Chip RAM each of those costs the time of a hundred instructions. Only
+   the subbands that aren't silent go over (most MP3s have none above 16 kHz),
+   and those that weren't the last time. most: 16 at half the rate, the DSP
+   doesn't look at the others then */
+static void dsp_send(struct DspFrames *df, int k, const struct mad_frame *f, int most)
 {
-    int i;
-    for (i = 0; i < DSP_NFR; i++) if (i != k) df->fr[i].overlap = df->fr[k].overlap;
+    int nch = MAD_NCHANNELS(&f->header), ns = MAD_NSBSAMPLES(&f->header), ch, s, hi, n;
+    for (hi = most; hi > 0; hi--) {
+        mad_fixed_t any = 0;
+        for (ch = 0; ch < nch; ch++)
+            for (s = 0; s < ns; s++) any |= f->sbsample[ch][s][hi - 1];
+        if (any) break;
+    }
+    n = hi > dsp_sb_hi[k] ? hi : dsp_sb_hi[k];
+    if (n > most) n = most;
+    if (n) for (ch = 0; ch < nch; ch++)
+        for (s = 0; s < ns; s++) {
+            volatile ULONG *d = (volatile ULONG *)df->sb[k][ch][s];
+            const ULONG *q = (const ULONG *)f->sbsample[ch][s];
+            int i = n;
+            do *d++ = *q++; while (--i);
+        }
+    dsp_sb_hi[k] = nch == 2 && ns == 36 && most == 32 ? hi : 32;      /* (the rest of it wasn't written) */
 }
 
 /* libmad stops after the stereo processing and hands the granule here
@@ -2482,23 +2503,13 @@ static int dsp_xr_hook(unsigned int gr, unsigned int ch, mad_fixed_t const xr[57
         if (alias > 16) alias = 16;
     }
     h[0] = bt_lo; h[1] = bt_hi; h[2] = alias; h[3] = sblimit;
-    dsp_copy(b + 16 + (gr * 2 + ch) * 576, (const ULONG *)xr, 576 * 4);
+    /* (it doesn't look at the subbands from sblimit on) */
+    dsp_copy(b + 16 + (gr * 2 + ch) * 576, (const ULONG *)xr, (sblimit < 32 ? sblimit : 32) * 18 * 4);
     xr_used = 1;
     return 1;
 }
 
-static void dsp_frames_init(struct DspFrames *df)
-{
-    int i;
-    for (i = 0; i < DSP_NFR; i++) mad_frame_init(&df->fr[i]);
-}
-
-static void dsp_frames_finish(struct DspFrames *df)
-{
-    int i;
-    for (i = 1; i < DSP_NFR; i++) df->fr[i].overlap = NULL;    /* freed once, by frame 0 */
-    for (i = 0; i < DSP_NFR; i++) mad_frame_finish(&df->fr[i]);
-}
+static void dsp_frames_init(void) { memset(dsp_sb_hi, 32, sizeof(dsp_sb_hi)); }
 
 /* the oldest finished job (waiting for it with wait) into the AHI buffers */
 static int dsp_output(struct Player *pl, int wait)
@@ -2529,13 +2540,14 @@ static int dsp_output(struct Player *pl, int wait)
 }
 
 /* back to the synthesis only, with the overlap handed to libmad */
-static void dsp_xr_stop(struct Player *pl, struct DspFrames *df)
+static void dsp_xr_stop(struct Player *pl, struct Decoder *d)
 {
     while (dspmp3_pending())
         if (!dsp_output(pl, 1)) break;
     aw_l3_xr_out = NULL;
     pl->ps->dsp_imdct = 0;
-    dspmp3_xr_stop((LONG *)df->fr[0].overlap);
+    if (!d->frame.overlap) d->frame.overlap = aw_mad_calloc(1, sizeof(*d->frame.overlap));   /* freed by libmad */
+    dspmp3_xr_stop((LONG *)d->frame.overlap);
     xr_gaps = 0;
     ObtainSemaphore(&pl->ps->lock);
     aw_strlcpy(pl->ps->message, "DSP too slow for the IMDCT as well: it does the synthesis only", AW_STR);
@@ -2554,17 +2566,15 @@ static void dsp_giveup(struct Player *pl, struct DspFrames **pdf, struct Decoder
     aw_l3_xr_out = NULL;
     pl->ps->dsp_imdct = 0;
     xr_cur = NULL;
-    if (!d->frame.overlap) d->frame.overlap = aw_mad_calloc(1, sizeof(*d->frame.overlap));   /* freed by libmad */
-    if (d->frame.overlap) {
-        if (phase_a) dspmp3_overlap_out((LONG *)d->frame.overlap);
-        else if (df->fr[0].overlap) memcpy(d->frame.overlap, df->fr[0].overlap, sizeof(*d->frame.overlap));
+    if (phase_a) {                              /* (else libmad has it) */
+        if (!d->frame.overlap) d->frame.overlap = aw_mad_calloc(1, sizeof(*d->frame.overlap));   /* freed by libmad */
+        if (d->frame.overlap) dspmp3_overlap_out((LONG *)d->frame.overlap);
     }
     dspmp3_abandon();
     dspmp3_close();
     pl->dsp_direct = FALSE;
     pl->dsp_ahead = 0;
     pl->dsp_stalled = FALSE;
-    dsp_frames_finish(df);
     dspmp3_free(df);
     *pdf = NULL;
     pl->ps->dsp_want = 0;               /* others may have it */
@@ -3135,7 +3145,7 @@ static int play(struct Player *pl)
             aw_log(how, pl);
             pl->dsp_sps = dspmp3_slot_frames();
             xr_half = pl->dsp_sps == 16;
-            dsp_frames_init(df);
+            dsp_frames_init();
             dspmp3_reset();
             xr_cur = NULL;
             xr_gaps = 0;
@@ -3207,8 +3217,7 @@ static int play(struct Player *pl)
                         dspmp3_reset();             /* drops what was queued */
                         xr_calm_t = pl_eclock() + 3 * pl_eclock_hz;
                         pl->dsp_ahead = 0;
-                        dsp_frames_finish(df);
-                        dsp_frames_init(df);
+                        dsp_frames_init();
                     }
                     eof = 0;
                 }
@@ -3254,11 +3263,9 @@ static int play(struct Player *pl)
             set_state(pl, PS_ERROR, "The sound output (AHI) stopped answering");
             goto done_err;
         }
-        if (df && aw_l3_xr_out && xr_gaps >= 4) dsp_xr_stop(pl, df);
+        if (df && aw_l3_xr_out && xr_gaps >= 4) dsp_xr_stop(pl, d);
         if (df && (pl->dsp_stalled || dspmp3_dead())) dsp_giveup(pl, &df, d);
-        if (!df) fp = &d->frame;
         if (df) {
-            fp = &df->fr[dsub % DSP_NFR];
             xr_used = 0;
             xr_cur = dspmp3_xr(dsub % DSP_NFR);
         }
@@ -3297,7 +3304,6 @@ static int play(struct Player *pl)
             BOOL ok;
             /* to the DSP: room first (the oldest result out to AHI), then
                whatever has finished meanwhile */
-            dsp_share_overlap(df, dsub % DSP_NFR);
             while (dspmp3_pending() >= DSPMP3_QUEUE)
                 if (!dsp_output(pl, 1)) break;
             if (pl->dsp_stalled) { dsp_giveup(pl, &df, d); continue; }     /* this frame is lost */
@@ -3318,7 +3324,9 @@ static int play(struct Player *pl)
                     }
                 }
                 CRASH_WHERE("68k+DSP: handing a frame to the DSP");
-                ok = dspmp3_submit(fp->sbsample, MAD_NCHANNELS(&fp->header), ns, dst, nd,
+                if (!xr_used) dsp_send(df, dsub % DSP_NFR, fp, pl->dsp_sps == 16 ? 16 : 32);
+                else dsp_sb_hi[dsub % DSP_NFR] = 32;    /* the DSP's IMDCT writes there */
+                ok = dspmp3_submit(df->sb[dsub % DSP_NFR], MAD_NCHANNELS(&fp->header), ns, dst, nd,
                                    xr_used ? dspmp3_xr(dsub % DSP_NFR) : NULL);
                 if (ok) pl->dsp_ahead += ns * pl->dsp_sps;
             }
@@ -3412,7 +3420,6 @@ done_err:
         dspmp3_close();
         pl->dsp_direct = FALSE;
         pl->dsp_ahead = 0;
-        dsp_frames_finish(df);
         dspmp3_free(df);
         df = NULL;
         pl->dsp_fails = 0;              /* it was still at it */

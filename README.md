@@ -105,6 +105,9 @@ don't exist there. Android and iPhone/iPad: see
   figure, is new 68060 code with a quarter of the multiplications saved, and
   gives the same sound, bit for bit. Where both channels carry the same, as in
   much talk radio, it works out only one of them.
+- **Less 68k time with 68k + DSP3210**: the 68k decodes in its own memory and only
+  sends what the DSP needs. It used to work in Chip RAM, where the DSP reads,
+  which took longer than the decoding itself.
 - **The monitors take less 68k time**: DSP Monitor, ARM Monitor, PPC Monitor and
   FPGA Temp Monitor work out one new column a second instead of the whole graph;
   ALoadColour and DSP Galaxy have fewer divisions too.
