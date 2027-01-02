@@ -71,7 +71,9 @@ static float *hist;
 static WORD *pcm[DSPMP3_QUEUE];
 static ULONG *xrb[DSPMP3_XRBUFS];
 static float *ovl;
-static BYTE xr_env = -2, xr_off, xr_slow, half, abandon;
+static BYTE xr_env = -2, xr_off, half, abandon;
+static BYTE xr_slow_at[2];              /* too slow for the IMDCT as well: at the full rate, at half of it */
+#define xr_slow (xr_slow_at[half ? 1 : 0])
 static const char *module_file = MODULE_FULL;
 static ULONG queued, collected;
 static UBYTE boot_tries;               /* starts it took (1 is normal) */

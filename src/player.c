@@ -3143,6 +3143,12 @@ static int play(struct Player *pl)
             CRASH_WHERE("68k+DSP: setting up");
             dspmp3_describe(how, sizeof(how));
             aw_log(how, pl);
+            {   /* where the 68k works: exec gives the RAM with the highest priority */
+                ULONG a = (ULONG)d;
+                sprintf(how, "the 68k decodes in %s RAM (%08lx)", a < 0x00200000UL ? "Chip" :
+                        a >= 0x07000000UL && a < 0x08000000UL ? "the A3000's own" : "the accelerator's", (unsigned long)a);
+                aw_log(how, pl);
+            }
             pl->dsp_sps = dspmp3_slot_frames();
             xr_half = pl->dsp_sps == 16;
             dsp_frames_init();
