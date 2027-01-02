@@ -452,7 +452,8 @@ static void draw_pixels(const struct Frac *f, int t, LONG zoom, LONG ox, LONG oy
         r[0].v = was = va[0] + vd[0] * fy;
         for (i = 1; i < gw; i++) {
             LONG v = va[i] + vd[i] * fy;
-            r[i - 1].d = (WORD)((v - was) >> 9);
+            LONG by = v - was;
+            r[i - 1].d = (WORD)((by + ((by >> 31) & 511)) >> 9);    /* towards 0: never past the next one */
             r[i].v = was = v;
         }
         r[gw - 1].d = 0;
