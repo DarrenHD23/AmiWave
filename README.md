@@ -111,6 +111,9 @@ don't exist there. Android and iPhone/iPad: see
 - **The monitors take less 68k time**: DSP Monitor, ARM Monitor, PPC Monitor and
   FPGA Temp Monitor work out one new column a second instead of the whole graph;
   ALoadColour and DSP Galaxy have fewer divisions too.
+- **The Fractals draw faster**: their pixel loop is new 68060 code, about twice as
+  fast, and the colours are worked out with no divisions. Where there wasn't the
+  time before, the picture is now finer or smoother.
 - **The DSP is free again when AmiWave gives up on it**: when dsp3210mpeg or
   AmiWave's own DSP decoder doesn't answer and the 68k takes over, DSP Fractal
   and DSP Galaxy no longer say that AmiWave is using the DSP. After three tries

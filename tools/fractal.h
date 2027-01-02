@@ -294,17 +294,34 @@ static const UBYTE theme_key[NTHEMES][NKEYS][3] = {     /* round and round */
     { { 0x08, 0x04, 0x04 }, { 0x40, 0x08, 0x04 }, { 0x18, 0x04, 0x08 }, { 0xf0, 0x40, 0x08 }, { 0xff, 0xe0, 0x40 }, { 0x80, 0x10, 0x04 } },
     { { 0x04, 0x20, 0x38 }, { 0x00, 0x80, 0x78 }, { 0x40, 0xd8, 0x90 }, { 0xf0, 0xd8, 0x50 }, { 0x50, 0x30, 0xa8 }, { 0x18, 0x18, 0x60 } },
     { { 0xf0, 0xf0, 0xf0 }, { 0xe8, 0x18, 0x10 }, { 0xf8, 0xf8, 0xf8 }, { 0xc0, 0x10, 0x10 }, { 0xa8, 0xa8, 0xb0 }, { 0x70, 0x08, 0x10 } } };
-/* the theme's colour at k (0..1023, round and round), brightness b (256: full) */
+/* the theme's colour at k (0..1023, round and round), brightness b (256: full).
+   The theme at full brightness is worked out once: only the brightness is
+   left to do for each */
 static ULONG theme_rgb(int theme, int k, int b)
 {
-    int u = (k & 1023) * NKEYS, s = u >> 10, f = u & 1023, i;
-    const UBYTE *p = theme_key[theme][s], *q = theme_key[theme][(s + 1) % NKEYS];
-    ULONG r = 0;
-    for (i = 0; i < 3; i++) {
-        int v = (p[i] + (q[i] - p[i]) * f / 1024) * b >> 8;
-        r = r << 8 | (ULONG)(v > 255 ? 255 : v);
+    static ULONG full[1024];
+    static int have = -1;
+    ULONG c, r, g, bl;
+    if (theme != have) {
+        int j, i;
+        for (j = 0; j < 1024; j++) {
+            int u = j * NKEYS, s = u >> 10, f = u & 1023;
+            const UBYTE *p = theme_key[theme][s], *q = theme_key[theme][(s + 1) % NKEYS];
+            r = 0;
+            for (i = 0; i < 3; i++) r = r << 8 | (ULONG)(p[i] + (q[i] - p[i]) * f / 1024);
+            full[j] = r;
+        }
+        have = theme;
     }
-    return r;
+    if (b <= 0) return 0;
+    c = full[k & 1023];
+    r = (c >> 16) * (ULONG)b;
+    g = (c >> 8 & 255) * (ULONG)b;
+    bl = (c & 255) * (ULONG)b >> 8;
+    if (r > 0xffff) r = 0xffff;
+    if (g > 0xffff) g = 0xffff;
+    if (bl > 255) bl = 255;
+    return (r & 0xff00) << 8 | (g & 0xff00) | bl;
 }
 
 /* where in the theme and how bright value i of NLUT is. shift moves the
@@ -339,18 +356,74 @@ static void blend_line(LONG *o, const struct Frac *f, int y, int t)
     else for (i = 0; i < n; i++) { LONG v = a[i]; o[i] = v + ((((LONG)b[i] - v) * t) >> 8); }
 }
 
+/* a point of a line between two of the grid's: its value * 256, and how far it
+   is to the next, / 2 */
+struct FPoint { LONG v; WORD d, pad; };
+/* a pixel of a line, the same for all of them: which point (in bytes), and how
+   far on to the next (0..511) */
+struct FPixel { UWORD at, on; };
+#define FPIXELS 4096
+
+#define VALUE(c) ((((const struct FPoint *)((const UBYTE *)r + (c)->at))->v + \
+                   (LONG)((const struct FPoint *)((const UBYTE *)r + (c)->at))->d * (WORD)(c)->on) >> 14)
+
+#if defined(__mc68000__) && !defined(__AROS__) && !defined(HOST) && !defined(__ELF__)
+/* n pixels (even), two at a time, in the order that suits the 68060: some 9
+   cycles each, where the compiler's took more than 20 */
+#define FSPAN 1
+static void span4(const struct FPixel *c, const struct FPoint *r, const ULONG *lut, ULONG *p, LONG n, int twice)
+{
+    register const struct FPixel *a0 __asm("a0") = c;
+    register const struct FPoint *a1 __asm("a1") = r;
+    register const ULONG *a2 __asm("a2") = lut;
+    register ULONG *a3 __asm("a3") = p;
+    register LONG d6 __asm("d6") = n >> 1;
+    register LONG d7 __asm("d7") = 14;
+#define FSPAN_TWO \
+        "1:  movew %0@+,d0\n" \
+        "    movew %0@+,d1\n" \
+        "    movew %0@+,d2\n" \
+        "    movew %0@+,d3\n" \
+        "    mulsw %4@(4,d0:w),d1\n" \
+        "    addl %4@(0,d0:w),d1\n" \
+        "    mulsw %4@(4,d2:w),d3\n" \
+        "    addl %4@(0,d2:w),d3\n" \
+        "    asrl %3,d1\n" \
+        "    asrl %3,d3\n" \
+        "    subql #1,%2\n" \
+        "    movel %5@(0,d1:l:4),d4\n" \
+        "    movel %5@(0,d3:l:4),d5\n"
+    if (d6 <= 0) return;
+    if (twice)
+        __asm volatile (FSPAN_TWO
+            "    movel d4,%1@+\n    movel d4,%1@+\n    movel d5,%1@+\n    movel d5,%1@+\n    tstl %2\n    bne 1b\n"
+            : "+a"(a0), "+a"(a3), "+d"(d6) : "d"(d7), "a"(a1), "a"(a2) : "d0", "d1", "d2", "d3", "d4", "d5", "cc", "memory");
+    else
+        __asm volatile (FSPAN_TWO
+            "    movel d4,%1@+\n    movel d5,%1@+\n    tstl %2\n    bne 1b\n"
+            : "+a"(a0), "+a"(a3), "+d"(d6) : "d"(d7), "a"(a1), "a"(a2) : "d0", "d1", "d2", "d3", "d4", "d5", "cc", "memory");
+}
+#endif
+
 /* w x h pixels, each s x s of them the same. zoom: 4096 shows the whole grid,
    more: closer; ox, oy: how far from its middle, grid points * 65536. Colours from lut4 to longs, or from lut1 to bytes. mod: pixels
    from line to line of the buffer. */
 static void draw_pixels(const struct Frac *f, int t, LONG zoom, LONG ox, LONG oy, int w, int h, int s,
                         const ULONG *lut4, ULONG *pix4, const UBYTE *lut1, UBYTE *pix1, int mod)
 {
-    static LONG la[GW_MAX], lb[GW_MAX], r[GW_MAX + 1], d[GW_MAX + 1];
+    static LONG la[GW_MAX], lb[GW_MAX], va[GW_MAX], vd[GW_MAX];
+    static struct FPoint r[GW_MAX + 1];
+    static struct FPixel px[FPIXELS + 1];
     LONG *a = la, *b = lb;
-    int have = -2, x, y, i, gw = f->gw, nw = (w + s - 1) / s, nh = (h + s - 1) / s;
+    int have = -2, x, y, i, gw = f->gw, nw, nh;
     /* 16.16 steps in the grid, and where the first pixel is */
     LONG q;
-    ULONG du = ((ULONG)(gw - 1) << 16) / nw, dv = ((ULONG)(f->gh - 1) << 16) / nh, u0, v0;
+    ULONG du, dv, u0, v0;
+    if (w > FPIXELS) w = FPIXELS;
+    nw = (w + s - 1) / s;
+    nh = (h + s - 1) / s;
+    du = ((ULONG)(gw - 1) << 16) / nw;
+    dv = ((ULONG)(f->gh - 1) << 16) / nh;
     if (zoom < 4096) zoom = 4096;
     du = (ULONG)((unsigned long long)du * 4096 / zoom);
     dv = (ULONG)((unsigned long long)dv * 4096 / zoom);
@@ -359,39 +432,60 @@ static void draw_pixels(const struct Frac *f, int t, LONG zoom, LONG ox, LONG oy
     u0 = q + (ox < -q ? -q : ox > q ? q : ox);
     q = (LONG)((((ULONG)(f->gh - 1) << 16) - dv * (nh - 1)) / 2);
     v0 = q + (oy < -q ? -q : oy > q ? q : oy);
+    for (x = 0; x < nw; x++, u0 += du) {
+        px[x].at = (UWORD)((u0 >> 16) * sizeof(struct FPoint));
+        px[x].on = (UWORD)((u0 >> 7) & 511);
+    }
     for (y = 0; y < nh; y++, v0 += dv) {
         int c = v0 >> 16, fy = (v0 >> 8) & 255, rows = h - y * s < s ? h - y * s : s;
-        ULONG u = u0;
+        const struct FPixel *e = px;
+        LONG was;
         if (c > f->gh - 2) { c = f->gh - 2; fy = 255; }
         if (c != have) {
             if (c == have + 1) { LONG *q = a; a = b; b = q; }
             else blend_line(a, f, c, t);
             blend_line(b, f, c + 1, t);
             have = c;
+            for (i = 0; i < gw; i++) { LONG v = a[i]; va[i] = v << 8; vd[i] = b[i] - v; }
         }
-        for (i = 0; i < gw; i++) r[i] = a[i] + (((b[i] - a[i]) * fy) >> 8);
-        for (i = 0; i < gw - 1; i++) d[i] = r[i + 1] - r[i];
-        d[gw - 1] = 0;
-#define AT(u) ((r[(u) >> 16] + ((d[(u) >> 16] * (LONG)(((u) >> 8) & 255)) >> 8)) >> 6)
-#define SPAN(P, LUT) \
-        if (s == 1) for (x = w; x > 0; x--) { *P++ = LUT[AT(u)]; u += du; } \
-        else if (s == 2) { \
-            for (x = w >> 1; x > 0; x--) { P[0] = P[1] = LUT[AT(u)]; P += 2; u += du; } \
-            if (w & 1) *P = LUT[AT(u)]; \
-        } else for (x = w; x > 0; x -= s) { \
-            int k = x < s ? x : s; \
-            LONG v = AT(u); \
-            for (i = 0; i < k; i++) P[i] = LUT[v]; \
-            P += k; u += du; \
+        /* the line between those two */
+        r[0].v = was = va[0] + vd[0] * fy;
+        for (i = 1; i < gw; i++) {
+            LONG v = va[i] + vd[i] * fy;
+            r[i - 1].d = (WORD)((v - was) >> 9);
+            r[i].v = was = v;
         }
+        r[gw - 1].d = 0;
         if (pix4) {
             ULONG *p = pix4;
-            SPAN(p, lut4)
+            x = nw;
+#ifdef FSPAN
+            if (s <= 2) {
+                int n = (s == 2 ? w >> 1 : w) & ~1;
+                span4(px, r, lut4, pix4, n, s == 2);
+                e += n;
+                p += n * s;
+                x -= n;
+            }
+#endif
+            if (s == 1) for (; x > 0; x--, e++) *p++ = lut4[VALUE(e)];
+            else for (; x > 0; x--, e++) {
+                ULONG v = lut4[VALUE(e)];
+                int k = (int)(pix4 + w - p);
+                if (k > s) k = s;
+                for (i = 0; i < k; i++) *p++ = v;
+            }
             for (i = 1; i < rows; i++) memcpy(pix4 + i * mod, pix4, w * 4);
             pix4 += s * mod;
         } else {
             UBYTE *p = pix1;
-            SPAN(p, lut1)
+            if (s == 1) for (x = nw; x > 0; x--, e++) *p++ = lut1[VALUE(e)];
+            else for (x = nw; x > 0; x--, e++) {
+                UBYTE v = lut1[VALUE(e)];
+                int k = (int)(pix1 + w - p);
+                if (k > s) k = s;
+                for (i = 0; i < k; i++) *p++ = v;
+            }
             for (i = 1; i < rows; i++) memcpy(pix1 + i * mod, pix1, w);
             pix1 += s * mod;
         }
