@@ -103,7 +103,9 @@ don't exist there. Android and iPhone/iPad: see
   on from where it was.
 - **The DSP is free again when AmiWave gives up on it**: when dsp3210mpeg or
   AmiWave's own DSP decoder doesn't answer and the 68k takes over, DSP Fractal
-  and DSP Galaxy no longer say that AmiWave is using the DSP.
+  and DSP Galaxy no longer say that AmiWave is using the DSP. After three tries
+  AmiWave leaves the DSP alone for the next tracks too, until you choose the
+  decoder again (or change the driver's settings, or start AmiWave again).
 - **The Fractals have a manual mode**: double click to go in, Shift and click to
   go out; the picture stands still meanwhile.
 - **Settings are safe**: they are kept in `ENVARC:AmiWave/`, no longer in

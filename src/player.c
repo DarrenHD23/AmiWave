@@ -122,6 +122,7 @@ struct Player {
     char                 url[AW_URL];
     int                  next_cmd;
     int                  seek_pm;
+    int                  dsp_fails;  /* tracks in a row where the 68k + DSP decoder failed */
     struct Library      *mhi_base;   /* the MHI driver, while open */
     char                 mhi_path[256];
     ULONG                mhi_t0, mhi_t_open;     /* 1/50 s, for ps->mhi_times */
@@ -1498,6 +1499,17 @@ static LONG mhi_fill(struct Player *pl, UBYTE *buf, int wait)
    - A driver that ran dry may need MHIStop + MHIPlay to start again. */
 /* the DSP is about to be needed: have DSP Fractal let go of it, if it runs
    (it does within a tenth of a second; not waited for longer than 2) */
+/* the DSP failed this often: the next tracks don't try it again (each time
+   costs seconds of silence), until the user chooses the decoder again */
+static void dsp_gave_up(struct Player *pl, int which)
+{
+    if (!(pl->ps->dsp_off & which))
+        aw_log(which == 1 ? "dsp3210mpeg doesn't work: the next tracks don't try it (choose the decoder again to)"
+                          : "68k+DSP doesn't work: the next tracks don't try it (choose the decoder again to)", pl);
+    pl->ps->dsp_off |= which;
+    pl->dsp_fails = 0;
+}
+
 static void dsp_claim(struct PlayerShared *ps)
 {
 #if !defined(AW_NO_DSP)
@@ -2549,6 +2561,7 @@ static void dsp_giveup(struct Player *pl, struct DspFrames **pdf, struct Decoder
     dspmp3_free(df);
     *pdf = NULL;
     pl->ps->dsp_want = 0;               /* others may have it */
+    if (++pl->dsp_fails >= 3) dsp_gave_up(pl, 2);
     ObtainSemaphore(&pl->ps->lock);
     aw_strlcpy(pl->ps->decoder, AW_CPU, sizeof(pl->ps->decoder));
     aw_strlcpy(pl->ps->message, "The DSP3210 stopped answering: 68k decoding from here", AW_STR);
@@ -2992,7 +3005,9 @@ static int play(struct Player *pl)
 
     if (ps->decoder_pref != DEC_MHI) mhi_release(pl);
     if (ps->decoder_pref == DEC_MHI) {
-        if (want_mhi(pl)) {
+        if ((ps->dsp_off & 1) && mhi_drives_dsp(ps->mhi_driver))
+            mhi_fail = 2;               /* (its note stays) */
+        else if (want_mhi(pl)) {
             int failed = 0;
             mhi_fail = 0;
             /* Let go of AHI first: a card's MHI driver and its AHI driver
@@ -3002,6 +3017,7 @@ static int play(struct Player *pl)
             ahi_close(pl);
             result = run_mhi(pl, &finished, &failed);
             mhi_fail = failed;
+            if (failed == 2 && mhi_drives_dsp(ps->mhi_driver)) dsp_gave_up(pl, 1);
             if (!failed && result == PC_NONE && stream_again(pl, finished)) result = PC_PLAY;
             else if (!failed && ps->state == PS_ERROR) {        /* (its message stays) */
                 src_close(&pl->src);
@@ -3036,7 +3052,7 @@ static int play(struct Player *pl)
             return PC_NONE;
         }
         ObtainSemaphore(&ps->lock);
-        aw_strlcpy(ps->message, mhi_fail == 2 ? "dsp3210mpeg stopped working: 68k decoding from here" : "MHI driver didn't open", AW_STR);
+        aw_strlcpy(ps->message, mhi_fail == 2 ? "dsp3210mpeg doesn't work: 68k. Choose the decoder again to retry" : "MHI driver didn't open", AW_STR);
         ReleaseSemaphore(&ps->lock);
     }
 
@@ -3098,7 +3114,7 @@ static int play(struct Player *pl)
         goto finish;
     }
 
-    if (ps->decoder_pref == DEC_DSP) {
+    if (ps->decoder_pref == DEC_DSP && !(ps->dsp_off & 2)) {
         char err[128];
         err[0] = 0;
         CRASH_WHERE("68k+DSP: allocating its frames");
@@ -3139,6 +3155,7 @@ static int play(struct Player *pl)
             dspmp3_free(df);
             df = NULL;
             ps->dsp_want = 0;           /* the 68k does it all: others may have the DSP */
+            if (!strncmp(err, "DSP did not", 11) && ++pl->dsp_fails >= 3) dsp_gave_up(pl, 2);
             if (!err[0]) aw_strlcpy(err, "Out of memory", sizeof(err));
             ObtainSemaphore(&ps->lock);
             aw_strlcpy(ps->message, err, AW_STR);
@@ -3358,6 +3375,7 @@ done_err:
         dsp_frames_finish(df);
         dspmp3_free(df);
         df = NULL;
+        pl->dsp_fails = 0;              /* it was still at it */
     }
     if (mad_used) {
         mad_synth_finish(&d->synth);

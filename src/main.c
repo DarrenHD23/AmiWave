@@ -2588,6 +2588,7 @@ void app_mhi_env_changed(void)
         }
     }
     app.ps.mhi_reopen = 1;
+    app.ps.dsp_off = 0;
     if (app.decoder != DEC_MHI || !mhi_drives_dsp(app.ps.mhi_driver)) return;
     if (disp_state == PS_PLAYING || disp_state == PS_PAUSED) restart_current();
     else player_command(&app.ps, PC_STOP, NULL);        /* lets go of the kept one */
@@ -2603,6 +2604,10 @@ static void set_decoder(int dec)
     BOOL changed = dec != app.decoder, from_mhi = USES_DSP(app.decoder) && !USES_DSP(dec);
     BOOL playing = disp_state == PS_PLAYING || disp_state == PS_PAUSED;    /* before restart_current */
     dsp_note[0] = 0;
+    if (app.ps.dsp_off) {                       /* given up on: chosen again, it is tried again */
+        app.ps.dsp_off = 0;
+        if (USES_DSP(dec)) changed = TRUE;
+    }
     app.decoder = dec;
     app.ps.decoder_pref = dec;
     decoder_note = 75;

@@ -205,6 +205,7 @@ static struct AWMeter *meter(void)      /* in Forbid() */
 static int aw_here, aw_playing, aw_wants;
 #ifdef FRACTAL_DSP
 static int had_dsp;
+static const char *aw_uses = "AmiWave is using the DSP";
 #endif
 static ULONG bass_seen;
 
@@ -224,6 +225,8 @@ static int ask_amiwave(int have_dsp, UWORD *bass)
         if (have_dsp) m->guest_dsp = had_dsp = 1;
         else if (had_dsp) m->guest_dsp = had_dsp = 0;
         aw_wants = m->dsp_wanted != 0;
+        aw_uses = m->version >= 6 && m->mhi_dsp ? "AmiWave is using the DSP (dsp3210mpeg)" :
+                  m->dec_pct >= 0 ? "AmiWave is using the DSP (68k+DSP)" : "AmiWave is using the DSP";
 #else
         m->listener_beat = count;
 #endif

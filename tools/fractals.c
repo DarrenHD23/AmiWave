@@ -832,7 +832,7 @@ static int real_main(int argc, char **argv)
                 ask_amiwave(0, bass);       /* at once: the player is waiting for it */
                 pending = 0;
             }
-            why = "AmiWave is using the DSP";
+            why = aw_uses;
             retry = 25;
             retries = 0;
             busy = 1;
